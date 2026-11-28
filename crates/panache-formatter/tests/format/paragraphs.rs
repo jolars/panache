@@ -94,6 +94,38 @@ fn presentation_pause_followed_by_text_is_reflowed() {
 }
 
 #[test]
+fn presentation_pause_spacing_is_normalized_in_every_wrap_mode() {
+    let expected = "Before.\n\n. . .\n\nAfter.\n";
+    let pauses = [". . .   ", "   . . .", ".  .  .", ".\t.\t."];
+    for wrap in [WrapMode::Reflow, WrapMode::Sentence, WrapMode::Semantic] {
+        let config = Config {
+            wrap: Some(wrap.clone()),
+            ..Default::default()
+        };
+        for pause in pauses {
+            let input = format!("Before.\n\n{pause}\n\nAfter.\n");
+            let first = format(&input, Some(config.clone()), None);
+            similar_asserts::assert_eq!(first, expected, "wrap mode {wrap:?}, pause {pause:?}");
+            let second = format(&first, Some(config.clone()), None);
+            similar_asserts::assert_eq!(second, first, "wrap mode {wrap:?}, pause {pause:?}");
+        }
+    }
+}
+
+#[test]
+fn presentation_pause_in_list_item_is_not_split_with_sentence_wrap() {
+    let input = "- item one\n\n  . . .\n\n- item two\n";
+    for wrap in [WrapMode::Reflow, WrapMode::Sentence, WrapMode::Semantic] {
+        let config = Config {
+            wrap: Some(wrap.clone()),
+            ..Default::default()
+        };
+        let output = format(input, Some(config), None);
+        similar_asserts::assert_eq!(output, input, "wrap mode {wrap:?}");
+    }
+}
+
+#[test]
 fn plus_conjunction_at_wrapped_line_start_is_idempotent() {
     let input = "Övrig blandad inkomst (inkomst från fåmansföretag, aktiv + passiv ej pensionsgrundande inkomst) redovisas.\n";
     let first = format(input, None, None);

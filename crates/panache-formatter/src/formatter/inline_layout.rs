@@ -1534,6 +1534,11 @@ pub(super) fn semantic_lines_for_paragraph(
 }
 
 fn preserved_paragraph_lines(node: &SyntaxNode) -> Vec<String> {
+    if is_presentation_pause_paragraph(node) {
+        // Normalize spacing and indentation, as reflow did before the pause
+        // was preserved, so every wrap mode emits the same canonical marker.
+        return vec![". . .".to_string()];
+    }
     node.text()
         .to_string()
         .lines()
@@ -1550,9 +1555,10 @@ fn should_preserve_paragraph_layout(config: &FormatContext, node: &SyntaxNode) -
 /// True when a paragraph is a slide-show pause: exactly three dots separated
 /// by spaces on a single line (`. . .`). Pandoc and Quarto only recognize the
 /// pause in that shape, so sentence and semantic wrapping must not treat each
-/// dot as its own sentence and split it across lines (issue #645).
+/// dot as its own sentence and split it across lines (issue #645). List items
+/// hold their text in `PLAIN` nodes, so those are checked as well.
 fn is_presentation_pause_paragraph(node: &SyntaxNode) -> bool {
-    if node.kind() != SyntaxKind::PARAGRAPH {
+    if !matches!(node.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN) {
         return false;
     }
     let text = node.text().to_string();
