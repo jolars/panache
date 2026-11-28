@@ -86,6 +86,14 @@ fn standalone_presentation_pause_is_preserved_with_sentence_wrap() {
 }
 
 #[test]
+fn presentation_pause_followed_by_text_is_reflowed() {
+    // Not a pause for Pandoc: the dots share a paragraph with other text.
+    let input = ". . .\nAfter the pause.\n";
+    let output = format(input, None, None);
+    similar_asserts::assert_eq!(output, ". . . After the pause.\n");
+}
+
+#[test]
 fn plus_conjunction_at_wrapped_line_start_is_idempotent() {
     let input = "Övrig blandad inkomst (inkomst från fåmansföretag, aktiv + passiv ej pensionsgrundande inkomst) redovisas.\n";
     let first = format(input, None, None);
