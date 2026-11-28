@@ -1542,7 +1542,25 @@ fn preserved_paragraph_lines(node: &SyntaxNode) -> Vec<String> {
 }
 
 fn should_preserve_paragraph_layout(config: &FormatContext, node: &SyntaxNode) -> bool {
-    is_fence_like_triplet_paragraph(node) || paragraph_has_swept_fence_shape(config, node)
+    is_fence_like_triplet_paragraph(node)
+        || is_presentation_pause_paragraph(node)
+        || paragraph_has_swept_fence_shape(config, node)
+}
+
+/// True when a paragraph is a slide-show pause: exactly three dots separated
+/// by spaces on a single line (`. . .`). Pandoc and Quarto only recognize the
+/// pause in that shape, so sentence and semantic wrapping must not treat each
+/// dot as its own sentence and split it across lines (issue #645).
+fn is_presentation_pause_paragraph(node: &SyntaxNode) -> bool {
+    if node.kind() != SyntaxKind::PARAGRAPH {
+        return false;
+    }
+    let text = node.text().to_string();
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    match (lines.next(), lines.next()) {
+        (Some(line), None) => line.split_ascii_whitespace().eq([".", ".", "."]),
+        _ => false,
+    }
 }
 
 /// Formatting normally preserves delimiter-separating whitespace. The

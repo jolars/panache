@@ -1,4 +1,4 @@
-use panache_formatter::config::{Extensions, Flavor};
+use panache_formatter::config::{Extensions, Flavor, WrapMode};
 use panache_formatter::format;
 use panache_formatter::{Config, MathMode};
 
@@ -70,6 +70,19 @@ fn standalone_presentation_pause_stays_idempotent_with_wrapping() {
     let second = format(&first, Some(config), None);
     similar_asserts::assert_eq!(first, second);
     assert!(first.contains("\n\n. . .\n\n"));
+}
+
+#[test]
+fn standalone_presentation_pause_is_preserved_with_sentence_wrap() {
+    let input = "Before the pause.\n\n. . .\n\nAfter the pause.\n";
+    for wrap in [WrapMode::Sentence, WrapMode::Semantic] {
+        let config = Config {
+            wrap: Some(wrap.clone()),
+            ..Default::default()
+        };
+        let output = format(input, Some(config), None);
+        similar_asserts::assert_eq!(output, input, "wrap mode {wrap:?}");
+    }
 }
 
 #[test]
