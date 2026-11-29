@@ -142,7 +142,7 @@ fn run_golden_case(case_name: &str) {
 
 #[cfg(feature = "experimental-block-parser")]
 #[test]
-fn gfm_and_jupyter_block_planner_parity() {
+fn block_planner_flavor_parity() {
     use panache_parser::parser::{experimental_block, parse_with_errors};
 
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cases");
@@ -152,7 +152,10 @@ fn gfm_and_jupyter_block_planner_parity() {
         let Some(options) = load_test_parser_options(&dir) else {
             continue;
         };
-        if !matches!(options.flavor, Flavor::Gfm | Flavor::Jupyter) {
+        if !matches!(
+            options.flavor,
+            Flavor::Gfm | Flavor::Jupyter | Flavor::Hugo | Flavor::Mdsvex
+        ) {
             continue;
         }
         let input = fs::read_to_string(find_file_with_extension(&dir, "input").unwrap()).unwrap();

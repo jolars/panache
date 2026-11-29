@@ -761,3 +761,116 @@ Focused fixtures from the parser golden suite.
 | `jupyter_math_multiline_tables` | 82.9 / 89.5 → 47.9 / 50.8 | 50.8 / 57.7 → 32.7 / 37.0 | 41.6 / 46.6 → 23.5 / 26.6 | 5.2 / 5.9 → 2.8 / 3.2 |
 | `jupyter_math_setext` | 31.0 / 33.5 → 23.2 / 25.1 | 31.8 / 33.8 → 26.4 / 27.5 | 28.7 / 31.3 → 23.1 / 23.9 | 4.6 / 4.8 → 2.5 / 2.7 |
 | `jupyter_math_setext_blank_before_header` | 6.3 / 6.8 → 3.6 / 4.0 | — | — | — |
+
+### Hugo and mdsvex checkpoint
+
+Both release builds ran on logical CPU 4 of the Intel Core Ultra 7 155U
+with Rust 1.98.1. The baseline at `8cbfdce1` and the planner with both
+new flavors passed source, CST, and diagnostic parity on all 53 shared
+workloads. The baseline rejected all 25 Hugo and mdsvex parser fixtures
+before timing. The new run uses the checked-in options for each fixture
+and checks chained edits for the 16 fixtures with at least two blank lines.
+The planner also passed source, CST, and diagnostic parity on all 32 Hugo
+and mdsvex formatter inputs with their project options.
+
+Across the ten shared documents, the planner took the following
+percentages of the incumbent’s time.
+
+| Operation | Median, baseline → current | p95, baseline → current |
+| --- | ---: | ---: |
+| Full parse | 56–83% → 57–83% | 57–83% → 57–83% |
+| Line-start edit | 65–99% → 67–98% | 66–98% → 68–99% |
+| Typing edit | 63–101% → 65–100% | 63–98% → 66–104% |
+| Whole-file replacement | 45–81% → 45–74% | 47–76% → 49–71% |
+
+Timings are in microseconds. Each cell gives median and p95 for the
+incumbent on the left and the planner on the right. A dash marks
+a fixture with fewer than two blank lines for the edit sequence.
+
+| Workload | Full parse | Line-start edit | Typing edit | Whole-file replacement |
+| --- | ---: | ---: | ---: | ---: |
+| `README.md` | 481.7 / 511.2 → 282.6 / 314.5 | 233.8 / 264.2 → 200.1 / 229.5 | 5.4 / 6.2 → 5.3 / 6.1 | 4.5 / 5.1 → 2.7 / 3.1 |
+| `benches/documents/pandoc_manual.md` | 8978.8 / 10125.9 → 5214.2 / 5797.2 | 2291.9 / 2513.2 → 2242.0 / 2401.3 | 92.4 / 101.0 → 92.5 / 105.0 | 12.0 / 25.9 → 8.9 / 18.3 |
+| `crates/panache-parser/README.md` | 32.9 / 37.1 → 18.7 / 21.2 | 31.4 / 32.5 → 21.1 / 22.0 | 18.9 / 19.5 → 12.3 / 12.8 | 3.3 / 3.5 → 1.5 / 1.7 |
+| `docs/guide/integrations.qmd` | 353.9 / 394.4 → 219.7 / 247.6 | 163.8 / 175.0 → 138.8 / 150.5 | 74.3 / 80.5 → 61.9 / 67.1 | 5.5 / 5.8 → 2.8 / 3.0 |
+| `docs/getting-started.qmd` | 572.9 / 603.4 → 328.0 / 353.3 | 175.5 / 191.9 → 159.9 / 168.7 | 78.7 / 84.2 → 70.7 / 75.8 | 5.0 / 5.2 → 2.6 / 2.9 |
+| `docs/guide/performance.qmd` | 1832.5 / 2046.8 → 1515.5 / 1698.8 | 308.7 / 348.0 → 289.8 / 325.6 | 159.9 / 180.1 → 144.4 / 167.1 | 5.9 / 6.7 → 3.0 / 3.4 |
+| `benches/documents/large_authoring.qmd` | 1125.0 / 1163.2 → 694.1 / 735.4 | 340.0 / 376.5 → 323.2 / 373.9 | 7.9 / 8.8 → 7.8 / 8.8 | 5.7 / 6.5 → 3.0 / 3.4 |
+| `benches/documents/tables.qmd` | 1323.8 / 1497.5 → 877.2 / 1009.1 | 396.1 / 432.4 → 376.3 / 399.0 | 194.3 / 215.5 → 179.0 / 197.6 | 6.5 / 7.9 → 3.4 / 4.0 |
+| `benches/documents/math.qmd` | 1069.0 / 1127.5 → 664.6 / 700.8 | 319.5 / 359.4 → 306.3 / 343.0 | 140.1 / 159.7 → 134.7 / 151.3 | 5.5 / 6.2 → 2.8 / 3.2 |
+| `benches/documents/math.qmd (grid tables disabled)` | 942.2 / 977.0 → 592.5 / 627.9 | 316.9 / 356.5 → 303.7 / 341.7 | 139.5 / 160.9 → 131.9 / 151.3 | 5.5 / 6.2 → 2.8 / 3.3 |
+| `Quarto 0123` | 18.4 / 19.0 → 8.2 / 8.7 | 22.7 / 23.6 → 11.8 / 12.6 | 21.0 / 22.2 → 10.0 / 11.2 | 4.2 / 4.4 → 1.8 / 1.9 |
+| `Quarto 0124` | 11.6 / 11.9 → 7.6 / 7.9 | 18.2 / 18.6 → 11.8 / 12.6 | 6.7 / 6.9 → 4.4 / 4.5 | 3.9 / 4.0 → 1.6 / 1.7 |
+| `Quarto 0541` | 6.1 / 6.6 → 3.8 / 4.2 | — | — | — |
+| `Quarto 0199` | 11.4 / 12.1 → 13.0 / 14.0 | 14.4 / 14.8 → 16.1 / 17.7 | 13.6 / 13.9 → 15.5 / 16.1 | 4.0 / 4.1 → 1.8 / 1.9 |
+| `Quarto 0481` | 7.3 / 7.5 → 6.3 / 6.5 | — | — | — |
+| `Quarto 0495` | 11.5 / 12.2 → 11.0 / 11.4 | — | — | — |
+| `Quarto 0610` | 12.5 / 12.9 → 11.8 / 12.4 | — | — | — |
+| `Quarto 0611` | 11.4 / 13.1 → 10.7 / 11.9 | — | — | — |
+| `Quarto 0098` | 5.2 / 5.4 → 2.5 / 2.7 | — | — | — |
+| `Quarto 0130` | 19.0 / 19.4 → 7.2 / 7.7 | 22.6 / 23.6 → 11.0 / 11.5 | 1.2 / 1.2 → 1.1 / 1.2 | 3.9 / 4.1 → 1.7 / 1.8 |
+| `Quarto 0141` | 12.3 / 12.6 → 4.5 / 4.7 | 13.0 / 13.1 → 7.2 / 7.5 | 0.9 / 0.9 → 0.9 / 1.0 | 3.9 / 4.1 → 1.9 / 2.0 |
+| `Quarto 0095` | 9.1 / 9.3 → 4.3 / 4.5 | 13.1 / 13.3 → 8.2 / 8.5 | 1.3 / 1.3 → 1.3 / 1.4 | 4.0 / 4.1 → 1.9 / 2.0 |
+| `Quarto 0047` | 28.6 / 29.3 → 12.5 / 13.2 | 28.2 / 28.6 → 15.8 / 16.4 | 1.0 / 1.1 → 1.1 / 1.2 | 4.3 / 4.5 → 2.0 / 2.2 |
+| `Quarto 0048` | 15.6 / 16.0 → 6.9 / 7.2 | 15.8 / 17.0 → 9.8 / 10.5 | 14.5 / 15.7 → 8.8 / 9.5 | 3.8 / 4.1 → 1.7 / 1.8 |
+| `Quarto 0049` | 20.3 / 20.8 → 11.3 / 11.9 | 22.5 / 23.1 → 15.4 / 15.9 | 0.9 / 0.9 → 0.9 / 0.9 | 4.1 / 4.2 → 2.0 / 2.1 |
+| `Quarto 0050` | 6.9 / 7.5 → 3.8 / 4.2 | — | — | — |
+| `fenced_math_in_list_blockquote` | 3.5 / 3.9 → 3.0 / 3.3 | — | — | — |
+| `Pandoc 0098` | 5.1 / 5.5 → 2.5 / 2.7 | — | — | — |
+| `Pandoc 0130` | 19.4 / 20.3 → 7.1 / 7.6 | 23.0 / 23.7 → 11.3 / 11.8 | 1.2 / 1.2 → 1.2 / 1.2 | 4.0 / 4.2 → 1.8 / 1.9 |
+| `Pandoc 0141` | 12.3 / 12.6 → 4.5 / 4.7 | 13.0 / 13.3 → 7.4 / 7.7 | 0.8 / 0.9 → 0.8 / 1.0 | 3.9 / 4.1 → 1.9 / 2.1 |
+| `bookdown` | 34.9 / 41.4 → 17.1 / 20.1 | 30.7 / 34.8 → 18.0 / 19.6 | 28.7 / 31.4 → 15.5 / 16.6 | 3.9 / 4.3 → 1.8 / 1.9 |
+| `bookdown_math_labels_host` | 35.9 / 37.1 → 21.2 / 22.0 | 36.0 / 40.6 → 22.5 / 25.3 | 1.2 / 1.3 → 1.1 / 1.3 | 5.1 / 5.4 → 2.4 / 2.5 |
+| `bookdown_math_labels_nested` | 20.0 / 20.5 → 11.3 / 11.9 | 16.5 / 16.9 → 12.1 / 12.8 | 15.0 / 15.5 → 9.9 / 10.3 | 4.1 / 4.2 → 1.8 / 1.9 |
+| `display_math_content_on_fence_line` | 27.5 / 28.3 → 13.8 / 14.5 | 29.5 / 30.3 → 17.8 / 18.3 | 1.0 / 1.1 → 1.1 / 1.1 | 4.2 / 4.4 → 2.0 / 2.2 |
+| `issue_186_list_blockquote_lazy_idempotency` | 31.9 / 32.9 → 15.0 / 15.7 | 35.9 / 39.4 → 19.2 / 22.4 | 1.2 / 1.3 → 1.0 / 1.2 | 4.7 / 4.9 → 2.3 / 2.4 |
+| `issue_195_blockquote_lazy_continuation_shape` | 29.7 / 32.5 → 15.3 / 16.2 | — | — | — |
+| `issue_314_advance_columns_multibyte` | 9.3 / 10.5 → 5.5 / 5.8 | 8.8 / 9.4 → 5.6 / 6.0 | 0.8 / 0.8 → 0.7 / 0.8 | 4.3 / 4.6 → 2.0 / 2.2 |
+| `rmarkdown_math` | 34.4 / 36.3 → 22.6 / 23.7 | 37.3 / 44.6 → 28.2 / 34.4 | 33.8 / 39.8 → 24.1 / 30.4 | 4.2 / 4.8 → 1.9 / 2.1 |
+| `unresolved_reference_intraword_underscore_pandoc` | 6.6 / 6.8 → 4.8 / 5.0 | — | — | — |
+| `issue_609_chunk_option_expressions_rmarkdown` | 22.1 / 22.7 → 19.0 / 19.6 | 26.9 / 27.8 → 22.1 / 22.8 | 0.9 / 1.0 → 1.0 / 1.1 | 4.3 / 4.6 → 2.2 / 2.4 |
+| `mmd_title_block` | 3.4 / 3.5 → 1.9 / 2.0 | — | — | — |
+| `mmd_link_attributes` | 7.5 / 7.9 → 4.6 / 4.9 | — | — | — |
+| `mmd_header_identifiers` | 3.2 / 3.5 → 2.0 / 2.1 | — | — | — |
+| `atx_interrupts_paragraph_multimarkdown` | 4.2 / 4.3 → 1.7 / 1.9 | — | — | — |
+| `gfm_alert_block_boundaries` | 17.5 / 22.3 → 10.7 / 14.2 | 9.9 / 10.4 → 7.8 / 8.3 | 7.8 / 8.1 → 5.9 / 6.1 | 4.1 / 4.3 → 2.1 / 2.3 |
+| `gfm_task_block_boundaries` | 20.9 / 21.8 → 11.5 / 12.4 | 6.5 / 7.0 → 5.2 / 5.6 | 1.6 / 1.8 → 1.5 / 1.6 | 4.2 / 4.4 → 2.0 / 2.1 |
+| `html_block_div_footnote_body_gfm` | 7.0 / 7.3 → 5.2 / 5.5 | — | — | — |
+| `jupyter_markdown` | 40.8 / 44.4 → 28.9 / 30.2 | 38.0 / 41.7 → 29.5 / 32.8 | 1.9 / 2.0 → 1.9 / 2.0 | 5.0 / 5.4 → 2.9 / 3.0 |
+| `jupyter_math_block_precedence` | 37.5 / 40.7 → 27.8 / 30.8 | 31.2 / 32.2 → 25.7 / 26.5 | 1.9 / 2.0 → 1.8 / 1.9 | 5.5 / 5.7 → 3.0 / 3.1 |
+| `jupyter_math_headings` | 52.9 / 56.8 → 39.2 / 43.2 | 54.1 / 59.0 → 40.7 / 46.3 | 50.7 / 56.4 → 37.0 / 43.4 | 4.6 / 4.9 → 2.5 / 2.7 |
+| `jupyter_math_multiline_tables` | 74.6 / 80.6 → 43.4 / 48.0 | 49.3 / 52.5 → 31.5 / 32.8 | 40.7 / 44.9 → 22.8 / 23.6 | 5.3 / 5.6 → 2.9 / 3.1 |
+| `jupyter_math_setext` | 29.5 / 30.9 → 21.8 / 22.9 | 28.7 / 33.1 → 23.9 / 24.8 | 26.2 / 28.2 → 20.8 / 21.4 | 4.4 / 4.6 → 2.4 / 2.5 |
+| `jupyter_math_setext_blank_before_header` | 5.8 / 6.1 → 3.4 / 3.7 | — | — | — |
+
+Hugo and mdsvex parser fixtures.
+
+| Workload | Full parse | Line-start edit | Typing edit | Whole-file replacement |
+| --- | ---: | ---: | ---: | ---: |
+| `html_raw_attributes_mdsvex` | 16.2 / 16.7 → 11.9 / 12.5 | 18.3 / 18.7 → 14.1 / 14.5 | 1.8 / 2.0 → 1.8 / 1.9 | 4.8 / 5.0 → 2.5 / 2.7 |
+| `hugo` | 240.3 / 257.7 → 159.6 / 177.1 | 221.7 / 248.3 → 144.5 / 162.2 | 4.6 / 5.5 → 4.2 / 4.9 | 7.1 / 8.2 → 4.1 / 4.7 |
+| `hugo_adjacent_quoted_shortcodes` | 8.6 / 10.0 → 5.5 / 6.2 | — | — | — |
+| `hugo_bare_uri_shortcodes` | 14.6 / 16.1 → 8.4 / 9.1 | 18.7 / 21.1 → 11.9 / 13.1 | 1.6 / 1.8 → 1.6 / 1.7 | 4.7 / 5.2 → 2.6 / 2.9 |
+| `hugo_definition_continuation_multiline` | 35.6 / 40.7 → 22.5 / 25.7 | 39.4 / 44.4 → 26.1 / 29.4 | 36.9 / 41.9 → 23.3 / 26.9 | 5.3 / 5.9 → 2.6 / 3.0 |
+| `hugo_definition_html_comments` | 10.6 / 11.3 → 7.5 / 8.1 | 14.3 / 15.3 → 10.3 / 11.0 | 1.6 / 1.8 → 1.7 / 1.9 | 5.0 / 5.4 → 2.8 / 3.1 |
+| `hugo_definition_marker_multiline` | 35.4 / 38.4 → 21.4 / 23.2 | 38.0 / 41.0 → 24.5 / 25.8 | 35.6 / 37.6 → 22.1 / 23.5 | 5.4 / 6.0 → 2.7 / 3.0 |
+| `hugo_definition_shortcode` | 29.1 / 32.9 → 17.2 / 19.1 | 32.3 / 37.4 → 20.3 / 23.2 | 29.8 / 33.4 → 18.0 / 20.5 | 4.7 / 5.3 → 2.4 / 2.8 |
+| `hugo_definition_table` | 27.5 / 30.8 → 13.2 / 15.4 | 24.3 / 28.1 → 15.1 / 18.0 | 24.3 / 27.6 → 14.7 / 16.3 | 4.3 / 4.8 → 2.3 / 2.6 |
+| `hugo_incomplete_heading` | 4.1 / 4.5 → 3.0 / 3.3 | — | — | — |
+| `hugo_incomplete_heading_nested` | 6.8 / 7.3 → 5.8 / 6.3 | — | — | — |
+| `hugo_initial_inline_shortcode` | 38.3 / 45.3 → 24.2 / 26.2 | 37.0 / 39.6 → 23.6 / 25.3 | 36.9 / 40.8 → 23.4 / 25.7 | 5.0 / 5.4 → 2.7 / 2.8 |
+| `hugo_leading_definition_shortcode` | 27.1 / 29.6 → 17.1 / 19.0 | 28.2 / 31.9 → 19.9 / 22.9 | 26.1 / 29.7 → 17.5 / 20.2 | 4.9 / 5.6 → 2.5 / 2.8 |
+| `hugo_link_labels` | 48.8 / 54.8 → 33.8 / 36.3 | 52.2 / 59.1 → 38.3 / 44.6 | 1.9 / 2.2 → 2.0 / 2.3 | 5.4 / 6.1 → 2.9 / 3.3 |
+| `hugo_multiline_shortcode_destinations` | 21.3 / 27.1 → 15.5 / 20.0 | — | — | — |
+| `hugo_paired_setext_body` | 31.0 / 34.8 → 22.2 / 24.9 | 29.4 / 30.7 → 22.5 / 24.0 | 2.3 / 2.5 → 2.2 / 2.4 | 5.7 / 6.0 → 3.2 / 3.4 |
+| `hugo_quoted_heading_shortcode` | 9.2 / 9.7 → 6.0 / 6.6 | — | — | — |
+| `hugo_quoted_list_shortcode_whitespace` | 6.6 / 7.0 → 4.6 / 5.0 | — | — | — |
+| `hugo_setext_multiline` | 28.1 / 32.1 → 19.4 / 22.2 | 31.4 / 35.8 → 21.0 / 23.7 | 29.1 / 33.0 → 18.8 / 21.1 | 5.0 / 5.6 → 2.5 / 2.8 |
+| `hugo_strikeout_multiline` | 19.0 / 22.1 → 13.0 / 15.1 | — | — | — |
+| `hugo_strikeout_shortcode_delimiters` | 19.6 / 20.8 → 11.5 / 13.2 | 24.4 / 28.1 → 16.1 / 20.0 | 1.6 / 1.9 → 1.7 / 1.9 | 4.9 / 5.6 → 2.6 / 3.0 |
+| `hugo_task_heading_shortcode` | 5.6 / 6.0 → 5.0 / 5.4 | — | — | — |
+| `hugo_task_prose_preserve` | 6.0 / 6.5 → 5.3 / 6.0 | — | — | — |
+| `svelte_block` | 15.6 / 17.4 → 9.0 / 10.1 | 11.0 / 12.2 → 8.5 / 9.4 | 1.5 / 1.7 → 1.6 / 1.8 | 4.0 / 4.3 → 2.2 / 2.4 |
+| `svelte_template` | 50.1 / 56.0 → 34.4 / 38.7 | 60.5 / 64.5 → 41.8 / 45.7 | 3.0 / 3.1 → 3.1 / 3.2 | 4.9 / 5.2 → 2.7 / 2.9 |
+
+All 25 Hugo and mdsvex parser fixtures reached timing.

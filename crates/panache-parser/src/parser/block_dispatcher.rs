@@ -2790,7 +2790,7 @@ impl BlockParser for MystCommentParser {
     }
 }
 
-struct SvelteBlockInfo {
+pub(crate) struct SvelteBlockInfo {
     /// Leading-space count (≤3) before the opening `{`.
     indent_len: usize,
     /// Byte length of the balanced `{...}` span.
@@ -2813,8 +2813,8 @@ struct SvelteBlockInfo {
 /// shared inline emitter, keeping the CST identical to the inline form.
 pub(crate) struct SvelteBlockParser;
 
-impl SvelteBlockParser {
-    fn detect_line(line: &str) -> Option<SvelteBlockInfo> {
+impl SvelteBlockInfo {
+    pub(crate) fn prepare(line: &str) -> Option<Self> {
         let (content, _) = strip_newline(line);
 
         let indent_len = content.bytes().take_while(|&b| b == b' ').count();
@@ -2836,6 +2836,25 @@ impl SvelteBlockParser {
             content: span_content,
         })
     }
+
+    pub(crate) fn emit(&self, builder: &mut GreenNodeBuilder<'static>, line: &str) {
+        use crate::syntax::SyntaxKind;
+
+        let (content, newline) = strip_newline(line);
+        builder.start_node(SyntaxKind::SVELTE_BLOCK.into());
+        if self.indent_len > 0 {
+            builder.token(SyntaxKind::WHITESPACE.into(), &content[..self.indent_len]);
+        }
+        emit_svelte_template(builder, self.kind, &self.content);
+        let trailing = &content[self.indent_len + self.span_len..];
+        if !trailing.is_empty() {
+            builder.token(SyntaxKind::WHITESPACE.into(), trailing);
+        }
+        if !newline.is_empty() {
+            builder.token(SyntaxKind::NEWLINE.into(), newline);
+        }
+        builder.finish_node(); // SVELTE_BLOCK
+    }
 }
 
 impl BlockParser for SvelteBlockParser {
@@ -2847,7 +2866,7 @@ impl BlockParser for SvelteBlockParser {
         if !ctx.config.extensions.svelte_template {
             return None;
         }
-        let info = Self::detect_line(lines.first())?;
+        let info = SvelteBlockInfo::prepare(lines.first())?;
         Some((BlockDetectionResult::YesCanInterrupt, Some(Box::new(info))))
     }
 
@@ -2858,34 +2877,10 @@ impl BlockParser for SvelteBlockParser {
         lines: &StrippedLines<'_, '_>,
         payload: Option<&dyn Any>,
     ) -> usize {
-        use crate::syntax::SyntaxKind;
-
-        let line = lines.first();
-        let (content, newline) = strip_newline(line);
         let info = payload
             .and_then(|p| p.downcast_ref::<SvelteBlockInfo>())
-            .map(|info| SvelteBlockInfo {
-                indent_len: info.indent_len,
-                span_len: info.span_len,
-                kind: info.kind,
-                content: info.content.clone(),
-            })
-            .or_else(|| Self::detect_line(line))
-            .expect("svelte block should exist");
-
-        builder.start_node(SyntaxKind::SVELTE_BLOCK.into());
-        if info.indent_len > 0 {
-            builder.token(SyntaxKind::WHITESPACE.into(), &content[..info.indent_len]);
-        }
-        emit_svelte_template(builder, info.kind, &info.content);
-        let trailing = &content[info.indent_len + info.span_len..];
-        if !trailing.is_empty() {
-            builder.token(SyntaxKind::WHITESPACE.into(), trailing);
-        }
-        if !newline.is_empty() {
-            builder.token(SyntaxKind::NEWLINE.into(), newline);
-        }
-        builder.finish_node(); // SVELTE_BLOCK
+            .expect("Svelte detection carries the template span");
+        info.emit(builder, lines.first());
         1
     }
 
@@ -3502,11 +3497,11 @@ mod registry_tests {
 
 #[cfg(test)]
 mod svelte_block_tests {
-    use super::{SvelteBlockParser, SvelteKind};
+    use super::{SvelteBlockInfo, SvelteKind};
 
     #[test]
     fn detects_block_logic_line() {
-        let info = SvelteBlockParser::detect_line("{#each items as item}\n").unwrap();
+        let info = SvelteBlockInfo::prepare("{#each items as item}\n").unwrap();
         assert_eq!(info.kind, SvelteKind::BlockLogic);
         assert_eq!(info.indent_len, 0);
         assert_eq!(info.content, "#each items as item");
@@ -3515,45 +3510,43 @@ mod svelte_block_tests {
     #[test]
     fn detects_tag_and_expression_lines() {
         assert_eq!(
-            SvelteBlockParser::detect_line("{@html body}\n")
-                .unwrap()
-                .kind,
+            SvelteBlockInfo::prepare("{@html body}\n").unwrap().kind,
             SvelteKind::Tag
         );
         assert_eq!(
-            SvelteBlockParser::detect_line("{count}\n").unwrap().kind,
+            SvelteBlockInfo::prepare("{count}\n").unwrap().kind,
             SvelteKind::Expression
         );
     }
 
     #[test]
     fn accepts_up_to_three_leading_spaces() {
-        let info = SvelteBlockParser::detect_line("   {/if}\n").unwrap();
+        let info = SvelteBlockInfo::prepare("   {/if}\n").unwrap();
         assert_eq!(info.indent_len, 3);
     }
 
     #[test]
     fn rejects_four_leading_spaces() {
-        assert!(SvelteBlockParser::detect_line("    {/if}\n").is_none());
+        assert!(SvelteBlockInfo::prepare("    {/if}\n").is_none());
     }
 
     #[test]
     fn accepts_trailing_whitespace_after_span() {
-        assert!(SvelteBlockParser::detect_line("{/if}   \n").is_some());
+        assert!(SvelteBlockInfo::prepare("{/if}   \n").is_some());
     }
 
     #[test]
     fn rejects_trailing_text_after_span() {
-        assert!(SvelteBlockParser::detect_line("{count} today\n").is_none());
+        assert!(SvelteBlockInfo::prepare("{count} today\n").is_none());
     }
 
     #[test]
     fn rejects_unbalanced_span() {
-        assert!(SvelteBlockParser::detect_line("{#if x\n").is_none());
+        assert!(SvelteBlockInfo::prepare("{#if x\n").is_none());
     }
 
     #[test]
     fn rejects_shortcode_opener() {
-        assert!(SvelteBlockParser::detect_line("{{< meta x >}}\n").is_none());
+        assert!(SvelteBlockInfo::prepare("{{< meta x >}}\n").is_none());
     }
 }

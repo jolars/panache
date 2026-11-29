@@ -10,7 +10,8 @@ use std::{borrow::Cow, cell::RefCell, ops::Range};
 use rowan::GreenNodeBuilder;
 
 use super::super::block_dispatcher::{
-    emit_div_fence_close_with_prefix, emit_div_fence_open, emit_reference_definition_spans,
+    SvelteBlockInfo, emit_div_fence_close_with_prefix, emit_div_fence_open,
+    emit_reference_definition_spans,
 };
 use super::super::blocks::blockquotes::{
     emit_alert_header, emit_one_blockquote_marker, emit_one_line_prefix_marker,
@@ -34,6 +35,7 @@ use super::super::blocks::headings::{
     try_parse_setext_heading,
 };
 use super::super::blocks::horizontal_rules::{emit_horizontal_rule, try_parse_horizontal_rule};
+use super::super::blocks::hugo::{self, PreparedShortcode};
 use super::super::blocks::indented_code::{
     emit_indented_code_line, parse_indented_code_block_with_first,
 };
@@ -118,9 +120,13 @@ pub(super) enum Event<'a> {
     CloseDiv(&'a str, &'a str),
     Atx(&'a str, usize),
     JupyterAtx(ParagraphBuffer, usize),
+    HugoAtx(PreparedShortcode, usize),
+    Hugo(PreparedShortcode, bool),
+    Svelte(&'a str, SvelteBlockInfo),
     AtxWithPrefix(&'a str, usize, &'a str),
     Rule(&'a str),
     Setext(ParagraphBuffer, Vec<Prefix<'a>>, &'a str),
+    HeldSetext(ParagraphBuffer, usize, ContainerPrefix),
     GridTable(usize, ContainerPrefix, PreparedGridTable, &'a str, &'a str),
     DashTable(
         usize,
@@ -137,7 +143,12 @@ pub(super) enum Event<'a> {
         &'a str,
     ),
     Reference(Vec<Prefix<'a>>, PlannedReference<'a>),
-    Html(Range<usize>, HtmlBlockType, ContainerPrefix, &'a str),
+    Html(
+        Range<usize>,
+        HtmlBlockType,
+        ContainerPrefix,
+        Option<&'a str>,
+    ),
     PandocHtml(html::PreparedHtml),
     LineBlock(usize, ContainerPrefix, PreparedLineBlock, &'a str, &'a str),
     RawTex(
@@ -541,7 +552,14 @@ fn plan_reference<'a>(
     let ops = container_ops(frames);
     let quoted = ops.contains(&StripOp::BlockQuoteMarker);
     let strict_eol = !options.extensions.mmd_link_attributes;
-    let spans_for = |text| reference_definition_spans(text, strict_eol, options.dialect, false);
+    let spans_for = |text| {
+        reference_definition_spans(
+            text,
+            strict_eol,
+            options.dialect,
+            options.extensions.hugo_shortcodes,
+        )
+    };
     let continuation = |raw: &'a str| -> Option<&'a str> {
         let tail = ContainerPrefix::strip_required_ops(raw, &ops)?;
         (!is_blank_line(tail)).then_some(if quoted { tail } else { raw })
@@ -627,6 +645,7 @@ pub(super) fn plan<'a>(
     };
     let commonmark = options.dialect == Dialect::CommonMark;
     let mut pos = 0;
+    let hugo_lookahead = RefCell::default();
     let mut next_nonblank = 0;
     let mut blank_lookahead = (0, 0);
     let mut div_closed_by_list = false;
@@ -1198,6 +1217,20 @@ pub(super) fn plan<'a>(
                 && matches!(unmatched, Some(Frame::Quote | Frame::Item { .. }));
             let continues_after_special_block = after_line_or_tex_block
                 && matches!(unmatched, Some(Frame::Quote | Frame::Item { .. }));
+            let svelte_block = options.extensions.svelte_template
+                && matches!(unmatched, Some(Frame::Item { .. }))
+                && SvelteBlockInfo::prepare(remaining).is_some();
+            let hugo_block = options.extensions.hugo_shortcodes
+                && matches!(unmatched, Some(Frame::Item { .. }))
+                && remaining.trim_start().starts_with("{{")
+                && {
+                    let ops = container_ops(&planner.frames[..matched]);
+                    let prefix = ContainerPrefix::from_ops(&ops, false);
+                    let window = StrippedLines::new(lines, pos, &prefix)
+                        .with_hugo_lookahead(&hugo_lookahead);
+                    hugo::prepare(&window, false, Some(remaining))
+                        .is_some_and(|block| block.start <= 3 && block.is_standalone())
+                };
             if ((continues_after_html || continues_after_special_block)
                 && try_parse_atx_heading(remaining).is_some())
                 || (continues_after_special_block
@@ -1232,6 +1265,8 @@ pub(super) fn plan<'a>(
                 && !(in_body
                     && try_parse_definition_marker(remaining).is_some()
                     && matches!(planner.frames.get(matched), Some(Frame::Definition { .. })))
+                && !svelte_block
+                && !hugo_block
                 && (is_quote_prose(remaining, options)
                     || lazy_html
                     || (note_quote && footnote_marker(remaining, options).is_some())
@@ -1282,6 +1317,17 @@ pub(super) fn plan<'a>(
                 planner.push_text(remaining, prefixes);
                 pos += 1;
                 continue;
+            }
+            if svelte_block {
+                planner.flush();
+                for part in prefixes.drain(..) {
+                    match part {
+                        Prefix::Quote(indent, space) => {
+                            planner.events.push(Event::QuoteLinePrefix(indent, space));
+                        }
+                        Prefix::Indent(indent) => planner.events.push(Event::Whitespace(indent)),
+                    }
+                }
             }
             if matches!(
                 planner.frames.get(matched.wrapping_sub(1)),
@@ -1534,7 +1580,7 @@ pub(super) fn plan<'a>(
                 }
                 continue;
             }
-            if !commonmark && !is_blank_line(remaining) {
+            if options.extensions.definition_lists && !is_blank_line(remaining) {
                 if matches!(planner.frames.last(), Some(Frame::DefinitionItem))
                     && matches!(prefixes.last(), Some(Prefix::Indent(_)))
                     && let Some(tail) = remaining.strip_prefix('\t')
@@ -1645,7 +1691,7 @@ pub(super) fn plan<'a>(
                 ));
                 planner.frames.push(Frame::Footnote);
                 remaining = &remaining[end..];
-                if commonmark && !is_blank_line(remaining) {
+                if commonmark && !options.extensions.hugo_shortcodes && !is_blank_line(remaining) {
                     planner.push_text(remaining, Vec::new());
                     pos += 1;
                     continue 'lines;
@@ -1847,6 +1893,143 @@ pub(super) fn plan<'a>(
                     pos = block.end;
                     after_item_html = opened_item && owns_indent;
                     planner.events.push(Event::PandocHtml(block));
+                    continue;
+                }
+            }
+        }
+        let marker_body =
+            note_opener || opened_item && matches!(planner.frames.last(), Some(Frame::Item { .. }));
+        if !marker_body
+            && options.extensions.svelte_template
+            && remaining.trim_start_matches(' ').starts_with('{')
+        {
+            let indent = trailing_prefix_indent(line, remaining, &prefixes);
+            let content = &line[line.len() - remaining.len() - indent.len()..];
+            if let Some(block) = SvelteBlockInfo::prepare(content)
+                && !lines.get(pos + 1).is_some_and(|next| {
+                    let ops = container_ops(&planner.frames);
+                    ContainerPrefix::strip_required_ops(next, &ops).is_some_and(|tail| {
+                        try_parse_setext_heading(&[remaining, tail], 0).is_some()
+                    })
+                })
+            {
+                planner.interrupt_commonmark(line, remaining, prefixes);
+                planner.events.push(Event::Svelte(content, block));
+                pos += 1;
+                continue;
+            }
+        }
+        if options.extensions.hugo_shortcodes
+            && task_content.contains("{{")
+            && (task_body || try_parse_atx_heading(remaining).is_none())
+            && (!marker_body || leading_indent(task_content).0 < 4)
+            && (task_body
+                || !try_parse_fence_open(remaining, options.dialect)
+                    .is_some_and(|fence| fence_enabled(&fence, options)))
+            && (!options.extensions.raw_html
+                || try_parse_html_block_start(remaining, commonmark).is_none_or(|kind| {
+                    !planner.paragraph.is_empty() && matches!(kind, HtmlBlockType::Type7)
+                }))
+            && !(planner.paragraph.is_empty()
+                && options.extensions.reference_links
+                && !opened_body
+                && !task_body
+                && remaining.trim_start().starts_with('[')
+                && plan_reference(remaining, &lines[pos + 1..], &planner.frames, options).is_some())
+        {
+            let ops = container_ops(&planner.frames);
+            let prefix = ContainerPrefix::from_ops(&ops, opened_item);
+            let window =
+                StrippedLines::new(lines, pos, &prefix).with_hugo_lookahead(&hugo_lookahead);
+            let first = (marker_body
+                || opened_body
+                || task_body
+                || window.first_unconditional() != task_content)
+                .then_some(task_content);
+            if let Some(mut block) = hugo::prepare(&window, false, first) {
+                let setext = !marker_body
+                    && block.line_count == 1
+                    && lines.get(pos + 1).is_some_and(|next| {
+                        ContainerPrefix::strip_required_ops(next, &ops).is_some_and(|tail| {
+                            try_parse_setext_heading(&[remaining, tail], 0).is_some()
+                        })
+                    });
+                if !definition_opener && block.start <= 3 && block.is_standalone() && !setext {
+                    if first.is_none() {
+                        while matches!(prefixes.last(), Some(Prefix::Indent(_))) {
+                            prefixes.pop();
+                        }
+                    }
+                    let quote_prefix_into_paragraph =
+                        !planner.paragraph.is_empty() && planner.paragraph_kind == K::PARAGRAPH;
+                    if quote_prefix_into_paragraph {
+                        planner.push_text("", std::mem::take(&mut prefixes));
+                    }
+                    planner.flush();
+                    if matches!(planner.frames.last(), Some(Frame::Definition { .. })) {
+                        block.join_dispatch_indent();
+                        for part in prefixes {
+                            match part {
+                                Prefix::Quote(indent, space) => {
+                                    planner.events.push(Event::QuoteLinePrefix(indent, space));
+                                }
+                                Prefix::Indent(indent) => {
+                                    planner.events.push(Event::Whitespace(indent))
+                                }
+                            }
+                        }
+                    } else {
+                        planner.push_block_prefixes(prefixes);
+                    }
+                    pos += block.line_count;
+                    planner.events.push(Event::Hugo(block, marker_body));
+                    continue;
+                }
+                if block.line_count > 1 {
+                    if planner.paragraph.is_empty()
+                        && !matches!(planner.frames.last(), Some(Frame::Item { .. }))
+                        && let Some(index) = prefixes
+                            .iter()
+                            .rposition(|prefix| matches!(prefix, Prefix::Quote(..)))
+                    {
+                        planner.structural_prefixes(prefixes.drain(..=index).collect());
+                    }
+                    if matches!(planner.frames.last(), Some(Frame::Definition { .. }))
+                        && let [Prefix::Indent(first), Prefix::Indent(second)] = prefixes.as_slice()
+                    {
+                        let end = line.len() - task_content.len();
+                        prefixes =
+                            vec![Prefix::Indent(&line[end - first.len() - second.len()..end])];
+                    }
+                    planner.push_text(task_content, prefixes);
+                    for i in 1..block.line_count {
+                        let raw = window.raw_at(i);
+                        let tail = window.peek_prefix_at(pos + i);
+                        planner
+                            .paragraph
+                            .push_indent(&raw[..raw.len() - tail.len()]);
+                        planner.push_text(tail, Vec::new());
+                    }
+                    pos += block.line_count;
+                    if commonmark
+                        && !options.extensions.blank_before_header
+                        && !matches!(planner.frames.last(), Some(Frame::Definition { .. }))
+                        && lines
+                            .get(pos)
+                            .is_some_and(|raw| prefix.resolve(raw).reaches_frame())
+                        && let underline = window.peek_prefix_at(pos)
+                        && underline.trim_start().starts_with(['=', '-'])
+                        && try_parse_setext_heading(
+                            &[&planner.paragraph.get_text_for_parsing(), underline],
+                            0,
+                        )
+                        .is_some()
+                    {
+                        let buffer = std::mem::take(&mut planner.paragraph);
+                        planner.math.clear();
+                        planner.events.push(Event::HeldSetext(buffer, pos, prefix));
+                        pos += 1;
+                    }
                     continue;
                 }
             }
@@ -2531,6 +2714,17 @@ pub(super) fn plan<'a>(
                     }
                     heading
                 };
+                if options.extensions.hugo_shortcodes && heading.contains("{{") {
+                    let ops = container_ops(&planner.frames);
+                    let prefix = ContainerPrefix::from_ops(&ops, opened_item);
+                    let window = StrippedLines::new(lines, pos, &prefix)
+                        .with_hugo_lookahead(&hugo_lookahead);
+                    if let Some(block) = hugo::prepare(&window, true, Some(heading)) {
+                        pos += block.line_count;
+                        planner.events.push(Event::HugoAtx(block, level));
+                        continue;
+                    }
+                }
                 if options.extensions.tex_math_jupyter {
                     let ops = container_ops(&planner.frames);
                     let prefix = ContainerPrefix::from_ops(&ops, opened_item);
@@ -2638,7 +2832,15 @@ pub(super) fn plan<'a>(
                     }
                 }
             }
-            let first = planner.interrupt_commonmark(line, remaining, prefixes);
+            let first = if matches!(planner.frames.last(), Some(Frame::Definition { .. })) {
+                while matches!(prefixes.last(), Some(Prefix::Indent(_))) {
+                    prefixes.pop();
+                }
+                planner.interrupt_commonmark(line, remaining, prefixes);
+                None
+            } else {
+                Some(planner.interrupt_commonmark(line, remaining, prefixes))
+            };
             planner
                 .events
                 .push(Event::Html(pos..end, kind, prefix, first));
@@ -3012,6 +3214,10 @@ pub(super) fn emit(
             Event::JupyterAtx(heading, level) => {
                 heading.emit_atx_heading(builder, level, options);
             }
+            Event::HugoAtx(heading, level) => heading.emit_heading(builder, level, options),
+            Event::Hugo(block, true) => hugo::emit_prepared_after_marker(builder, &block),
+            Event::Hugo(block, false) => hugo::emit_prepared(builder, &block),
+            Event::Svelte(line, block) => block.emit(builder, line),
             Event::AtxWithPrefix(line, level, indent) => {
                 let mut inner = GreenNodeBuilder::new();
                 emit_atx_heading(&mut inner, line, level, options);
@@ -3032,6 +3238,14 @@ pub(super) fn emit(
                         Prefix::Indent(indent) => builder.token(K::LINE_PREFIX.into(), indent),
                     }
                 }
+                emit_setext_underline(builder, underline);
+                builder.finish_node();
+            }
+            Event::HeldSetext(buffer, pos, prefix) => {
+                builder.start_node(K::HEADING.into());
+                buffer.emit_setext_heading_text(builder, options);
+                let window = StrippedLines::new(lines, start + pos, &prefix);
+                let underline = window.emit_prefix_at(builder, start + pos);
                 emit_setext_underline(builder, underline);
                 builder.finish_node();
             }
@@ -3097,7 +3311,7 @@ pub(super) fn emit(
                     start + range.start,
                     kind,
                     &context,
-                    Some(first),
+                    first,
                     None,
                 );
             }

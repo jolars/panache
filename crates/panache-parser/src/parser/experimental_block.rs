@@ -1,8 +1,9 @@
 //! Experimental block planning followed by lossless CST emission.
 //!
 //! The implementation uses resolved extension settings for CommonMark, Pandoc,
-//! Quarto, R Markdown, MultiMarkdown, GFM, and Jupyter. Compare the result with
-//! the incumbent parser before using a document as a benchmark workload.
+//! Quarto, R Markdown, MultiMarkdown, GFM, Jupyter, Hugo, and mdsvex. Compare
+//! the result with the incumbent parser before using a document as a benchmark
+//! workload.
 
 mod containers;
 mod html;
@@ -15,7 +16,8 @@ use crate::options::{Dialect, Flavor, ParserOptions};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 
 use super::block_dispatcher::{
-    emit_div_fence_close, emit_div_fence_open, emit_reference_definition_lines, fence_enabled,
+    SvelteBlockInfo, emit_div_fence_close, emit_div_fence_open, emit_reference_definition_lines,
+    fence_enabled,
 };
 use super::blocks::code_blocks::{
     FenceInfo, emit_planned_fenced_math_block, is_closing_fence, is_gfm_math_fence,
@@ -33,6 +35,7 @@ use super::blocks::html_blocks::{
     HtmlBlockContext, HtmlBlockType, SoftbreakFusion, ends_at_blank_line, is_closing_marker,
     parse_html_block_with_wrapper, try_parse_html_block_start,
 };
+use super::blocks::hugo::{self, PreparedShortcode};
 use super::blocks::indented_code::parse_indented_code_block;
 use super::blocks::line_blocks::{PreparedLineBlock, is_bare_marker, try_parse_line_block_start};
 use super::blocks::lists::{ListMarker, OpenListHint, marker_start_number, try_parse_list_marker};
@@ -75,6 +78,7 @@ enum Block<'a> {
     Paragraph(Range<usize>, K),
     Atx(usize, usize),
     JupyterAtx(ParagraphBuffer, usize),
+    HugoAtx(PreparedShortcode, usize),
     Setext(Range<usize>, usize),
     Rule(usize),
     Reference(Range<usize>, ReferenceSpans),
@@ -87,6 +91,9 @@ enum Block<'a> {
     PandocHtml(html::PreparedHtml),
     Code(Range<usize>, FenceInfo, bool),
     Metadata(usize, usize, YamlContentOutcome),
+    TomlMetadata(Range<usize>),
+    Hugo(PreparedShortcode),
+    Svelte(usize, SvelteBlockInfo),
     PandocTitle(usize),
     MmdTitle(usize),
     Lines(usize, PreparedLineBlock),
@@ -119,7 +126,13 @@ fn is_quote_prose(text: &str, options: &ParserOptions) -> bool {
             && try_parse_list_marker(text, options, OpenListHint::None).is_none()
             && !(options.extensions.reference_links
                 && content.starts_with('[')
-                && reference_definition_spans(text, true, options.dialect, false).is_some());
+                && reference_definition_spans(
+                    text,
+                    true,
+                    options.dialect,
+                    options.extensions.hugo_shortcodes,
+                )
+                .is_some());
     }
     columns < 4
         && plain_container_text(content)
@@ -200,6 +213,7 @@ fn plan<'a>(
     jupyter_lines: &RefCell<super::blocks::jupyter::LookaheadCache>,
 ) -> Result<Vec<Block<'a>>, Unsupported> {
     let prefix = ContainerPrefix::from_ops(&[], false);
+    let hugo_lookahead = RefCell::default();
     let mut blocks = Vec::new();
     let mut divs = Vec::new();
     let mut math = ParagraphMath::default();
@@ -288,6 +302,18 @@ fn plan<'a>(
             blocks.push(Block::Metadata(pos, close, outcome));
             pos = close + 1;
             continue;
+        } else if origin == ParseOrigin::Document
+            && options.extensions.toml_metadata_block
+            && line.trim_start_matches('\u{feff}').trim() == "+++"
+            && lines[..pos]
+                .iter()
+                .all(|line| line.trim_start_matches('\u{feff}').trim().is_empty())
+            && let Some(count) =
+                hugo::prepare_toml_metadata(&StrippedLines::new(lines, pos, &prefix))
+        {
+            blocks.push(Block::TomlMetadata(pos..pos + count));
+            pos += count;
+            continue;
         } else if indent < 4
             && matches!(marker, Some(b'`' | b'~'))
             && let Some(fence) = try_parse_fence_open(line, options.dialect)
@@ -348,6 +374,18 @@ fn plan<'a>(
             && (fresh || !options.extensions.blank_before_header)
             && let Some(level) = try_parse_atx_heading(line)
         {
+            if options.extensions.hugo_shortcodes
+                && let Some(heading) = hugo::prepare(
+                    &StrippedLines::new(lines, pos, table_prefix)
+                        .with_hugo_lookahead(&hugo_lookahead),
+                    true,
+                    None,
+                )
+            {
+                pos += heading.line_count;
+                blocks.push(Block::HugoAtx(heading, level));
+                continue;
+            }
             if options.extensions.tex_math_jupyter
                 && let Some((heading, consumed)) = prepare_jupyter_heading(
                     &StrippedLines::new(lines, pos, &prefix).with_jupyter_lookahead(jupyter_lines),
@@ -376,7 +414,7 @@ fn plan<'a>(
                 ),
                 !options.extensions.mmd_link_attributes,
                 options.dialect,
-                false,
+                options.extensions.hugo_shortcodes,
             )
         {
             let mut end = pos;
@@ -415,6 +453,31 @@ fn plan<'a>(
             }
             pos = block.end;
             blocks.push(Block::PandocHtml(block));
+            continue;
+        } else if marker == Some(b'{')
+            && options.extensions.svelte_template
+            && let Some(block) = SvelteBlockInfo::prepare(line)
+            && !lines
+                .get(pos + 1)
+                .is_some_and(|next| try_parse_setext_heading(&[line, next], 0).is_some())
+        {
+            blocks.push(Block::Svelte(pos, block));
+        } else if marker == Some(b'{')
+            && options.extensions.hugo_shortcodes
+            && indent < 4
+            && let Some(block) = hugo::prepare(
+                &StrippedLines::new(lines, pos, table_prefix).with_hugo_lookahead(&hugo_lookahead),
+                false,
+                None,
+            )
+            && block.is_standalone()
+            && (block.line_count > 1
+                || !lines
+                    .get(pos + 1)
+                    .is_some_and(|next| try_parse_setext_heading(&[line, next], 0).is_some()))
+        {
+            pos += block.line_count;
+            blocks.push(Block::Hugo(block));
             continue;
         } else if fresh
             && options.extensions.grid_tables
@@ -591,7 +654,7 @@ fn plan<'a>(
             pos += 2;
             continue;
         } else if containers::footnote_marker(line, options).is_some()
-            || (!commonmark && fresh && containers::root_definition_term(lines, pos, options))
+            || (fresh && containers::root_definition_term(lines, pos, options))
         {
             plan_containers(
                 input,
@@ -604,8 +667,19 @@ fn plan<'a>(
             )?;
             continue;
         } else {
-            push_paragraph(&mut blocks, pos);
-            math.update(line, options, true);
+            let count = if options.extensions.hugo_shortcodes {
+                let window = StrippedLines::new(lines, pos, table_prefix)
+                    .with_hugo_lookahead(&hugo_lookahead);
+                hugo::prepare(&window, true, None).map_or(1, |span| span.line_count)
+            } else {
+                1
+            };
+            for (i, line) in (pos..).zip(&lines[pos..pos + count]) {
+                push_paragraph(&mut blocks, i);
+                math.update(line, options, true);
+            }
+            pos += count;
+            continue;
         }
         pos += 1;
     }
@@ -658,6 +732,8 @@ fn parse_at(
             | Flavor::MultiMarkdown
             | Flavor::Gfm
             | Flavor::Jupyter
+            | Flavor::Hugo
+            | Flavor::Mdsvex
     ) || options.dialect != Dialect::for_flavor(options.flavor)
     {
         return Err(Unsupported {
@@ -721,6 +797,7 @@ fn parse_at(
             Block::JupyterAtx(heading, level) => {
                 heading.emit_atx_heading(&mut builder, level, options);
             }
+            Block::HugoAtx(heading, level) => heading.emit_heading(&mut builder, level, options),
             Block::Setext(range, underline) => {
                 builder.start_node(K::HEADING.into());
                 emit_setext_heading_body(
@@ -800,6 +877,9 @@ fn parse_at(
             Block::Metadata(start, end, outcome) => {
                 emit_yaml_block(&lines, start, end, &mut builder, &diagnostics, &outcome);
             }
+            Block::TomlMetadata(range) => hugo::emit_toml_metadata(&mut builder, &lines[range]),
+            Block::Hugo(block) => hugo::emit_prepared(&mut builder, &block),
+            Block::Svelte(pos, block) => block.emit(&mut builder, lines[pos]),
             Block::PandocTitle(end) => emit_pandoc_title_block(&lines[..end], &mut builder),
             Block::MmdTitle(end) => emit_mmd_title_block(&lines[..end], &mut builder),
             Block::Lines(pos, block) => {

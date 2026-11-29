@@ -34,6 +34,8 @@ enum ComparisonFlavor {
     MultiMarkdown,
     Gfm,
     Jupyter,
+    Hugo,
+    Mdsvex,
 }
 
 #[derive(Parser)]
@@ -66,6 +68,8 @@ fn main() -> std::io::Result<()> {
         ComparisonFlavor::MultiMarkdown => Flavor::MultiMarkdown,
         ComparisonFlavor::Gfm => Flavor::Gfm,
         ComparisonFlavor::Jupyter => Flavor::Jupyter,
+        ComparisonFlavor::Hugo => Flavor::Hugo,
+        ComparisonFlavor::Mdsvex => Flavor::Mdsvex,
     });
     for file in &args.files {
         let options = load_options(file, args.config.as_deref(), flavor)?;

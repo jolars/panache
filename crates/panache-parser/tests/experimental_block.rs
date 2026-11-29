@@ -2701,3 +2701,74 @@ fn reviewed_math_extensions_and_boundaries_preserve_cst() {
     let input = format!("> $$\n> x\n{}> $$\n", "> ---\n".repeat(20_000));
     check(&input, &options);
 }
+
+#[test]
+fn mdsvex_svelte_blocks_respect_container_boundaries() {
+    let mut options = ParserOptions::for_flavor(Flavor::Mdsvex);
+    for input in [
+        include_str!("fixtures/cases/svelte_block/input.svx"),
+        "Before.\n{#each items as item}\n- {item}\n{/each}\n",
+        "> Before.\n> {#if active}\n> - Body.\n> {/if}\nOutside.\n",
+        "> Before.\n{#if active}\n\nOutside.\n",
+        "- Before.\n  {@html rendered}\n  After.\n",
+        "- Before.\n\n  {@html rendered}\n\nOutside.\n",
+        "- {value}\n\nOutside.\n",
+        "  {value} \t\r\n\r\n{value} after",
+        "{value}\n===\n",
+        "> {value}\n> ===\n",
+        "```svelte\n{#if active}\n{/if}\n```\n",
+    ] {
+        check(input, &options);
+    }
+    let input = "{#if active}\n{/if}\n";
+    let tree = check(input, &options);
+    assert_eq!(tree.first_child().unwrap().kind(), K::SVELTE_BLOCK);
+    options.extensions.svelte_template = false;
+    let tree = check(input, &options);
+    assert_eq!(tree.first_child().unwrap().kind(), K::PARAGRAPH);
+}
+
+#[test]
+fn hugo_blocks_respect_container_boundaries_and_extension_overrides() {
+    let mut options = ParserOptions::for_flavor(Flavor::Hugo);
+    for input in [
+        "> Before.\n{{< standalone >}}\n\nOutside.\n",
+        "- Before.\n{{< standalone >}}\n\nOutside.\n",
+        "> {{% box %}}\n> # literal\n> {{% /box %}}\n# Outside.\n",
+        "> {{% box %}}\n# Outside.\n{{% /box %}}\n",
+        "- Intro.\n\n  [link]: {{< relref\n    \"about.md\" >}}\n\n  [See][link]\n",
+        "- ``` {{< note\n  # literal\n  >}}\n  ```\n",
+        "``` {{< note\n# literal\n>}}\n```\n",
+        "    {{< note\n    arg=42\n    >}}\n",
+        "> <div> {{< note\n> arg=42\n> >}}\n> </div>\n",
+    ] {
+        check(input, &options);
+    }
+
+    let metadata = "\n+++\r\ntitle = \"Demo\"\r\n+++\r\n";
+    let call = "{{% box %}}\n\n# literal\n\n{{% /box %}}\n";
+    let input = format!("{metadata}\n{call}");
+    let tree = check(&input, &options);
+    assert!(tree.children().any(|node| node.kind() == K::TOML_METADATA));
+    assert!(
+        tree.children()
+            .any(|node| node.kind() == K::HUGO_SHORTCODE_BLOCK)
+    );
+
+    options.extensions.hugo_shortcodes = false;
+    let tree = check(&input, &options);
+    assert!(tree.children().any(|node| node.kind() == K::TOML_METADATA));
+    assert!(
+        !tree
+            .children()
+            .any(|node| node.kind() == K::HUGO_SHORTCODE_BLOCK)
+    );
+    options.extensions.toml_metadata_block = false;
+    options.extensions.hugo_shortcodes = true;
+    let tree = check(&input, &options);
+    assert!(!tree.children().any(|node| node.kind() == K::TOML_METADATA));
+    assert!(
+        tree.children()
+            .any(|node| node.kind() == K::HUGO_SHORTCODE_BLOCK)
+    );
+}
