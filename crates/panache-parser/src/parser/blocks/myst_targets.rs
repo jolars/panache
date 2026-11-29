@@ -12,7 +12,12 @@
 //! All are single-line leaf blocks; only structural recognition lives here,
 //! emission is handled by their dispatcher parsers.
 
+use rowan::GreenNodeBuilder;
+
+#[cfg(feature = "experimental-block-parser")]
+use crate::options::Extensions;
 use crate::parser::utils::helpers::strip_newline;
+use crate::syntax::SyntaxKind;
 
 /// A detected `(label)=` target. Offsets are byte indices into the line passed
 /// to [`try_parse_target`] (newline excluded).
@@ -134,6 +139,118 @@ pub(crate) fn try_parse_block_break(content: &str) -> Option<BlockBreak> {
         marker_end,
         metadata,
     })
+}
+
+#[cfg(feature = "experimental-block-parser")]
+pub(crate) enum Leaf {
+    Target(Target),
+    Comment,
+    BlockBreak(BlockBreak),
+}
+
+#[cfg(feature = "experimental-block-parser")]
+impl Leaf {
+    pub(crate) fn detect(line: &str, extensions: &Extensions) -> Option<Self> {
+        match line.trim_start_matches(' ').as_bytes().first()? {
+            b'(' if extensions.myst_targets => try_parse_target(line).map(Self::Target),
+            b'%' if extensions.myst_comments && is_comment_line(line) => Some(Self::Comment),
+            b'+' if extensions.myst_block_breaks => {
+                try_parse_block_break(line).map(Self::BlockBreak)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn emit(self, builder: &mut GreenNodeBuilder<'static>, line: &str) {
+        match self {
+            Self::Target(target) => emit_target(builder, line, target),
+            Self::Comment => emit_comment(builder, line),
+            Self::BlockBreak(block_break) => emit_block_break(builder, line, block_break),
+        }
+    }
+}
+
+pub(crate) fn emit_target(builder: &mut GreenNodeBuilder<'static>, line: &str, target: Target) {
+    let (content, newline) = strip_newline(line);
+
+    builder.start_node(SyntaxKind::MYST_TARGET.into());
+    if target.indent_len > 0 {
+        builder.token(SyntaxKind::WHITESPACE.into(), &content[..target.indent_len]);
+    }
+    builder.token(
+        SyntaxKind::TEXT.into(),
+        &content[target.indent_len..target.label.0],
+    );
+    builder.token(
+        SyntaxKind::MYST_TARGET_LABEL.into(),
+        &content[target.label.0..target.label.1],
+    );
+    builder.token(
+        SyntaxKind::TEXT.into(),
+        &content[target.label.1..target.marker_end],
+    );
+    let trailing = &content[target.marker_end..];
+    if !trailing.is_empty() {
+        builder.token(SyntaxKind::WHITESPACE.into(), trailing);
+    }
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
+    }
+    builder.finish_node(); // MYST_TARGET
+}
+
+pub(crate) fn emit_comment(builder: &mut GreenNodeBuilder<'static>, line: &str) {
+    let (content, newline) = strip_newline(line);
+    let indent_len = content.bytes().take(3).take_while(|&b| b == b' ').count();
+
+    builder.start_node(SyntaxKind::MYST_COMMENT.into());
+    if indent_len > 0 {
+        builder.token(SyntaxKind::WHITESPACE.into(), &content[..indent_len]);
+    }
+    builder.token(SyntaxKind::TEXT.into(), &content[indent_len..]);
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
+    }
+    builder.finish_node(); // MYST_COMMENT
+}
+
+pub(crate) fn emit_block_break(
+    builder: &mut GreenNodeBuilder<'static>,
+    line: &str,
+    bb: BlockBreak,
+) {
+    let (content, newline) = strip_newline(line);
+
+    builder.start_node(SyntaxKind::MYST_BLOCK_BREAK.into());
+    if bb.indent_len > 0 {
+        builder.token(SyntaxKind::WHITESPACE.into(), &content[..bb.indent_len]);
+    }
+    builder.token(
+        SyntaxKind::MYST_BLOCK_BREAK_MARKER.into(),
+        &content[bb.indent_len..bb.marker_end],
+    );
+    let (meta_start, meta_end) = bb.metadata;
+    if meta_end > meta_start {
+        if meta_start > bb.marker_end {
+            builder.token(
+                SyntaxKind::WHITESPACE.into(),
+                &content[bb.marker_end..meta_start],
+            );
+        }
+        builder.token(
+            SyntaxKind::MYST_BLOCK_BREAK_META.into(),
+            &content[meta_start..meta_end],
+        );
+        if meta_end < content.len() {
+            builder.token(SyntaxKind::WHITESPACE.into(), &content[meta_end..]);
+        }
+    } else if bb.marker_end < content.len() {
+        builder.token(SyntaxKind::WHITESPACE.into(), &content[bb.marker_end..]);
+    }
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
+    }
+    builder.finish_node(); // MYST_BLOCK_BREAK
 }
 
 #[cfg(test)]

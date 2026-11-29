@@ -292,7 +292,7 @@ timing. Compare the results with the previous checkpoint to spot regressions.
   block handling with focused parity fixtures.
 - [x] Enable Hugo and mdsvex. Cover block shortcodes and Svelte blocks with
   their respective flavor fixtures.
-- [ ] Port MyST directives, targets, and other MyST block rules. Check directive
+- [x] Port MyST directives, targets, and other MyST block rules. Check directive
   body and closing-fence behavior against the MyST fixtures.
 - [ ] Port VitePress containers and alert handling. Check nested containers,
   code fences, and unclosed containers.

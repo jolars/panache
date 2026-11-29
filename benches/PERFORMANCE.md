@@ -874,3 +874,83 @@ Hugo and mdsvex parser fixtures.
 | `svelte_template` | 50.1 / 56.0 → 34.4 / 38.7 | 60.5 / 64.5 → 41.8 / 45.7 | 3.0 / 3.1 → 3.1 / 3.2 | 4.9 / 5.2 → 2.7 / 2.9 |
 
 All 25 Hugo and mdsvex parser fixtures reached timing.
+
+### MyST checkpoint
+
+Both release builds ran on logical CPU 4 of the AMD Ryzen 9 7900 with
+Rust 1.98.1. The comparison reran the 78 workloads from the Hugo and
+mdsvex checkpoint with the same documents and options, using `a087a213` as
+the baseline. Both builds passed source, CST, and diagnostic parity on
+those workloads. The baseline rejected all 23 MyST parser fixtures and
+16 MyST formatter inputs before timing. All reached timing with the MyST
+port and passed the same parity checks, including chained edits where
+the input had at least two blank lines. The planner also matched the
+incumbent on all 73 vendored MyST examples.
+
+The table gives the median across the 78 shared workloads of the
+planner's time as a percentage of the incumbent's time. For edits,
+the median includes only workloads that ran the edit sequence.
+
+| Operation | Median, baseline → MyST port | p95, baseline → MyST port |
+| --- | ---: | ---: |
+| Full parse | 68% → 68% | 69% → 69% |
+| Line-start edit | 76% → 75% | 77% → 74% |
+| Typing edit | 98% → 99% | 97% → 93% |
+| Whole-file replacement | 57% → 58% | 58% → 58% |
+
+Each cell gives median and p95 in microseconds, with the incumbent on
+the left and the planner on the right. A dash marks a fixture with fewer
+than two blank lines for the edit sequence. The table includes the ten
+shared documents and both sets of MyST fixtures.
+
+| Workload | Full parse | Line-start edit | Typing edit | Whole-file replacement |
+| --- | ---: | ---: | ---: | ---: |
+| `README.md` | 397.3 / 417.6 → 245.2 / 260.1 | 230.6 / 243.7 → 198.1 / 209.5 | 4.5 / 5.0 → 4.5 / 5.0 | 3.5 / 4.0 → 2.1 / 2.4 |
+| `benches/documents/pandoc_manual.md` | 5090.2 / 5218.4 → 2983.1 / 3105.9 | 1479.1 / 1515.5 → 1449.3 / 1493.4 | 46.7 / 50.9 → 45.9 / 50.0 | 5.0 / 7.3 → 4.0 / 5.4 |
+| `crates/panache-parser/README.md` | 17.8 / 18.3 → 10.7 / 11.1 | 16.9 / 17.8 → 12.3 / 12.8 | 9.9 / 10.2 → 7.0 / 7.2 | 1.5 / 1.6 → 0.8 / 0.9 |
+| `docs/guide/integrations.qmd` | 163.3 / 173.1 → 104.1 / 115.0 | 95.1 / 100.9 → 84.5 / 89.2 | 44.2 / 48.4 → 38.4 / 41.3 | 2.5 / 2.7 → 1.3 / 1.4 |
+| `docs/getting-started.qmd` | 270.3 / 280.3 → 165.0 / 172.4 | 110.3 / 116.6 → 101.2 / 108.5 | 50.2 / 54.7 → 45.8 / 50.3 | 2.4 / 2.5 → 1.3 / 1.4 |
+| `docs/guide/performance.qmd` | 1073.8 / 1103.7 → 928.9 / 953.8 | 213.6 / 229.9 → 199.9 / 207.6 | 109.3 / 114.5 → 99.6 / 103.9 | 3.0 / 3.1 → 1.5 / 1.7 |
+| `benches/documents/large_authoring.qmd` | 593.4 / 616.5 → 408.1 / 428.5 | 219.4 / 231.7 → 212.5 / 219.7 | 4.4 / 4.6 → 4.4 / 4.6 | 2.7 / 2.8 → 1.6 / 1.7 |
+| `benches/documents/tables.qmd` | 690.0 / 716.9 → 527.4 / 559.4 | 235.1 / 261.4 → 229.2 / 240.4 | 115.9 / 132.3 → 110.9 / 122.7 | 2.7 / 2.9 → 1.5 / 1.7 |
+| `benches/documents/math.qmd` | 510.8 / 547.6 → 345.5 / 362.2 | 207.4 / 223.4 → 199.4 / 282.2 | 92.1 / 98.9 → 87.4 / 98.7 | 2.6 / 2.8 → 1.4 / 1.6 |
+| `benches/documents/math.qmd (grid tables disabled)` | 495.3 / 538.4 → 336.3 / 353.2 | 204.1 / 228.1 → 195.6 / 214.2 | 89.9 / 99.5 → 84.8 / 93.2 | 2.5 / 2.9 → 1.4 / 1.5 |
+| `myst_block_break` | 2.2 / 2.3 → 1.1 / 1.2 | 2.3 / 3.2 → 1.9 / 2.7 | 0.4 / 0.5 → 0.4 / 0.4 | 1.6 / 1.7 → 0.9 / 1.0 |
+| `myst_comment` | 1.3 / 1.4 → 0.6 / 0.7 | — | — | — |
+| `myst_directive_arg_options` | 3.2 / 3.3 → 2.7 / 2.9 | 5.5 / 5.7 → 4.5 / 4.7 | 4.7 / 5.0 → 3.7 / 3.9 | 1.5 / 1.5 → 0.8 / 0.8 |
+| `myst_directive_basic` | 2.7 / 2.9 → 1.9 / 2.1 | — | — | — |
+| `myst_directive_code_fences` | 27.1 / 28.7 → 15.2 / 17.4 | 15.9 / 22.8 → 12.2 / 17.0 | 0.6 / 0.8 → 0.5 / 0.8 | 1.8 / 2.7 → 1.0 / 1.4 |
+| `myst_directive_code_verbatim` | 1.0 / 1.1 → 1.1 / 1.3 | — | — | — |
+| `myst_directive_colon_fence` | 1.8 / 1.8 → 1.4 / 1.5 | — | — | — |
+| `myst_directive_disabled` | 0.9 / 1.0 → 0.7 / 0.8 | — | — | — |
+| `myst_directive_html_closer` | 18.9 / 20.5 → 10.9 / 11.3 | 10.9 / 11.5 → 8.7 / 9.1 | 8.6 / 8.9 → 6.3 / 6.5 | 1.6 / 1.7 → 0.9 / 0.9 |
+| `myst_directive_math_verbatim` | 1.1 / 1.3 → 1.2 / 1.4 | — | — | — |
+| `myst_directive_nested` | 4.1 / 4.2 → 2.6 / 2.7 | 5.4 / 5.6 → 4.1 / 4.3 | 4.9 / 5.2 → 3.5 / 3.7 | 1.5 / 1.6 → 0.8 / 0.9 |
+| `myst_directive_options_no_blank` | 2.1 / 2.2 → 1.6 / 1.8 | — | — | — |
+| `myst_directive_outer_closer` | 18.5 / 20.3 → 12.2 / 12.6 | 20.1 / 21.0 → 14.1 / 14.9 | 17.7 / 18.5 → 11.9 / 12.4 | 1.6 / 1.7 → 0.8 / 0.9 |
+| `myst_directive_toctree` | 1.5 / 1.7 → 1.8 / 2.0 | — | — | — |
+| `myst_directive_unknown` | 5.6 / 5.9 → 4.8 / 5.1 | 6.9 / 7.6 → 6.5 / 6.8 | 6.8 / 7.6 → 6.4 / 6.6 | 1.6 / 1.7 → 0.8 / 0.9 |
+| `myst_directive_verbatim_inner_fence` | 1.7 / 1.8 → 1.8 / 1.9 | — | — | — |
+| `myst_directive_vs_codeblock` | 3.5 / 3.6 → 2.7 / 2.9 | 3.6 / 3.8 → 3.0 / 3.2 | 2.8 / 2.9 → 2.2 / 2.3 | 1.6 / 1.7 → 0.8 / 0.9 |
+| `myst_frontmatter` | 12.4 / 13.2 → 11.0 / 11.6 | — | — | — |
+| `myst_role_basic` | 1.4 / 1.4 → 0.9 / 1.0 | — | — | — |
+| `myst_role_disabled` | 1.1 / 1.1 → 0.6 / 0.6 | — | — | — |
+| `myst_role_double_backtick` | 1.1 / 1.2 → 0.7 / 0.7 | — | — | — |
+| `myst_substitution` | 1.3 / 1.4 → 0.8 / 0.9 | — | — | — |
+| `myst_target` | 1.2 / 2.2 → 0.7 / 1.2 | — | — | — |
+| `formatter myst_block_break` | 3.5 / 3.5 → 1.6 / 1.7 | 3.8 / 4.0 → 2.8 / 3.1 | 0.4 / 0.4 → 0.5 / 0.5 | 1.5 / 1.7 → 0.9 / 1.0 |
+| `formatter myst_code_block_body` | 1.3 / 1.3 → 1.4 / 1.5 | 2.2 / 2.4 → 2.5 / 2.6 | 2.0 / 2.1 → 2.3 / 2.4 | 1.5 / 1.6 → 0.8 / 0.8 |
+| `formatter myst_directive` | 5.5 / 5.7 → 4.3 / 4.5 | 8.1 / 8.6 → 6.4 / 6.9 | 7.3 / 7.7 → 5.5 / 5.7 | 1.5 / 1.6 → 0.8 / 0.9 |
+| `formatter myst_directive_code_blank_lines` | 7.9 / 8.2 → 6.5 / 6.8 | 8.7 / 9.4 → 7.4 / 7.9 | 6.9 / 7.4 → 5.6 / 5.8 | 1.6 / 1.6 → 0.8 / 0.9 |
+| `formatter myst_directive_code_fences` | 26.9 / 28.1 → 15.4 / 16.1 | 15.9 / 17.0 → 12.1 / 12.9 | 0.6 / 0.7 → 0.5 / 0.6 | 1.8 / 1.9 → 1.0 / 1.1 |
+| `formatter myst_directive_html_closer` | 18.8 / 19.5 → 10.8 / 11.5 | 10.9 / 11.5 → 8.7 / 9.1 | 8.6 / 8.9 → 6.4 / 6.6 | 1.6 / 1.8 → 0.9 / 0.9 |
+| `formatter myst_directive_leading_rule` | 9.7 / 10.0 → 5.6 / 5.8 | 10.7 / 11.3 → 6.7 / 6.9 | 10.8 / 11.4 → 6.7 / 6.9 | 1.6 / 1.7 → 0.8 / 0.9 |
+| `formatter myst_directive_literal_indent` | 6.2 / 6.4 → 5.5 / 5.8 | 7.5 / 8.3 → 7.1 / 7.4 | 7.2 / 8.0 → 6.7 / 7.0 | 1.6 / 1.6 → 0.8 / 0.9 |
+| `formatter myst_directive_markdown_indent` | 16.7 / 17.3 → 10.8 / 11.3 | 20.1 / 21.7 → 13.7 / 14.4 | 10.7 / 11.5 → 8.1 / 8.6 | 1.6 / 1.7 → 0.8 / 0.8 |
+| `formatter myst_directive_outer_closer` | 19.0 / 19.8 → 12.4 / 13.3 | 20.3 / 21.4 → 14.2 / 15.0 | 17.8 / 18.5 → 11.8 / 12.2 | 1.6 / 1.7 → 0.8 / 0.9 |
+| `formatter myst_directive_unclosed_code` | 4.7 / 4.9 → 3.9 / 4.2 | 6.7 / 6.9 → 5.8 / 6.0 | 2.9 / 3.2 → 2.6 / 2.7 | 1.6 / 1.8 → 0.9 / 1.0 |
+| `formatter myst_directive_unknown` | 5.7 / 5.9 → 5.0 / 5.3 | 6.9 / 7.6 → 6.4 / 6.7 | 6.8 / 7.5 → 6.3 / 6.5 | 1.6 / 1.6 → 0.8 / 0.9 |
+| `formatter myst_eval_rst` | 0.8 / 0.8 → 0.8 / 0.9 | — | — | — |
+| `formatter myst_eval_rst_blockquote_list` | 4.6 / 4.8 → 3.6 / 3.8 | 5.9 / 6.3 → 4.9 / 5.2 | 1.9 / 2.1 → 1.7 / 1.8 | 1.6 / 1.7 → 0.9 / 0.9 |
+| `formatter myst_eval_rst_list` | 4.0 / 4.3 → 3.0 / 3.2 | 5.3 / 5.5 → 4.4 / 4.6 | 5.0 / 5.3 → 4.2 / 4.3 | 1.6 / 1.7 → 0.8 / 0.9 |
+| `formatter myst_toctree` | 1.6 / 1.7 → 1.8 / 2.0 | — | — | — |

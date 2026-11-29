@@ -19,10 +19,16 @@
 //! closer must repeat the opener's fence character at least as many times as
 //! the opener, which is why the container records the fence char and count.
 
+use rowan::GreenNodeBuilder;
+
 use crate::options::Extensions;
 use crate::parser::utils::helpers::{strip_leading_spaces, strip_newline};
+use crate::syntax::SyntaxKind;
 
-use super::container_prefix::ContainerPrefix;
+use super::blockquotes::count_blockquote_markers;
+use super::container_prefix::{
+    ContainerPrefix, StrippedLines, bq_outer_of_list, strip_list_indent,
+};
 
 /// A directive's closer, checked in the frame where its opener appeared.
 pub(crate) struct DirectiveCloser {
@@ -213,6 +219,239 @@ pub(crate) fn is_directive_closing_fence(content: &str, fence_char: u8, open_cou
         return false;
     }
     trimmed[count..].trim().is_empty()
+}
+
+/// Lines consumed with an opener, including the body for verbatim directives.
+pub(crate) struct PreparedDirective {
+    options: Vec<DirectiveOption>,
+    body_lines: usize,
+    closed: bool,
+}
+
+impl PreparedDirective {
+    pub(crate) fn new(lines: &StrippedLines<'_, '_>, open: &DirectiveOpen) -> Self {
+        let mut options = Vec::new();
+        for idx in 1..lines.remaining() {
+            let line = lines.peek_prefix_at(lines.pos() + idx);
+            if is_directive_closing_fence(line, open.fence_char, open.fence_count) {
+                break;
+            }
+            let Some(option) = try_parse_directive_option(line) else {
+                break;
+            };
+            options.push(option);
+        }
+
+        let mut prepared = Self {
+            options,
+            body_lines: 0,
+            closed: false,
+        };
+        if open.is_verbatim {
+            let prefix = lines.prefix();
+            let bq_outer = bq_outer_of_list(prefix);
+            for i in lines.pos() + prepared.line_count()..lines.raw().len() {
+                let raw = lines.raw()[i];
+                let probe = if bq_outer {
+                    raw
+                } else {
+                    strip_list_indent(raw, prefix.list_content_col())
+                };
+                if count_blockquote_markers(probe).0 < prefix.bq_depth() {
+                    break;
+                }
+                if is_directive_closing_fence(lines.strip_at(i), open.fence_char, open.fence_count)
+                {
+                    prepared.closed = true;
+                    break;
+                }
+                prepared.body_lines += 1;
+            }
+        }
+        prepared
+    }
+
+    pub(crate) fn line_count(&self) -> usize {
+        1 + self.options.len() + self.body_lines + usize::from(self.closed)
+    }
+
+    pub(crate) fn emit(
+        &self,
+        builder: &mut GreenNodeBuilder<'static>,
+        lines: &StrippedLines<'_, '_>,
+        first: &str,
+        open: &DirectiveOpen,
+    ) {
+        emit_directive_open(builder, first, open);
+        for (i, option) in self.options.iter().enumerate() {
+            let tail = lines.emit_prefix_at(builder, lines.pos() + i + 1);
+            emit_directive_option(builder, tail, option);
+        }
+        let body_start = lines.pos() + 1 + self.options.len();
+        let body_end = body_start + self.body_lines;
+        if self.body_lines != 0 {
+            builder.start_node(SyntaxKind::MYST_DIRECTIVE_BODY.into());
+            for i in body_start..body_end {
+                let tail = lines.emit_prefix_at(builder, i);
+                let (text, newline) = strip_newline(tail);
+                if !text.is_empty() {
+                    builder.token(SyntaxKind::TEXT.into(), text);
+                }
+                if !newline.is_empty() {
+                    builder.token(SyntaxKind::NEWLINE.into(), newline);
+                }
+            }
+            builder.finish_node();
+        }
+        if self.closed {
+            let tail = lines.emit_prefix_at(builder, body_end);
+            emit_directive_close(builder, tail, open.fence_char);
+        }
+        if open.is_verbatim {
+            builder.finish_node();
+        }
+    }
+}
+
+pub(crate) fn emit_directive_open(
+    builder: &mut GreenNodeBuilder<'static>,
+    line: &str,
+    open: &DirectiveOpen,
+) {
+    builder.start_node(SyntaxKind::MYST_DIRECTIVE.into());
+    builder.start_node(SyntaxKind::MYST_DIRECTIVE_OPEN.into());
+
+    let (content, newline) = strip_newline(line);
+
+    let mut cursor = 0;
+    if open.indent_len > 0 {
+        builder.token(SyntaxKind::WHITESPACE.into(), &content[..open.indent_len]);
+        cursor = open.indent_len;
+    }
+
+    let fence_end = cursor + open.fence_count;
+    builder.token(
+        SyntaxKind::MYST_DIRECTIVE_FENCE.into(),
+        &content[cursor..fence_end],
+    );
+
+    let name_end = fence_end + open.name_len;
+    builder.token(
+        SyntaxKind::MYST_DIRECTIVE_NAME.into(),
+        &content[fence_end..name_end],
+    );
+
+    let rest = &content[name_end..];
+    if !rest.is_empty() {
+        let trimmed = rest.trim_start();
+        let lead_ws = rest.len() - trimmed.len();
+        if lead_ws > 0 {
+            builder.token(SyntaxKind::WHITESPACE.into(), &rest[..lead_ws]);
+        }
+        let arg = trimmed.trim_end();
+        if arg.is_empty() {
+            if !trimmed.is_empty() {
+                builder.token(SyntaxKind::WHITESPACE.into(), trimmed);
+            }
+        } else {
+            builder.token(SyntaxKind::MYST_DIRECTIVE_ARG.into(), arg);
+            let trail = &trimmed[arg.len()..];
+            if !trail.is_empty() {
+                builder.token(SyntaxKind::WHITESPACE.into(), trail);
+            }
+        }
+    }
+
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
+    }
+
+    builder.finish_node(); // MYST_DIRECTIVE_OPEN
+}
+
+fn emit_directive_option(
+    builder: &mut GreenNodeBuilder<'static>,
+    line: &str,
+    opt: &DirectiveOption,
+) {
+    let (content, newline) = strip_newline(line);
+
+    builder.start_node(SyntaxKind::MYST_DIRECTIVE_OPTION.into());
+
+    let mut cursor = 0;
+    if opt.indent_len > 0 {
+        builder.token(SyntaxKind::WHITESPACE.into(), &content[..opt.indent_len]);
+        cursor = opt.indent_len;
+    }
+
+    builder.token(
+        SyntaxKind::MYST_DIRECTIVE_OPTION_MARKER.into(),
+        &content[cursor..cursor + 1],
+    );
+    cursor += 1;
+    let name_end = cursor + opt.name_len;
+    builder.token(
+        SyntaxKind::MYST_DIRECTIVE_OPTION_NAME.into(),
+        &content[cursor..name_end],
+    );
+    builder.token(
+        SyntaxKind::MYST_DIRECTIVE_OPTION_MARKER.into(),
+        &content[name_end..name_end + 1],
+    );
+
+    let rest = &content[name_end + 1..];
+    if !rest.is_empty() {
+        let trimmed = rest.trim_start();
+        let lead_ws = rest.len() - trimmed.len();
+        if lead_ws > 0 {
+            builder.token(SyntaxKind::WHITESPACE.into(), &rest[..lead_ws]);
+        }
+        let value = trimmed.trim_end();
+        if value.is_empty() {
+            if !trimmed.is_empty() {
+                builder.token(SyntaxKind::WHITESPACE.into(), trimmed);
+            }
+        } else {
+            builder.token(SyntaxKind::MYST_DIRECTIVE_OPTION_VALUE.into(), value);
+            let trail = &trimmed[value.len()..];
+            if !trail.is_empty() {
+                builder.token(SyntaxKind::WHITESPACE.into(), trail);
+            }
+        }
+    }
+
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
+    }
+
+    builder.finish_node(); // MYST_DIRECTIVE_OPTION
+}
+
+pub(crate) fn emit_directive_close(
+    builder: &mut GreenNodeBuilder<'static>,
+    line: &str,
+    fence_char: u8,
+) {
+    let (content, newline) = strip_newline(line);
+
+    builder.start_node(SyntaxKind::MYST_DIRECTIVE_CLOSE.into());
+
+    let lead_ws = content.bytes().take(3).take_while(|&b| b == b' ').count();
+    if lead_ws > 0 {
+        builder.token(SyntaxKind::WHITESPACE.into(), &content[..lead_ws]);
+    }
+    let after = &content[lead_ws..];
+    let fence_len = after.bytes().take_while(|&b| b == fence_char).count();
+    builder.token(SyntaxKind::MYST_DIRECTIVE_FENCE.into(), &after[..fence_len]);
+    let trail = &after[fence_len..];
+    if !trail.is_empty() {
+        builder.token(SyntaxKind::WHITESPACE.into(), trail);
+    }
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
+    }
+
+    builder.finish_node(); // MYST_DIRECTIVE_CLOSE
 }
 
 #[cfg(test)]

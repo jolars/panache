@@ -25,9 +25,7 @@ use super::blocks::code_blocks::{
     CodeBlockType, ContainerExitScan, FenceInfo, InfoString, is_closing_fence, is_gfm_math_fence,
     parse_fenced_code_block, parse_fenced_math_block, try_parse_fence_open,
 };
-use super::blocks::container_prefix::{
-    ContainerPrefix, StrippedLines, bq_outer_of_list, strip_list_indent,
-};
+use super::blocks::container_prefix::{ContainerPrefix, StrippedLines};
 use super::blocks::definition_lists::{
     definition_marker_in_list_frame, next_line_is_definition_marker,
 };
@@ -58,11 +56,12 @@ use super::blocks::metadata::{
     try_parse_pandoc_title_block, try_parse_yaml_block,
 };
 use super::blocks::myst_directives::{
-    DirectiveCloser, DirectiveOpen, DirectiveOption, is_directive_closing_fence,
-    try_parse_directive_open, try_parse_directive_option,
+    DirectiveCloser, DirectiveOpen, PreparedDirective, emit_directive_close,
+    is_directive_closing_fence, try_parse_directive_open,
 };
 use super::blocks::myst_targets::{
-    BlockBreak, Target, is_comment_line, try_parse_block_break, try_parse_target,
+    BlockBreak, Target, emit_block_break, emit_comment, emit_target, is_comment_line,
+    try_parse_block_break, try_parse_target,
 };
 use super::blocks::raw_blocks;
 use super::blocks::reference_links::{
@@ -2393,8 +2392,6 @@ impl BlockParser for MystDirectiveOpenParser {
         lines: &StrippedLines<'_, '_>,
         payload: Option<&dyn Any>,
     ) -> usize {
-        use crate::syntax::SyntaxKind;
-
         let line = lines.first();
         let open = payload
             .and_then(|p| p.downcast_ref::<DirectiveOpen>())
@@ -2402,205 +2399,14 @@ impl BlockParser for MystDirectiveOpenParser {
             .or_else(|| try_parse_directive_open(line, &ctx.config.extensions))
             .expect("directive opener should exist");
 
-        builder.start_node(SyntaxKind::MYST_DIRECTIVE.into());
-        builder.start_node(SyntaxKind::MYST_DIRECTIVE_OPEN.into());
-
-        let (content, newline) = strip_newline(line);
-
-        let mut cursor = 0;
-        if open.indent_len > 0 {
-            builder.token(SyntaxKind::WHITESPACE.into(), &content[..open.indent_len]);
-            cursor = open.indent_len;
-        }
-
-        let fence_end = cursor + open.fence_count;
-        builder.token(
-            SyntaxKind::MYST_DIRECTIVE_FENCE.into(),
-            &content[cursor..fence_end],
-        );
-
-        let name_end = fence_end + open.name_len;
-        builder.token(
-            SyntaxKind::MYST_DIRECTIVE_NAME.into(),
-            &content[fence_end..name_end],
-        );
-
-        let rest = &content[name_end..];
-        if !rest.is_empty() {
-            let trimmed = rest.trim_start();
-            let lead_ws = rest.len() - trimmed.len();
-            if lead_ws > 0 {
-                builder.token(SyntaxKind::WHITESPACE.into(), &rest[..lead_ws]);
-            }
-            let arg = trimmed.trim_end();
-            if arg.is_empty() {
-                if !trimmed.is_empty() {
-                    builder.token(SyntaxKind::WHITESPACE.into(), trimmed);
-                }
-            } else {
-                builder.token(SyntaxKind::MYST_DIRECTIVE_ARG.into(), arg);
-                let trail = &trimmed[arg.len()..];
-                if !trail.is_empty() {
-                    builder.token(SyntaxKind::WHITESPACE.into(), trail);
-                }
-            }
-        }
-
-        if !newline.is_empty() {
-            builder.token(SyntaxKind::NEWLINE.into(), newline);
-        }
-
-        builder.finish_node(); // MYST_DIRECTIVE_OPEN
-
-        let mut consumed = 0;
-        loop {
-            let idx = 1 + consumed;
-            if idx >= lines.remaining() {
-                break;
-            }
-            let opt_line = lines.get(idx);
-            if is_directive_closing_fence(opt_line, open.fence_char, open.fence_count) {
-                break;
-            }
-            let Some(opt) = try_parse_directive_option(opt_line) else {
-                break;
-            };
-            emit_directive_option(builder, opt_line, &opt);
-            consumed += 1;
-        }
-
-        if !open.is_verbatim {
-            return 1 + consumed;
-        }
-
-        let total = emit_verbatim_directive_body(builder, lines, &open, 1 + consumed);
-        builder.finish_node(); // MYST_DIRECTIVE
-        total
+        let prepared = PreparedDirective::new(lines, &open);
+        prepared.emit(builder, lines, line, &open);
+        prepared.line_count()
     }
 
     fn name(&self) -> &'static str {
         "myst_directive_open"
     }
-}
-
-fn emit_verbatim_directive_body(
-    builder: &mut GreenNodeBuilder<'static>,
-    lines: &StrippedLines<'_, '_>,
-    open: &DirectiveOpen,
-    body_rel: usize,
-) -> usize {
-    use crate::syntax::SyntaxKind;
-
-    let raw = lines.raw();
-    let start = lines.pos();
-    let body_start = start + body_rel;
-
-    let prefix = lines.prefix();
-    let bq_depth = prefix.bq_depth();
-    let list_content_col = prefix.list_content_col();
-    let bq_outer = bq_outer_of_list(prefix);
-
-    let mut scan = body_start;
-    let mut found_closer = false;
-    while scan < raw.len() {
-        let probe = if bq_outer {
-            raw[scan]
-        } else {
-            strip_list_indent(raw[scan], list_content_col)
-        };
-        let (line_bq_depth, _) = count_blockquote_markers(probe);
-        if line_bq_depth < bq_depth {
-            break;
-        }
-        if is_directive_closing_fence(lines.strip_at(scan), open.fence_char, open.fence_count) {
-            found_closer = true;
-            break;
-        }
-        scan += 1;
-    }
-
-    if scan > body_start {
-        builder.start_node(SyntaxKind::MYST_DIRECTIVE_BODY.into());
-        for i in body_start..scan {
-            let tail = lines.emit_prefix_at(builder, i);
-            let (text, newline) = strip_newline(tail);
-            if !text.is_empty() {
-                builder.token(SyntaxKind::TEXT.into(), text);
-            }
-            if !newline.is_empty() {
-                builder.token(SyntaxKind::NEWLINE.into(), newline);
-            }
-        }
-        builder.finish_node(); // MYST_DIRECTIVE_BODY
-    }
-
-    if found_closer {
-        let tail = lines.emit_prefix_at(builder, scan);
-        emit_directive_close(builder, tail, open.fence_char);
-        scan += 1;
-    }
-
-    scan - start
-}
-
-fn emit_directive_option(
-    builder: &mut GreenNodeBuilder<'static>,
-    line: &str,
-    opt: &DirectiveOption,
-) {
-    use crate::syntax::SyntaxKind;
-
-    let (content, newline) = strip_newline(line);
-
-    builder.start_node(SyntaxKind::MYST_DIRECTIVE_OPTION.into());
-
-    let mut cursor = 0;
-    if opt.indent_len > 0 {
-        builder.token(SyntaxKind::WHITESPACE.into(), &content[..opt.indent_len]);
-        cursor = opt.indent_len;
-    }
-
-    builder.token(
-        SyntaxKind::MYST_DIRECTIVE_OPTION_MARKER.into(),
-        &content[cursor..cursor + 1],
-    );
-    cursor += 1;
-    let name_end = cursor + opt.name_len;
-    builder.token(
-        SyntaxKind::MYST_DIRECTIVE_OPTION_NAME.into(),
-        &content[cursor..name_end],
-    );
-    builder.token(
-        SyntaxKind::MYST_DIRECTIVE_OPTION_MARKER.into(),
-        &content[name_end..name_end + 1],
-    );
-
-    let rest = &content[name_end + 1..];
-    if !rest.is_empty() {
-        let trimmed = rest.trim_start();
-        let lead_ws = rest.len() - trimmed.len();
-        if lead_ws > 0 {
-            builder.token(SyntaxKind::WHITESPACE.into(), &rest[..lead_ws]);
-        }
-        let value = trimmed.trim_end();
-        if value.is_empty() {
-            if !trimmed.is_empty() {
-                builder.token(SyntaxKind::WHITESPACE.into(), trimmed);
-            }
-        } else {
-            builder.token(SyntaxKind::MYST_DIRECTIVE_OPTION_VALUE.into(), value);
-            let trail = &trimmed[value.len()..];
-            if !trail.is_empty() {
-                builder.token(SyntaxKind::WHITESPACE.into(), trail);
-            }
-        }
-    }
-
-    if !newline.is_empty() {
-        builder.token(SyntaxKind::NEWLINE.into(), newline);
-    }
-
-    builder.finish_node(); // MYST_DIRECTIVE_OPTION
 }
 
 /// Closer for MyST directives. Active only when inside a directive (the
@@ -2648,31 +2454,6 @@ impl BlockParser for MystDirectiveCloseParser {
     }
 }
 
-fn emit_directive_close(builder: &mut GreenNodeBuilder<'static>, line: &str, fence_char: u8) {
-    use crate::syntax::SyntaxKind;
-
-    let (content, newline) = strip_newline(line);
-
-    builder.start_node(SyntaxKind::MYST_DIRECTIVE_CLOSE.into());
-
-    let lead_ws = content.bytes().take(3).take_while(|&b| b == b' ').count();
-    if lead_ws > 0 {
-        builder.token(SyntaxKind::WHITESPACE.into(), &content[..lead_ws]);
-    }
-    let after = &content[lead_ws..];
-    let fence_len = after.bytes().take_while(|&b| b == fence_char).count();
-    builder.token(SyntaxKind::MYST_DIRECTIVE_FENCE.into(), &after[..fence_len]);
-    let trail = &after[fence_len..];
-    if !trail.is_empty() {
-        builder.token(SyntaxKind::WHITESPACE.into(), trail);
-    }
-    if !newline.is_empty() {
-        builder.token(SyntaxKind::NEWLINE.into(), newline);
-    }
-
-    builder.finish_node(); // MYST_DIRECTIVE_CLOSE
-}
-
 /// Parser for MyST `(label)=` target lines.
 pub(crate) struct MystTargetParser;
 
@@ -2699,40 +2480,13 @@ impl BlockParser for MystTargetParser {
         lines: &StrippedLines<'_, '_>,
         payload: Option<&dyn Any>,
     ) -> usize {
-        use crate::syntax::SyntaxKind;
-
         let line = lines.first();
         let target = payload
             .and_then(|p| p.downcast_ref::<Target>())
             .copied()
             .or_else(|| try_parse_target(line))
             .expect("target should exist");
-        let (content, newline) = strip_newline(line);
-
-        builder.start_node(SyntaxKind::MYST_TARGET.into());
-        if target.indent_len > 0 {
-            builder.token(SyntaxKind::WHITESPACE.into(), &content[..target.indent_len]);
-        }
-        builder.token(
-            SyntaxKind::TEXT.into(),
-            &content[target.indent_len..target.label.0],
-        );
-        builder.token(
-            SyntaxKind::MYST_TARGET_LABEL.into(),
-            &content[target.label.0..target.label.1],
-        );
-        builder.token(
-            SyntaxKind::TEXT.into(),
-            &content[target.label.1..target.marker_end],
-        );
-        let trailing = &content[target.marker_end..];
-        if !trailing.is_empty() {
-            builder.token(SyntaxKind::WHITESPACE.into(), trailing);
-        }
-        if !newline.is_empty() {
-            builder.token(SyntaxKind::NEWLINE.into(), newline);
-        }
-        builder.finish_node(); // MYST_TARGET
+        emit_target(builder, line, target);
         1
     }
 
@@ -2767,21 +2521,8 @@ impl BlockParser for MystCommentParser {
         lines: &StrippedLines<'_, '_>,
         _payload: Option<&dyn Any>,
     ) -> usize {
-        use crate::syntax::SyntaxKind;
-
         let line = lines.first();
-        let (content, newline) = strip_newline(line);
-        let indent_len = content.bytes().take(3).take_while(|&b| b == b' ').count();
-
-        builder.start_node(SyntaxKind::MYST_COMMENT.into());
-        if indent_len > 0 {
-            builder.token(SyntaxKind::WHITESPACE.into(), &content[..indent_len]);
-        }
-        builder.token(SyntaxKind::TEXT.into(), &content[indent_len..]);
-        if !newline.is_empty() {
-            builder.token(SyntaxKind::NEWLINE.into(), newline);
-        }
-        builder.finish_node(); // MYST_COMMENT
+        emit_comment(builder, line);
         1
     }
 
@@ -2915,46 +2656,13 @@ impl BlockParser for MystBlockBreakParser {
         lines: &StrippedLines<'_, '_>,
         payload: Option<&dyn Any>,
     ) -> usize {
-        use crate::syntax::SyntaxKind;
-
         let line = lines.first();
         let bb = payload
             .and_then(|p| p.downcast_ref::<BlockBreak>())
             .copied()
             .or_else(|| try_parse_block_break(line))
             .expect("block break should exist");
-        let (content, newline) = strip_newline(line);
-
-        builder.start_node(SyntaxKind::MYST_BLOCK_BREAK.into());
-        if bb.indent_len > 0 {
-            builder.token(SyntaxKind::WHITESPACE.into(), &content[..bb.indent_len]);
-        }
-        builder.token(
-            SyntaxKind::MYST_BLOCK_BREAK_MARKER.into(),
-            &content[bb.indent_len..bb.marker_end],
-        );
-        let (meta_start, meta_end) = bb.metadata;
-        if meta_end > meta_start {
-            if meta_start > bb.marker_end {
-                builder.token(
-                    SyntaxKind::WHITESPACE.into(),
-                    &content[bb.marker_end..meta_start],
-                );
-            }
-            builder.token(
-                SyntaxKind::MYST_BLOCK_BREAK_META.into(),
-                &content[meta_start..meta_end],
-            );
-            if meta_end < content.len() {
-                builder.token(SyntaxKind::WHITESPACE.into(), &content[meta_end..]);
-            }
-        } else if bb.marker_end < content.len() {
-            builder.token(SyntaxKind::WHITESPACE.into(), &content[bb.marker_end..]);
-        }
-        if !newline.is_empty() {
-            builder.token(SyntaxKind::NEWLINE.into(), newline);
-        }
-        builder.finish_node(); // MYST_BLOCK_BREAK
+        emit_block_break(builder, line, bb);
         1
     }
 

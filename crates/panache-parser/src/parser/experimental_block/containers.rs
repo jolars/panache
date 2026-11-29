@@ -46,6 +46,11 @@ use super::super::blocks::lists::{
     emit_list_item_with_checkbox, is_task_checkbox, list_item_content_col, marker_start_number,
     markers_match, try_parse_list_marker,
 };
+use super::super::blocks::myst_directives::{
+    DirectiveCloser, DirectiveOpen, PreparedDirective, emit_directive_close,
+    is_directive_closing_fence, try_parse_directive_open,
+};
+use super::super::blocks::myst_targets::Leaf as MystLeaf;
 use super::super::blocks::raw_blocks::{self, emit_raw_tex_block};
 use super::super::blocks::reference_links::{
     emit_footnote_marker, line_is_mmd_link_attribute_continuation,
@@ -123,6 +128,15 @@ pub(super) enum Event<'a> {
     HugoAtx(PreparedShortcode, usize),
     Hugo(PreparedShortcode, bool),
     Svelte(&'a str, SvelteBlockInfo),
+    MystDirective(
+        usize,
+        &'a str,
+        ContainerPrefix,
+        DirectiveOpen,
+        PreparedDirective,
+    ),
+    MystClose(&'a str, u8),
+    MystLeaf(&'a str, MystLeaf),
     AtxWithPrefix(&'a str, usize, &'a str),
     Rule(&'a str),
     Setext(ParagraphBuffer, Vec<Prefix<'a>>, &'a str),
@@ -167,6 +181,7 @@ enum Frame {
     Quote,
     Alert,
     Div { indent: usize, source: DivSource },
+    MystDirective { fence_char: u8, fence_count: usize },
     List { marker: ListMarker, indent: usize },
     Item { column: usize, empty_opener: bool },
 }
@@ -214,6 +229,28 @@ impl<'a> Planner<'a, '_> {
             Some(Frame::Div { source, .. }) => *source,
             _ => DivSource::Ordinary,
         }
+    }
+
+    fn myst_closer(&self) -> Option<DirectiveCloser> {
+        if !self.options.extensions.myst_directives {
+            return None;
+        }
+        let depth = self
+            .frames
+            .iter()
+            .rposition(|frame| matches!(frame, Frame::MystDirective { .. }))?;
+        let Frame::MystDirective {
+            fence_char,
+            fence_count,
+        } = self.frames[depth]
+        else {
+            unreachable!()
+        };
+        Some(DirectiveCloser {
+            fence_char,
+            fence_count,
+            prefix: ContainerPrefix::from_ops(&container_ops(&self.frames[..depth]), false),
+        })
     }
 
     fn close_to(&mut self, depth: usize) {
@@ -443,7 +480,8 @@ fn quote_and_list_columns(frames: &[Frame]) -> Option<(usize, usize)> {
     for frame in frames {
         match frame {
             Frame::Quote if column == 0 => quotes += 1,
-            Frame::Alert | Frame::List { .. } | Frame::Div { .. } => {}
+            Frame::Alert | Frame::List { .. } | Frame::Div { .. } | Frame::MystDirective { .. } => {
+            }
             Frame::Item { column: indent, .. } => column += indent,
             _ => return None,
         }
@@ -644,6 +682,10 @@ pub(super) fn plan<'a>(
         paragraph_kind: K::PARAGRAPH,
     };
     let commonmark = options.dialect == Dialect::CommonMark;
+    let myst_directives = options.extensions.myst_directives;
+    let myst_leaf = options.extensions.myst_targets
+        || options.extensions.myst_comments
+        || options.extensions.myst_block_breaks;
     let mut pos = 0;
     let hugo_lookahead = RefCell::default();
     let mut next_nonblank = 0;
@@ -698,6 +740,7 @@ pub(super) fn plan<'a>(
         let mut matched = 0;
         let mut sibling = None;
         let mut list_columns = 0;
+        let mut myst_close = None;
         while let Some(frame) = planner.frames.get(matched) {
             let indent = if commonmark
                 && list_columns > 0
@@ -744,6 +787,13 @@ pub(super) fn plan<'a>(
                     }
                     prefixes.push(prefix);
                     remaining = tail;
+                }
+                Frame::MystDirective {
+                    fence_char,
+                    fence_count,
+                } => {
+                    myst_close = is_directive_closing_fence(remaining, *fence_char, *fence_count)
+                        .then_some((matched, remaining, prefixes.len(), *fence_char));
                 }
                 Frame::Alert
                 | Frame::DefinitionList
@@ -793,6 +843,23 @@ pub(super) fn plan<'a>(
                 }
             }
             matched += 1;
+        }
+
+        if let Some((depth, tail, prefix_count, fence_char)) = myst_close {
+            prefixes.truncate(prefix_count);
+            let close = restore_trailing_indent(line, tail, &mut prefixes);
+            if !planner.paragraph.is_empty() && depth + 1 == planner.frames.len() {
+                planner.push_text("", std::mem::take(&mut prefixes));
+            }
+            planner.close_to(depth + 1);
+            planner.structural_prefixes(prefixes);
+            planner.events.push(Event::MystClose(close, fence_char));
+            planner.close_to(depth);
+            pos += 1;
+            if depth == 0 {
+                break;
+            }
+            continue;
         }
 
         if sibling.is_none()
@@ -896,6 +963,10 @@ pub(super) fn plan<'a>(
             let mut tail = lines.get(next_nonblank).copied();
             let mut depth = 0;
             for frame in &planner.frames {
+                if matches!(frame, Frame::MystDirective { .. }) {
+                    depth += 1;
+                    continue;
+                }
                 let Some(next) = tail else { break };
                 match frame {
                     Frame::Quote => break,
@@ -1217,6 +1288,9 @@ pub(super) fn plan<'a>(
                 && matches!(unmatched, Some(Frame::Quote | Frame::Item { .. }));
             let continues_after_special_block = after_line_or_tex_block
                 && matches!(unmatched, Some(Frame::Quote | Frame::Item { .. }));
+            let myst_leaf_interrupts = myst_leaf
+                && matches!(unmatched, Some(Frame::Item { .. }))
+                && MystLeaf::detect(remaining, &options.extensions).is_some();
             let svelte_block = options.extensions.svelte_template
                 && matches!(unmatched, Some(Frame::Item { .. }))
                 && SvelteBlockInfo::prepare(remaining).is_some();
@@ -1266,6 +1340,7 @@ pub(super) fn plan<'a>(
                     && try_parse_definition_marker(remaining).is_some()
                     && matches!(planner.frames.get(matched), Some(Frame::Definition { .. })))
                 && !svelte_block
+                && !myst_leaf_interrupts
                 && !hugo_block
                 && (is_quote_prose(remaining, options)
                     || lazy_html
@@ -1386,6 +1461,56 @@ pub(super) fn plan<'a>(
         let mut quote_on_item_opener = false;
         let mut opener_as_text = false;
         loop {
+            // List and footnote marker bodies have their own dispatch rules.
+            let myst_line = if (myst_directives || myst_leaf)
+                && !note_opener
+                && !(opened_item && matches!(planner.frames.last(), Some(Frame::Item { .. })))
+            {
+                let marker = remaining.trim_start_matches(' ').as_bytes().first();
+                let can_start = match marker {
+                    Some(b'`' | b'~' | b':') => myst_directives,
+                    Some(b'(' | b'%' | b'+') => myst_leaf,
+                    _ => false,
+                };
+                can_start.then(|| {
+                    let indent = trailing_prefix_indent(line, remaining, &prefixes);
+                    &line[line.len() - remaining.len() - indent.len()..]
+                })
+            } else {
+                None
+            };
+            if let Some(open) =
+                myst_line.and_then(|content| try_parse_directive_open(content, &options.extensions))
+            {
+                let ops = container_ops(&planner.frames);
+                let prefix = ContainerPrefix::from_ops(&ops, opened_item);
+                let window = StrippedLines::new(lines, pos, &prefix);
+                let prepared = PreparedDirective::new(&window, &open);
+                let first = planner.interrupt_commonmark(line, remaining, prefixes);
+                if !open.is_verbatim {
+                    planner.frames.push(Frame::MystDirective {
+                        fence_char: open.fence_char,
+                        fence_count: open.fence_count,
+                    });
+                }
+                let consumed = prepared.line_count();
+                planner
+                    .events
+                    .push(Event::MystDirective(pos, first, prefix, open, prepared));
+                pos += consumed;
+                if planner.frames.is_empty() {
+                    break 'lines;
+                }
+                continue 'lines;
+            }
+            if let Some(leaf) =
+                myst_line.and_then(|content| MystLeaf::detect(content, &options.extensions))
+            {
+                let content = planner.interrupt_commonmark(line, remaining, prefixes);
+                planner.events.push(Event::MystLeaf(content, leaf));
+                pos += 1;
+                continue 'lines;
+            }
             if let Some((mut prefix, tail)) = quote_prefix(remaining) {
                 if !commonmark
                     && matches!(planner.frames.last(), Some(Frame::Quote))
@@ -2426,6 +2551,7 @@ pub(super) fn plan<'a>(
                 opened_item && matches!(planner.frames.last(), Some(Frame::Item { .. }));
             let math_info = options.extensions.tex_math_gfm && is_gfm_math_fence(&fence);
             let math_fence = math_info && !direct_item;
+            let myst_closer = planner.myst_closer().filter(|_| !math_fence);
             if math_info
                 && direct_item
                 && (in_body || opaque_block_columns(&planner.frames, true).is_none())
@@ -2476,6 +2602,12 @@ pub(super) fn plan<'a>(
                 let mut closed = false;
                 let mut blank_seen = false;
                 for raw in &lines[end..] {
+                    if myst_closer
+                        .as_ref()
+                        .is_some_and(|closer| closer.matches(raw))
+                    {
+                        break;
+                    }
                     let tail = ContainerPrefix::strip_required_ops(raw, &ops).or_else(|| {
                         if math_fence && !blank_seen {
                             return Some(prefix.strip(raw));
@@ -2524,6 +2656,12 @@ pub(super) fn plan<'a>(
                 let mut end = pos + 1;
                 let mut closed = false;
                 for raw in &lines[end..] {
+                    if myst_closer
+                        .as_ref()
+                        .is_some_and(|closer| closer.matches(raw))
+                    {
+                        break;
+                    }
                     let tail = ContainerPrefix::strip_required_ops(raw, &ops).or_else(|| {
                         (!commonmark && math_fence && !is_blank_line(raw))
                             .then(|| raw.trim_start_matches([' ', '\t']))
@@ -2586,6 +2724,12 @@ pub(super) fn plan<'a>(
             let mut closed = false;
             let mut exit = super::super::blocks::code_blocks::ContainerExitScan::new(column);
             for &raw in &lines[end..] {
+                if myst_closer
+                    .as_ref()
+                    .is_some_and(|closer| closer.matches(raw))
+                {
+                    break;
+                }
                 let tail = if !commonmark && quote_depth > 0 && column == 0 {
                     (!is_blank_line(raw)).then(|| prefix.strip(raw))
                 } else if math_fence && !commonmark {
@@ -2819,7 +2963,14 @@ pub(super) fn plan<'a>(
             let prefix = ContainerPrefix::from_ops(&ops, false);
             let mut end = pos + 1;
             if !is_closing_marker(remaining, &kind) {
+                let myst_closer = planner.myst_closer();
                 for raw in &lines[end..] {
+                    if myst_closer
+                        .as_ref()
+                        .is_some_and(|closer| closer.matches(raw))
+                    {
+                        break;
+                    }
                     let Some(tail) = ContainerPrefix::strip_required_ops(raw, &ops) else {
                         break;
                     };
@@ -3021,7 +3172,10 @@ pub(super) fn plan<'a>(
                 && (matches!(planner.frames.last(), Some(Frame::Quote | Frame::Alert))
                     || matches!(
                         (planner.frames.last(), prefixes.first()),
-                        (Some(Frame::Div { .. }), Some(Prefix::Quote(..)))
+                        (
+                            Some(Frame::Div { .. } | Frame::MystDirective { .. }),
+                            Some(Prefix::Quote(..))
+                        )
                     )
                     || (matches!(planner.frames.last(), Some(Frame::Div { .. }))
                         && matches!(planner.events.last(), Some(Event::OpenDiv(..)))
@@ -3218,6 +3372,16 @@ pub(super) fn emit(
             Event::Hugo(block, true) => hugo::emit_prepared_after_marker(builder, &block),
             Event::Hugo(block, false) => hugo::emit_prepared(builder, &block),
             Event::Svelte(line, block) => block.emit(builder, line),
+            Event::MystDirective(pos, first, prefix, open, directive) => directive.emit(
+                builder,
+                &StrippedLines::new(lines, start + pos, &prefix),
+                first,
+                &open,
+            ),
+            Event::MystClose(content, fence_char) => {
+                emit_directive_close(builder, content, fence_char)
+            }
+            Event::MystLeaf(line, leaf) => leaf.emit(builder, line),
             Event::AtxWithPrefix(line, level, indent) => {
                 let mut inner = GreenNodeBuilder::new();
                 emit_atx_heading(&mut inner, line, level, options);

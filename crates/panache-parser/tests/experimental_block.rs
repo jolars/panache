@@ -2772,3 +2772,45 @@ fn hugo_blocks_respect_container_boundaries_and_extension_overrides() {
             .any(|node| node.kind() == K::HUGO_SHORTCODE_BLOCK)
     );
 }
+
+#[test]
+fn myst_blocks_preserve_container_boundaries() {
+    let mut options = ParserOptions::for_flavor(Flavor::Myst);
+    options.extensions.myst_colon_fence = true;
+    for input in [
+        "Before.\n(label)=\n% comment\n+ + + cell\nAfter.\n",
+        "> Before.\n> (label)=\n> % comment\n> +++ cell\n> After.\n",
+        "- (label)=\n  % comment\n  +++ cell\n  After.\n",
+        "> Before.\n(label)=\n% comment\n+++ cell\n",
+        "- Before.\n(label)=\n% comment\n+++ cell\n",
+        "Before.\n:::{note}\nBody.\n::::\nAfter.\n",
+        "```{note}\nBody.\n\n",
+        "```{note}\n- Item.\n  Continued.\n```\nAfter.\n",
+        "```{note}\n> Quoted.\n```\nAfter.\n",
+        "> ```{note}\n> Body.\n> More.\n> ```\n> After.\n",
+        "> ```{note}\n> Body.\nOutside.\n",
+        "- ```{note}\n  Body.\n  ```\n- Sibling.\n",
+    ] {
+        check(input, &options);
+    }
+}
+
+#[test]
+fn myst_block_extension_overrides_preserve_cst() {
+    let input = "(label)=\n% comment\n+++ cell\n\n:::{note}\nBody.\n:::\n\n```{note}\nBody.\n```\n";
+    let mut options = ParserOptions::for_flavor(Flavor::Myst);
+    check(input, &options);
+    options.extensions.myst_targets = false;
+    options.extensions.myst_comments = false;
+    options.extensions.myst_block_breaks = false;
+    options.extensions.myst_directives = false;
+    check(input, &options);
+
+    let mut options = ParserOptions::for_flavor(Flavor::CommonMark);
+    options.extensions.myst_targets = true;
+    options.extensions.myst_comments = true;
+    options.extensions.myst_block_breaks = true;
+    options.extensions.myst_directives = true;
+    options.extensions.myst_colon_fence = true;
+    check(input, &options);
+}

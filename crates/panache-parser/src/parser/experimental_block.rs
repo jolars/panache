@@ -1,7 +1,7 @@
 //! Experimental block planning followed by lossless CST emission.
 //!
 //! The implementation uses resolved extension settings for CommonMark, Pandoc,
-//! Quarto, R Markdown, MultiMarkdown, GFM, Jupyter, Hugo, and mdsvex. Compare
+//! Quarto, R Markdown, MultiMarkdown, GFM, Jupyter, Hugo, mdsvex, and MyST. Compare
 //! the result with the incumbent parser before using a document as a benchmark
 //! workload.
 
@@ -44,6 +44,8 @@ use super::blocks::metadata::{
     emit_yaml_block, find_yaml_block_closing_pos, is_metadata_open_delim, mmd_title_block_end,
     pandoc_title_block_end, prepare_yaml_content,
 };
+use super::blocks::myst_directives::try_parse_directive_open;
+use super::blocks::myst_targets::Leaf as MystLeaf;
 use super::blocks::paragraphs::{
     JupyterMathLookahead, update_display_math_state, update_inline_math_environments,
 };
@@ -94,6 +96,7 @@ enum Block<'a> {
     TomlMetadata(Range<usize>),
     Hugo(PreparedShortcode),
     Svelte(usize, SvelteBlockInfo),
+    MystLeaf(usize, MystLeaf),
     PandocTitle(usize),
     MmdTitle(usize),
     Lines(usize, PreparedLineBlock),
@@ -115,6 +118,7 @@ fn is_quote_prose(text: &str, options: &ParserOptions) -> bool {
     let content = &text[indent..];
     if options.dialect == Dialect::CommonMark {
         return columns < 4
+            && try_parse_directive_open(text, &options.extensions).is_none()
             && !content.starts_with('>')
             && try_parse_atx_heading(text).is_none()
             && try_parse_horizontal_rule(text).is_none()
@@ -314,6 +318,23 @@ fn plan<'a>(
             blocks.push(Block::TomlMetadata(pos..pos + count));
             pos += count;
             continue;
+        } else if matches!(marker, Some(b'`' | b'~' | b':'))
+            && try_parse_directive_open(line, &options.extensions).is_some()
+        {
+            plan_containers(
+                input,
+                lines,
+                &mut pos,
+                options,
+                jupyter_lines,
+                divs.last().copied(),
+                &mut blocks,
+            )?;
+            continue;
+        } else if matches!(marker, Some(b'(' | b'%' | b'+'))
+            && let Some(leaf) = MystLeaf::detect(line, &options.extensions)
+        {
+            blocks.push(Block::MystLeaf(pos, leaf));
         } else if indent < 4
             && matches!(marker, Some(b'`' | b'~'))
             && let Some(fence) = try_parse_fence_open(line, options.dialect)
@@ -734,6 +755,7 @@ fn parse_at(
             | Flavor::Jupyter
             | Flavor::Hugo
             | Flavor::Mdsvex
+            | Flavor::Myst
     ) || options.dialect != Dialect::for_flavor(options.flavor)
     {
         return Err(Unsupported {
@@ -880,6 +902,7 @@ fn parse_at(
             Block::TomlMetadata(range) => hugo::emit_toml_metadata(&mut builder, &lines[range]),
             Block::Hugo(block) => hugo::emit_prepared(&mut builder, &block),
             Block::Svelte(pos, block) => block.emit(&mut builder, lines[pos]),
+            Block::MystLeaf(pos, leaf) => leaf.emit(&mut builder, lines[pos]),
             Block::PandocTitle(end) => emit_pandoc_title_block(&lines[..end], &mut builder),
             Block::MmdTitle(end) => emit_mmd_title_block(&lines[..end], &mut builder),
             Block::Lines(pos, block) => {

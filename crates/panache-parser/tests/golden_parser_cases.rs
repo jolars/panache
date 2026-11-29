@@ -154,7 +154,7 @@ fn block_planner_flavor_parity() {
         };
         if !matches!(
             options.flavor,
-            Flavor::Gfm | Flavor::Jupyter | Flavor::Hugo | Flavor::Mdsvex
+            Flavor::Gfm | Flavor::Jupyter | Flavor::Hugo | Flavor::Mdsvex | Flavor::Myst
         ) {
             continue;
         }
@@ -181,6 +181,25 @@ fn block_planner_flavor_parity() {
         failures.is_empty(),
         "block planner differences in {failures:?}"
     );
+}
+
+#[test]
+fn myst_directive_options_preserve_container_prefixes() {
+    let options = ParserOptions::for_flavor(Flavor::Myst);
+    for input in [
+        "> ```{note}\n> :class: example\n> Body.\n> ```\n",
+        "- Item.\n\n  ```{note}\n  :class: example\n  Body.\n  ```\n",
+    ] {
+        let tree = parse(input, Some(options.clone()));
+        assert_eq!(tree.to_string(), input);
+        #[cfg(feature = "experimental-block-parser")]
+        {
+            let (planned, _) =
+                panache_parser::parser::experimental_block::try_parse_with_errors(input, &options)
+                    .unwrap();
+            assert_eq!(planned.green(), tree.green());
+        }
+    }
 }
 
 #[test]
