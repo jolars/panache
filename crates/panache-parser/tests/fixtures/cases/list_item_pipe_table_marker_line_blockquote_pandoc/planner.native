@@ -1,0 +1,153 @@
+[ BlockQuote
+    [ BulletList
+        [ [ Table
+              ( "" , [] , [] )
+              (Caption Nothing [])
+              [ ( AlignDefault , ColWidthDefault )
+              , ( AlignDefault , ColWidthDefault )
+              ]
+              (TableHead
+                 ( "" , [] , [] )
+                 [ Row
+                     ( "" , [] , [] )
+                     [ Cell
+                         ( "" , [] , [] )
+                         AlignDefault
+                         (RowSpan 1)
+                         (ColSpan 1)
+                         [ Plain [ Str "a" ] ]
+                     , Cell
+                         ( "" , [] , [] )
+                         AlignDefault
+                         (RowSpan 1)
+                         (ColSpan 1)
+                         [ Plain [ Str "b" ] ]
+                     ]
+                 ])
+              [ TableBody ( "" , [] , [] ) (RowHeadColumns 0) [] [] ]
+              (TableFoot ( "" , [] , [] ) [])
+          ]
+        ]
+    ]
+, BlockQuote
+    [ BulletList
+        [ [ Table
+              ( "" , [] , [] )
+              (Caption Nothing [])
+              [ ( AlignDefault , ColWidthDefault )
+              , ( AlignDefault , ColWidthDefault )
+              ]
+              (TableHead
+                 ( "" , [] , [] )
+                 [ Row
+                     ( "" , [] , [] )
+                     [ Cell
+                         ( "" , [] , [] )
+                         AlignDefault
+                         (RowSpan 1)
+                         (ColSpan 1)
+                         [ Plain [ Str "x" ] ]
+                     , Cell
+                         ( "" , [] , [] )
+                         AlignDefault
+                         (RowSpan 1)
+                         (ColSpan 1)
+                         [ Plain [ Str "y" ] ]
+                     ]
+                 ])
+              [ TableBody
+                  ( "" , [] , [] )
+                  (RowHeadColumns 0)
+                  []
+                  [ Row
+                      ( "" , [] , [] )
+                      [ Cell
+                          ( "" , [] , [] )
+                          AlignDefault
+                          (RowSpan 1)
+                          (ColSpan 1)
+                          [ Plain [ Str "1" ] ]
+                      , Cell
+                          ( "" , [] , [] )
+                          AlignDefault
+                          (RowSpan 1)
+                          (ColSpan 1)
+                          [ Plain [ Str "2" ] ]
+                      ]
+                  ]
+              ]
+              (TableFoot ( "" , [] , [] ) [])
+          ]
+        ]
+    ]
+, BlockQuote
+    [ BlockQuote
+        [ BulletList
+            [ [ Table
+                  ( "" , [] , [] )
+                  (Caption Nothing [])
+                  [ ( AlignDefault , ColWidthDefault )
+                  , ( AlignDefault , ColWidthDefault )
+                  ]
+                  (TableHead
+                     ( "" , [] , [] )
+                     [ Row
+                         ( "" , [] , [] )
+                         [ Cell
+                             ( "" , [] , [] )
+                             AlignDefault
+                             (RowSpan 1)
+                             (ColSpan 1)
+                             [ Plain [ Str "a" ] ]
+                         , Cell
+                             ( "" , [] , [] )
+                             AlignDefault
+                             (RowSpan 1)
+                             (ColSpan 1)
+                             [ Plain [ Str "b" ] ]
+                         ]
+                     ])
+                  [ TableBody ( "" , [] , [] ) (RowHeadColumns 0) [] []
+                  ]
+                  (TableFoot ( "" , [] , [] ) [])
+              ]
+            ]
+        ]
+    ]
+, BulletList
+    [ [ BlockQuote
+          [ BulletList
+              [ [ Table
+                    ( "" , [] , [] )
+                    (Caption Nothing [])
+                    [ ( AlignDefault , ColWidthDefault )
+                    , ( AlignDefault , ColWidthDefault )
+                    ]
+                    (TableHead
+                       ( "" , [] , [] )
+                       [ Row
+                           ( "" , [] , [] )
+                           [ Cell
+                               ( "" , [] , [] )
+                               AlignDefault
+                               (RowSpan 1)
+                               (ColSpan 1)
+                               [ Plain [ Str "a" ] ]
+                           , Cell
+                               ( "" , [] , [] )
+                               AlignDefault
+                               (RowSpan 1)
+                               (ColSpan 1)
+                               [ Plain [ Str "b" ] ]
+                           ]
+                       ])
+                    [ TableBody
+                        ( "" , [] , [] ) (RowHeadColumns 0) [] []
+                    ]
+                    (TableFoot ( "" , [] , [] ) [])
+                ]
+              ]
+          ]
+      ]
+    ]
+]

@@ -120,6 +120,9 @@ fn run_golden_case(case_name: &str) {
     let output_twice = format(&output, config.clone(), None);
     similar_asserts::assert_eq!(output, output_twice, "idempotency: {}", case_name);
 
+    #[cfg(feature = "experimental-block-parser")]
+    assert_block_planner_parity(case_name, &input, &output, config.as_ref().unwrap());
+
     if update_expected {
         fs::write(&expected_path, &output).unwrap();
         return;
@@ -128,6 +131,76 @@ fn run_golden_case(case_name: &str) {
     let expected = fs::read_to_string(&expected_path).unwrap_or_else(|_| input.clone());
 
     similar_asserts::assert_eq!(expected, output, "case: {}", case_name);
+}
+
+#[cfg(feature = "experimental-block-parser")]
+fn assert_block_planner_parity(case_name: &str, input: &str, output: &str, config: &Config) {
+    use panache::{format_with_tree, parser::parse_with_errors};
+    use panache_parser::parser::experimental_block;
+
+    use panache_parser::{pandoc_ast::normalize_native, to_pandoc_ast};
+
+    let expected_native = match case_name {
+        "quoted_para_in_list_item_stops_at_html_closer" => Some(include_str!(
+            "../crates/panache-parser/tests/fixtures/cases/quoted_para_in_list_item_stops_at_html_closer/planner.native"
+        )),
+        "pipe_table_marker_line_in_blockquote" => Some(include_str!(
+            "../crates/panache-parser/tests/fixtures/cases/list_item_pipe_table_marker_line_blockquote_pandoc/planner.native"
+        )),
+        "issue_246_nested_list_idempotency" => Some(include_str!(
+            "fixtures/cases/issue_246_nested_list_idempotency/planner.native"
+        )),
+        _ => None,
+    };
+    let output = if case_name == "issue_246_nested_list_idempotency" {
+        include_str!("fixtures/cases/issue_246_nested_list_idempotency/planner.expected.md")
+    } else {
+        output
+    };
+
+    let options = config.parser_options();
+    for (source, expected_native) in [
+        (input, expected_native),
+        (
+            output,
+            if case_name == "issue_246_nested_list_idempotency" {
+                Some(include_str!(
+                    "fixtures/cases/issue_246_nested_list_idempotency/planner.expected.native"
+                ))
+            } else {
+                expected_native
+            },
+        ),
+    ] {
+        let (legacy, legacy_errors) = parse_with_errors(source, Some(config.clone()));
+        let (planned, planned_errors) = experimental_block::try_parse_with_errors(source, &options)
+            .unwrap_or_else(|gap| panic!("{case_name}: {gap:?}"));
+
+        assert_eq!(
+            planned.to_string(),
+            source,
+            "{case_name}: source round-trip"
+        );
+        assert_eq!(planned_errors, legacy_errors, "{case_name}: diagnostics");
+        if let Some(expected_native) = expected_native {
+            assert_eq!(
+                normalize_native(&to_pandoc_ast(&planned)),
+                normalize_native(expected_native),
+                "{case_name}: Pandoc-native output"
+            );
+        } else {
+            assert_eq!(
+                planned.green(),
+                legacy.green(),
+                "{case_name}: CST for {source:?}\nplanner {planned:#?}\nincumbent {legacy:#?}"
+            );
+        }
+        similar_asserts::assert_eq!(
+            format_with_tree(source, &planned, config, None),
+            output,
+            "{case_name}: planner formatting"
+        );
+    }
 }
 
 #[test]

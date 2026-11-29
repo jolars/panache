@@ -20,6 +20,7 @@ use super::block_dispatcher::{
     SvelteBlockInfo, emit_div_fence_close, emit_div_fence_open, emit_reference_definition_lines,
     fence_enabled,
 };
+use super::blocks::blockquotes::count_blockquote_markers;
 use super::blocks::code_blocks::{
     FenceInfo, emit_planned_fenced_code_block, emit_planned_fenced_math_block, is_closing_fence,
     is_gfm_math_fence, try_parse_fence_open,
@@ -262,7 +263,8 @@ fn plan<'a>(
                 && (!options.extensions.raw_html
                     || marker != Some(b'<')
                     || try_parse_html_block_start(line, commonmark).is_none())
-                && try_parse_list_marker(line, options, OpenListHint::None).is_none()
+                && (indent >= 4
+                    || try_parse_list_marker(line, options, OpenListHint::None).is_none())
         };
 
         let jupyter_continuation = if matches!(math.display, Some(OpenDisplayMath::Jupyter))
@@ -454,6 +456,11 @@ fn plan<'a>(
                 options.extensions.hugo_shortcodes,
             )
         {
+            if !commonmark && try_parse_setext_heading(lines, pos).is_some() {
+                blocks.push(Block::Setext(pos..pos + 1, pos + 1));
+                pos += 2;
+                continue;
+            }
             let mut end = pos;
             let mut bytes = 0;
             while bytes < spans.consumed {
@@ -551,7 +558,7 @@ fn plan<'a>(
                 || !try_parse_list_marker(line, options, OpenListHint::None)
                     .is_some_and(|marker| matches!(marker.marker, ListMarker::Bullet(_))))
             && let Some(table) = prepare_pipe_table(
-                &StrippedLines::new(lines, pos, &prefix).with_jupyter_lookahead(jupyter_lines),
+                &StrippedLines::new(lines, pos, table_prefix).with_jupyter_lookahead(jupyter_lines),
                 options,
             )
         {
@@ -577,6 +584,11 @@ fn plan<'a>(
             && (commonmark || fresh)
             && try_parse_horizontal_rule(line).is_some()
         {
+            if !commonmark && try_parse_setext_heading(lines, pos).is_some() {
+                blocks.push(Block::Setext(pos..pos + 1, pos + 1));
+                pos += 2;
+                continue;
+            }
             blocks.push(Block::Rule(pos));
         } else if indent >= 4 && fresh && !line.trim().is_empty() {
             if options.flavor == Flavor::VitePress {
@@ -598,6 +610,17 @@ fn plan<'a>(
             }
             blocks.push(Block::IndentedCode(pos..end));
             pos = end;
+            continue;
+        } else if !commonmark
+            && marker == Some(b'>')
+            && (at_start || matches!(blocks.last(), Some(Block::Blank(_) | Block::Setext(..))))
+            && lines
+                .get(pos + 1)
+                .is_some_and(|next| count_blockquote_markers(next).0 == 0)
+            && try_parse_setext_heading(lines, pos).is_some()
+        {
+            blocks.push(Block::Setext(pos..pos + 1, pos + 1));
+            pos += 2;
             continue;
         } else if indent < 4
             && marker == Some(b'>')
@@ -685,7 +708,10 @@ fn plan<'a>(
             blocks.push(Block::Setext(pos..pos + 1, pos + 1));
             pos += 2;
             continue;
-        } else if containers::footnote_marker(line, options).is_some()
+        } else if matches!(marker, Some(b'!' | b'?'))
+            && super::blocks::admonitions::try_parse_admonition_open(line, &options.extensions)
+                .is_some()
+            || containers::footnote_marker(line, options).is_some()
             || (fresh && containers::root_definition_term(lines, pos, options))
         {
             plan_containers(

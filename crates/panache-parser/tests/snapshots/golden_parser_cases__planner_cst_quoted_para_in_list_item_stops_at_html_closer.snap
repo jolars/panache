@@ -1,0 +1,27 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: "format!(\"{actual:#?}\\n\")"
+---
+DOCUMENT@0..24
+  LIST@0..24
+    LIST_ITEM@0..24
+      LIST_MARKER@0..1 "-"
+      WHITESPACE@1..2 " "
+      HTML_BLOCK_DIV@2..24
+        HTML_BLOCK_TAG@2..8
+          TEXT@2..6 "<div"
+          TEXT@6..7 ">"
+          NEWLINE@7..8 "\n"
+        BLANK_LINE@8..9
+          BLANK_LINE@8..9 "\n"
+        BLOCK_QUOTE@9..15
+          LINE_PREFIX@9..11 "  "
+          BLOCK_QUOTE_MARKER@11..12 ">"
+          WHITESPACE@12..13 " "
+          PARAGRAPH@13..15
+            TEXT@13..14 "a"
+            NEWLINE@14..15 "\n"
+        HTML_BLOCK_TAG@15..24
+          LINE_PREFIX@15..17 "  "
+          TEXT@17..23 "</div>"
+          NEWLINE@23..24 "\n"

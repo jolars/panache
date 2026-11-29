@@ -410,9 +410,10 @@ executable-code = false
         let input = "+-----+-----+\n| a   | b   |\n+=====+=====+\n| x   | y   |\n+-----+-----+\n";
         std::fs::write(&config, "").unwrap();
         let enabled = load_options(&path, None, None).unwrap();
-        let gap = experimental_block::try_parse_with_errors(input, &enabled).unwrap_err();
-        assert_eq!(gap.construct, "grid table");
-        assert_eq!(gap.offset, 0);
+        assert_eq!(
+            parity(input, &enabled).first_child().unwrap().kind(),
+            SyntaxKind::GRID_TABLE
+        );
         std::fs::write(&config, "[extensions.quarto]\ngrid-tables = false\n").unwrap();
         let disabled = load_options(&path, None, None).unwrap();
         assert_eq!(
@@ -447,7 +448,14 @@ executable-code = false
     #[test]
     fn project_compat_controls_new_ordered_sublists() {
         let dir = tempfile::tempdir().unwrap();
-        for (target, count) in [("3.9", 2), ("3.10", 1), ("latest", 1)] {
+        for (target, count) in [
+            ("3.7", 2),
+            ("3.9", 2),
+            ("3.10", 1),
+            ("3.11", 1),
+            ("3.12", 1),
+            ("latest", 1),
+        ] {
             std::fs::write(
                 dir.path().join("panache.toml"),
                 format!("[compat]\npandoc = '{target}'\n"),

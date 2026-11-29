@@ -80,7 +80,7 @@ pub(super) fn definition_marker(
 
 pub(super) fn body_column(frame: &Frame) -> Option<usize> {
     match frame {
-        Frame::Definition { column } => Some(*column),
+        Frame::Definition { column } | Frame::Admonition { column } => Some(*column),
         Frame::Footnote => Some(FOOTNOTE_INDENT_COLUMNS),
         _ => None,
     }

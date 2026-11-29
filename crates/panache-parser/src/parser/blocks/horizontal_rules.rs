@@ -53,7 +53,18 @@ pub fn try_parse_horizontal_rule(line: &str) -> Option<char> {
 
 /// Emit a horizontal rule node to the builder.
 pub(crate) fn emit_horizontal_rule(builder: &mut impl InlineSink, line: &str) {
+    emit_horizontal_rule_with_prefix(builder, line, "");
+}
+
+pub(crate) fn emit_horizontal_rule_with_prefix(
+    builder: &mut impl InlineSink,
+    line: &str,
+    prefix: &str,
+) {
     builder.start_node(SyntaxKind::HORIZONTAL_RULE.into());
+    if !prefix.is_empty() {
+        builder.token(SyntaxKind::LINE_PREFIX.into(), prefix);
+    }
 
     let (line_without_newline, newline_str) = strip_newline(line);
     builder.token(SyntaxKind::HORIZONTAL_RULE.into(), line_without_newline);

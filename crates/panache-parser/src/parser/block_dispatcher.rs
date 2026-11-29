@@ -2727,7 +2727,7 @@ impl BlockParser for AdmonitionOpenParser {
 /// Emit the admonition opener line losslessly: every byte of `first` becomes
 /// a marker/type/title token or interleaved/trailing `WHITESPACE`, plus the
 /// trailing `NEWLINE`.
-fn emit_admonition_marker_line(
+pub(crate) fn emit_admonition_marker_line(
     builder: &mut GreenNodeBuilder<'static>,
     first: &str,
     adm: &AdmonitionOpen,

@@ -62,8 +62,10 @@ fn load_test_parser_options(dir: &Path) -> Option<ParserOptions> {
         return None;
     }
 
-    let content = fs::read_to_string(config_path).ok()?;
-    let value: toml::Value = toml::from_str(&content).ok()?;
+    let content = fs::read_to_string(&config_path)
+        .unwrap_or_else(|error| panic!("{}: {error}", config_path.display()));
+    let value: toml::Value = toml::from_str(&content)
+        .unwrap_or_else(|error| panic!("{}: {error}", config_path.display()));
 
     let mut options = ParserOptions::default();
 
@@ -142,30 +144,42 @@ fn run_golden_case(case_name: &str) {
 
 #[cfg(feature = "experimental-block-parser")]
 #[test]
-fn block_planner_flavor_parity() {
+fn block_planner_golden_parity() {
     use panache_parser::parser::{experimental_block, parse_with_errors};
 
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cases");
     let mut failures = Vec::new();
-    for entry in fs::read_dir(cases).unwrap() {
-        let dir = entry.unwrap().path();
-        let Some(options) = load_test_parser_options(&dir) else {
-            continue;
-        };
-        if !matches!(
-            options.flavor,
-            Flavor::Gfm
-                | Flavor::Jupyter
-                | Flavor::Hugo
-                | Flavor::Mdsvex
-                | Flavor::Myst
-                | Flavor::VitePress
-        ) {
+    let mut dirs: Vec<_> = fs::read_dir(cases)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    dirs.sort();
+    for dir in dirs {
+        if !dir.is_dir() {
             continue;
         }
+        let options = load_test_parser_options(&dir).unwrap_or_default();
         let input = fs::read_to_string(find_file_with_extension(&dir, "input").unwrap()).unwrap();
         let (expected, errors) = parse_with_errors(&input, Some(options.clone()));
+        let planner_native = dir.join("planner.native");
         match experimental_block::try_parse_with_errors(&input, &options) {
+            Ok((actual, actual_errors))
+                if actual.to_string() == input
+                    && actual_errors == errors
+                    && planner_native.is_file() =>
+            {
+                use panache_parser::{pandoc_ast::normalize_native, to_pandoc_ast};
+                let native = fs::read_to_string(planner_native).unwrap();
+                assert_eq!(
+                    normalize_native(&to_pandoc_ast(&actual)),
+                    normalize_native(&native),
+                    "{dir:?}"
+                );
+                insta::assert_snapshot!(
+                    format!("planner_cst_{}", dir.file_name().unwrap().to_str().unwrap()),
+                    format!("{actual:#?}\n")
+                );
+            }
             Ok((actual, actual_errors))
                 if actual.to_string() == input
                     && actual.green() == expected.green()

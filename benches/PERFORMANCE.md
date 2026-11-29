@@ -1031,15 +1031,50 @@ also passed the chained edit checks and reached edit timing.
 Each cell gives the median across workloads of the reported median and p95,
 in microseconds.
 
-| Operation | Workloads | Baseline incumbent | Baseline planner | Handoff incumbent | Handoff planner |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Full parse | 136 | 8.05 / 8.45 | 5.65 / 6.05 | 8.25 / 8.50 | 5.60 / 5.95 |
-| Line-start edit | 93 | 13.60 / 14.00 | 9.50 / 9.90 | 13.90 / 14.30 | 9.50 / 9.90 |
-| Typing edit | 93 | 6.80 / 7.30 | 5.40 / 5.70 | 7.00 / 7.20 | 5.40 / 5.70 |
-| Whole-file replacement | 93 | 1.80 / 1.90 | 0.90 / 1.00 | 1.80 / 1.90 | 0.90 / 1.00 |
+  | Operation              | Workloads | Baseline incumbent | Baseline planner | Handoff incumbent | Handoff planner |
+  | ---                    | ---:      | ---:               | ---:             | ---:              | ---:            |
+  | Full parse             |       136 |        8.05 / 8.45 |      5.65 / 6.05 |       8.25 / 8.50 |     5.60 / 5.95 |
+  | Line-start edit        |        93 |      13.60 / 14.00 |      9.50 / 9.90 |     13.90 / 14.30 |     9.50 / 9.90 |
+  | Typing edit            |        93 |        6.80 / 7.30 |      5.40 / 5.70 |       7.00 / 7.20 |     5.40 / 5.70 |
+  | Whole-file replacement |        93 |        1.80 / 1.90 |      0.90 / 1.00 |       1.80 / 1.90 |     0.90 / 1.00 |
 
 The median planner-to-incumbent ratio for full parses went from 68% to 67%
 for the median and from 69% to 68% for p95. On `large_authoring.qmd`, the
 planner's full-parse median and p95 went from 403.0 / 416.0 µs to
 391.8 / 404.9 µs. On `tables.qmd` they went from 522.4 / 536.0 µs to
 501.6 / 514.7 µs.
+
+### Golden and conformance parity checkpoint
+
+The comparison covered 1,005 parser fixture directories, 734 formatter tests,
+all 652 CommonMark examples, and all 618 Pandoc corpus cases. Both engines
+matched the CommonMark HTML in every example. They produced identical trees and
+diagnostics across the Pandoc corpus, with 612 cases matching Pandoc 3.12 and
+the same six existing HTML typography differences.
+
+The golden suites pin four deliberate CST differences against Pandoc 3.12.
+The planner keeps matched HTML divs around quoted paragraphs and tables in
+list items, and it emits the outer list indentation of a quoted pipe table
+as a single prefix token. It also preserves the indented code in the nested
+list fixture for issue #246. The formatter writes that code as a fenced block
+and checks that the result is idempotent.
+
+The release comparison reused the handoff checkpoint's documents and resolved
+options on logical CPU 4 of the AMD Ryzen 9 7900 with Rust 1.98.1. All 136
+workloads reached full-parse timing. The same 93 workloads also reached timing
+for all three edits after passing both engines' preflight checks.
+
+Each cell gives the median across workloads of the reported median and p95,
+in microseconds.
+
+  | Operation              | Workloads | Handoff incumbent | Handoff planner | Parity sweep incumbent | Parity sweep planner |
+  | ---                    | ---:      | ---:              | ---:            | ---:                   | ---:                 |
+  | Full parse             |       136 |       8.25 / 8.50 |     5.60 / 5.95 |           9.80 / 10.60 |          6.05 / 8.00 |
+  | Line-start edit        |        93 |     13.90 / 14.30 |     9.50 / 9.90 |          14.50 / 18.10 |        11.20 / 13.10 |
+  | Typing edit            |        93 |       7.00 / 7.20 |     5.40 / 5.70 |            7.90 / 9.50 |          6.10 / 7.10 |
+  | Whole-file replacement |        93 |       1.80 / 1.90 |     0.90 / 1.00 |            2.10 / 2.80 |          1.30 / 1.50 |
+
+Both engines' aggregate timings rose. On `large_authoring.qmd`, the planner's
+full-parse median and p95 went from 391.8 / 404.9 µs to 394.8 / 416.6 µs. On
+`tables.qmd`, they went from 501.6 / 514.7 µs to 496.6 / 667.5 µs, and the
+incumbent's p95 rose from 695.4 µs to 967.2 µs.

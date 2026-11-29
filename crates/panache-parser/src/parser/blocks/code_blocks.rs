@@ -1022,9 +1022,14 @@ fn emit_code_info_node(
 
     match &info.block_type {
         CodeBlockType::DisplayShortcut { language } => {
+            let trimmed = info_string.trim_start();
+            let leading = &info_string[..info_string.len() - trimmed.len()];
+            if !leading.is_empty() {
+                builder.token(SyntaxKind::WHITESPACE.into(), leading);
+            }
             builder.token(SyntaxKind::CODE_LANGUAGE.into(), language);
 
-            let after_lang = &info_string[language.len()..];
+            let after_lang = &trimmed[language.len()..];
             if !after_lang.is_empty()
                 && !emit_code_info_attrs(builder, after_lang, /* carve */ false)
             {

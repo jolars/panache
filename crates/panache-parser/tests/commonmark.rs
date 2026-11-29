@@ -457,10 +457,6 @@ fn experimental_block_coverage() {
             };
         let (expected, expected_errors) =
             parse_with_errors(&example.markdown, Some(options.clone()));
-        // Example 143 has an existing fenced code info-string discrepancy.
-        if example.number == 143 {
-            continue;
-        }
         if tree.to_string() != example.markdown
             || errors != expected_errors
             || tree.green() != expected.green()

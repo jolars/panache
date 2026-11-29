@@ -301,7 +301,7 @@ timing. Compare the results with the previous checkpoint to spot regressions.
   redundant boundary checks and scans, and preserve source prefixes during
   CST emission. Pin the Pandoc case where a backtick line closes an inline
   code span rather than opening a fenced block.
-- [ ] Sweep the golden suites and CommonMark and Pandoc conformance for lossless
+- [x] Sweep the golden suites and CommonMark and Pandoc conformance for lossless
   source, CST, and diagnostic parity. Check resolved extension overrides and
   compatibility targets. Verify intentional differences against the upstream
   reference and pin them with fixtures.

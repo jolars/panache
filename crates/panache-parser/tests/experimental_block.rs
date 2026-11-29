@@ -497,8 +497,12 @@ fn mixed_container_region_edits_match_full_parse() {
 fn quoted_ordered_sublist_respects_pandoc_compatibility() {
     let mut options = ParserOptions::for_flavor(Flavor::Quarto);
     for compat in [
+        panache_parser::PandocCompat::V3_7,
         panache_parser::PandocCompat::V3_9,
         panache_parser::PandocCompat::V3_10,
+        panache_parser::PandocCompat::V3_11,
+        panache_parser::PandocCompat::V3_12,
+        panache_parser::PandocCompat::Latest,
     ] {
         options.pandoc_compat = compat;
         check("> - outer\n>   2. child\n", &options);
@@ -519,6 +523,35 @@ fn mixed_containers_respect_blank_before_blockquote() {
 
     options.extensions.blank_before_blockquote = false;
     check(input, &options);
+}
+
+#[test]
+fn admonition_extensions_preserve_nested_bodies() {
+    for (marker, details) in [("!!!", false), ("???+", true)] {
+        let mut options = ParserOptions::for_flavor(Flavor::Pandoc);
+        for input in [
+            format!("> {marker} note\n>\n>     Quoted body.\n>\n> Outside.\n"),
+            format!("- Item.\n\n  {marker} note\n\n      Item body.\n\nOutside.\n"),
+        ] {
+            let disabled = check(&input, &options);
+            assert!(
+                !disabled
+                    .descendants()
+                    .any(|node| node.kind() == K::ADMONITION)
+            );
+
+            options.extensions.python_markdown_admonitions = !details;
+            options.extensions.pymdownx_details = details;
+            let enabled = check(&input, &options);
+            let admonition = enabled
+                .descendants()
+                .find(|node| node.kind() == K::ADMONITION)
+                .unwrap();
+            assert!(!admonition.to_string().contains("Outside."));
+            options.extensions.python_markdown_admonitions = false;
+            options.extensions.pymdownx_details = false;
+        }
+    }
 }
 
 #[test]

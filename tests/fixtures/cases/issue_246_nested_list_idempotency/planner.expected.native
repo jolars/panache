@@ -1,0 +1,52 @@
+[ BulletList
+    [ [ Para [ Str "RST" , Space , Str "reader:" ]
+      , BulletList
+          [ [ Para
+                [ Str "Fixed"
+                , Space
+                , Str "small"
+                , Space
+                , Str "bug"
+                , Space
+                , Str "in"
+                , Space
+                , Str "list"
+                , Space
+                , Str "parsing."
+                , Space
+                , Str "Previously"
+                , Space
+                , Str "the"
+                , Space
+                , Str "parser"
+                , Space
+                , Str "didn\8217t"
+                , Space
+                , Str "handle"
+                , SoftBreak
+                , Str "properly"
+                , Space
+                , Str "this"
+                , Space
+                , Str "case:"
+                ]
+            , CodeBlock ( "" , [] , [] ) "* - a\n  - b\n* - c\n  - d"
+            ]
+          , [ Para
+                [ Str "Handle"
+                , Space
+                , Str "multiline"
+                , Space
+                , Str "cells"
+                , Space
+                , Str "in"
+                , Space
+                , Str "simple"
+                , Space
+                , Str "tables."
+                ]
+            ]
+          ]
+      ]
+    ]
+]

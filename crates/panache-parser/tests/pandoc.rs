@@ -155,6 +155,41 @@ fn pandoc_allowlist() {
 
 #[cfg(feature = "experimental-block-parser")]
 #[test]
+fn experimental_pandoc_corpus_parity() {
+    use panache_parser::parser::{experimental_block, parse_with_errors};
+
+    let options = pandoc_options();
+    let mut failures = Vec::new();
+    for case in read_corpus(&manifest_path(CORPUS_REL)) {
+        let (expected, expected_errors) = parse_with_errors(&case.markdown, Some(options.clone()));
+        match experimental_block::try_parse_with_errors(&case.markdown, &options) {
+            Ok((actual, errors)) => {
+                if actual.to_string() != case.markdown {
+                    failures.push(format!("{}: source round-trip failed", case.slug));
+                }
+                if actual.green() != expected.green() {
+                    failures.push(format!(
+                        "{}: CST differs\nplanner {actual:#?}\nincumbent {expected:#?}",
+                        case.slug
+                    ));
+                }
+                if errors != expected_errors {
+                    failures.push(format!("{}: diagnostics differ", case.slug));
+                }
+                let legacy_matches = matches_expected(&case, &to_pandoc_ast(&expected));
+                let planner_matches = matches_expected(&case, &to_pandoc_ast(&actual));
+                if legacy_matches && !planner_matches {
+                    failures.push(format!("{}: Pandoc-native regression", case.slug));
+                }
+            }
+            Err(gap) => failures.push(format!("{}: {gap:?}", case.slug)),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[cfg(feature = "experimental-block-parser")]
+#[test]
 fn experimental_pandoc_html_blocks() {
     use panache_parser::parser::{experimental_block, parse_with_errors};
 
