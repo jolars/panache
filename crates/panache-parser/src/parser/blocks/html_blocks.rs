@@ -1340,8 +1340,7 @@ pub(crate) fn parse_html_block_with_wrapper(
         ..
     } = *context;
     if config.dialect == crate::options::Dialect::CommonMark {
-        return parse_commonmark_html_block(
-            builder,
+        let block = prepare_commonmark_html_block(
             lines,
             start_pos,
             &block_type,
@@ -1349,6 +1348,9 @@ pub(crate) fn parse_html_block_with_wrapper(
             first_line_content,
             myst_directive_closer,
         );
+        let end = block.end;
+        block.emit(builder);
+        return end;
     }
     let bq_depth = prefix.bq_depth();
     if config.dialect == crate::options::Dialect::Pandoc
@@ -2148,17 +2150,24 @@ pub(crate) fn parse_html_block_with_wrapper(
     current_pos
 }
 
-fn parse_commonmark_html_block(
-    builder: &mut GreenNodeBuilder<'static>,
-    lines: &[&str],
+pub(crate) struct PreparedCommonMarkHtml<'a> {
+    pub(crate) end: usize,
+    source: String,
+    markers: Vec<(usize, crate::parser::inlines::sink::InjectedMarker<'a>)>,
+    first_end: usize,
+    close_start: Option<usize>,
+    indent: Option<&'a str>,
+}
+
+pub(crate) fn prepare_commonmark_html_block<'a>(
+    lines: &[&'a str],
     start_pos: usize,
     block_type: &HtmlBlockType,
     prefix: &ContainerPrefix,
-    first_line_content: Option<&str>,
+    first_line_content: Option<&'a str>,
     myst_directive_closer: Option<&super::myst_directives::DirectiveCloser>,
-) -> usize {
-    use crate::parser::inlines::sink::{InjectedMarker, InlineSink, MarkerInjectingSink};
-    use crate::parser::utils::raw_html;
+) -> PreparedCommonMarkHtml<'a> {
+    use crate::parser::inlines::sink::InjectedMarker;
 
     let (first, indent) = first_line_content.map_or_else(
         || prefix.strip_line_0_with_indent_emit(lines[start_pos]),
@@ -2206,41 +2215,64 @@ fn parse_commonmark_html_block(
         }
     }
 
-    let attributes = raw_html::attribute_ranges(&source);
-    // Neither line boundary may divide a multiline tag's attribute region.
-    let extend_fragment = |mut end| {
-        for attrs in &attributes {
-            if attrs.start < end && end < attrs.end {
-                end = source[attrs.end..]
-                    .find('\n')
-                    .map_or(source.len(), |newline| attrs.end + newline + 1);
+    PreparedCommonMarkHtml {
+        end: end_pos,
+        source,
+        markers,
+        first_end: first.len(),
+        close_start,
+        indent,
+    }
+}
+
+impl PreparedCommonMarkHtml<'_> {
+    pub(crate) fn emit(self, builder: &mut GreenNodeBuilder<'static>) {
+        use crate::parser::inlines::sink::{InlineSink, MarkerInjectingSink};
+        use crate::parser::utils::raw_html;
+
+        let Self {
+            source,
+            markers,
+            first_end,
+            close_start,
+            indent,
+            ..
+        } = self;
+        let attributes = raw_html::attribute_ranges(&source);
+        // Neither line boundary may divide a multiline tag's attribute region.
+        let extend_fragment = |mut end| {
+            for attrs in &attributes {
+                if attrs.start < end && end < attrs.end {
+                    end = source[attrs.end..]
+                        .find('\n')
+                        .map_or(source.len(), |newline| attrs.end + newline + 1);
+                }
+            }
+            end
+        };
+        let first_end = extend_fragment(first_end);
+        let close_start = extend_fragment(close_start.unwrap_or(source.len())).max(first_end);
+        builder.start_node(SyntaxKind::HTML_BLOCK.into());
+        builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
+        if let Some(indent) = indent {
+            builder.token(SyntaxKind::WHITESPACE.into(), indent);
+        }
+        let mut sink = MarkerInjectingSink::new(builder, &markers);
+        raw_html::emit_fragment(&mut sink, &source, &attributes, 0..first_end);
+        sink.finish_node();
+        for (kind, range) in [
+            (SyntaxKind::HTML_BLOCK_CONTENT, first_end..close_start),
+            (SyntaxKind::HTML_BLOCK_TAG, close_start..source.len()),
+        ] {
+            if !range.is_empty() {
+                sink.start_node_with_leading_markers(kind.into());
+                raw_html::emit_fragment(&mut sink, &source, &attributes, range);
+                sink.finish_node();
             }
         }
-        end
-    };
-    let first_end = extend_fragment(first.len());
-    let close_start = extend_fragment(close_start.unwrap_or(source.len())).max(first_end);
-    builder.start_node(SyntaxKind::HTML_BLOCK.into());
-    builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
-    if let Some(indent) = indent {
-        builder.token(SyntaxKind::WHITESPACE.into(), indent);
+        sink.finish();
+        builder.finish_node();
     }
-    let mut sink = MarkerInjectingSink::new(builder, &markers);
-    raw_html::emit_fragment(&mut sink, &source, &attributes, 0..first_end);
-    sink.finish_node();
-    for (kind, range) in [
-        (SyntaxKind::HTML_BLOCK_CONTENT, first_end..close_start),
-        (SyntaxKind::HTML_BLOCK_TAG, close_start..source.len()),
-    ] {
-        if !range.is_empty() {
-            sink.start_node_with_leading_markers(kind.into());
-            raw_html::emit_fragment(&mut sink, &source, &attributes, range);
-            sink.finish_node();
-        }
-    }
-    sink.finish();
-    builder.finish_node();
-    end_pos
 }
 
 /// Emit the collected inner content lines for an HTML block.

@@ -123,10 +123,7 @@ pub(crate) fn parse_indented_code_block_with_first(
     base_indent: usize,
     first: Option<&str>,
 ) -> usize {
-    use super::blockquotes::{
-        count_blockquote_markers, emit_one_line_prefix_marker, strip_n_blockquote_markers,
-    };
-    use crate::parser::utils::marker_utils::parse_blockquote_marker_info;
+    use super::blockquotes::{count_blockquote_markers, strip_n_blockquote_markers};
 
     builder.start_node(SyntaxKind::CODE_BLOCK.into());
     builder.start_node(SyntaxKind::CODE_CONTENT.into());
@@ -172,43 +169,17 @@ pub(crate) fn parse_indented_code_block_with_first(
             if !continues {
                 break;
             }
-            if bq_depth > 0 && current_pos > start_pos {
-                let marker_info = parse_blockquote_marker_info(line);
-                for i in 0..bq_depth {
-                    if let Some(info) = marker_info.get(i) {
-                        emit_one_line_prefix_marker(
-                            builder,
-                            info.leading_spaces,
-                            info.has_trailing_space,
-                        );
-                    }
-                }
-            }
-            emit_indented_code_line(builder, inner);
-            current_pos += 1;
-            continue;
-        }
-
-        let (indent_cols, _) = leading_indent(inner);
-        if indent_cols < if first.is_some() { 4 } else { code_indent } {
+        } else if leading_indent(inner).0 < if first.is_some() { 4 } else { code_indent } {
             break;
         }
 
-        if bq_depth > 0 && current_pos > start_pos {
-            let marker_info = parse_blockquote_marker_info(line);
-            for i in 0..bq_depth {
-                if let Some(info) = marker_info.get(i) {
-                    emit_one_line_prefix_marker(
-                        builder,
-                        info.leading_spaces,
-                        info.has_trailing_space,
-                    );
-                }
-            }
-        }
-
-        emit_indented_code_line(builder, inner);
-
+        emit_indented_code_line_with_prefix(
+            builder,
+            line,
+            inner,
+            bq_depth,
+            current_pos == start_pos,
+        );
         current_pos += 1;
     }
 
@@ -216,6 +187,48 @@ pub(crate) fn parse_indented_code_block_with_first(
     builder.finish_node(); // CodeBlock
 
     current_pos
+}
+
+#[cfg(feature = "experimental-block-parser")]
+pub(crate) fn emit_planned_indented_code_block(
+    builder: &mut GreenNodeBuilder<'static>,
+    lines: &[&str],
+    bq_depth: usize,
+    first: Option<&str>,
+) {
+    use super::blockquotes::strip_n_blockquote_markers;
+
+    builder.start_node(SyntaxKind::CODE_BLOCK.into());
+    builder.start_node(SyntaxKind::CODE_CONTENT.into());
+    for (index, &line) in lines.iter().enumerate() {
+        let inner = first
+            .filter(|_| index == 0)
+            .unwrap_or_else(|| strip_n_blockquote_markers(line, bq_depth));
+        emit_indented_code_line_with_prefix(builder, line, inner, bq_depth, index == 0);
+    }
+    builder.finish_node();
+    builder.finish_node();
+}
+
+fn emit_indented_code_line_with_prefix(
+    builder: &mut GreenNodeBuilder<'static>,
+    line: &str,
+    inner: &str,
+    bq_depth: usize,
+    first_line: bool,
+) {
+    if bq_depth > 0 && !first_line {
+        use super::blockquotes::emit_one_line_prefix_marker;
+        use crate::parser::utils::marker_utils::parse_blockquote_marker_info;
+
+        for info in parse_blockquote_marker_info(line)
+            .into_iter()
+            .take(bq_depth)
+        {
+            emit_one_line_prefix_marker(builder, info.leading_spaces, info.has_trailing_space);
+        }
+    }
+    emit_indented_code_line(builder, inner);
 }
 
 pub(crate) fn emit_indented_code_line(builder: &mut GreenNodeBuilder<'static>, line: &str) {

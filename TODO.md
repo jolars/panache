@@ -296,7 +296,7 @@ timing. Compare the results with the previous checkpoint to spot regressions.
   body and closing-fence behavior against the MyST fixtures.
 - [x] Port VitePress containers and alert handling. Check nested containers,
   code fences, and unclosed containers.
-- [ ] Finalize the block-to-inline handoff. Have the planner resolve block
+- [x] Finalize the block-to-inline handoff. Have the planner resolve block
   boundaries and pass finalized content ranges to inline parsing. Remove
   redundant boundary checks and scans, and preserve source prefixes during
   CST emission. Pin the Pandoc case where a backtick line closes an inline

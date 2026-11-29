@@ -93,19 +93,28 @@ pub(crate) fn bare_backtick_run(line: &str) -> Option<usize> {
 /// Runs are reported in source order; a run whose closer is already in `text`
 /// is consumed along with its span and not reported.
 pub fn pending_code_span_openers(text: &str) -> Vec<usize> {
-    let mut pending = Vec::new();
-    let mut rest = text;
-    while let Some(offset) = rest.find('`') {
-        rest = &rest[offset..];
-        if let Some((consumed, ..)) = try_parse_code_span(rest) {
-            rest = &rest[consumed..];
-            continue;
+    pending_runs(text).collect()
+}
+
+#[cfg(feature = "experimental-block-parser")]
+pub(crate) fn has_pending_code_span_opener(text: &str, length: usize) -> bool {
+    pending_runs(text).any(|run| run == length)
+}
+
+fn pending_runs(mut rest: &str) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        while let Some(offset) = rest.find('`') {
+            rest = &rest[offset..];
+            if let Some((consumed, ..)) = try_parse_code_span(rest) {
+                rest = &rest[consumed..];
+                continue;
+            }
+            let run = rest.bytes().take_while(|&b| b == b'`').count();
+            rest = &rest[run..];
+            return Some(run);
         }
-        let run = rest.bytes().take_while(|&b| b == b'`').count();
-        pending.push(run);
-        rest = &rest[run..];
-    }
-    pending
+        None
+    })
 }
 
 /// Emit a code span node to the builder.

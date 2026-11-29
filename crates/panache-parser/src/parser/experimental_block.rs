@@ -7,6 +7,7 @@
 
 mod containers;
 mod html;
+mod inline;
 
 use std::{borrow::Cow, cell::RefCell, ops::Range, sync::Arc};
 
@@ -20,8 +21,8 @@ use super::block_dispatcher::{
     fence_enabled,
 };
 use super::blocks::code_blocks::{
-    FenceInfo, emit_planned_fenced_math_block, is_closing_fence, is_gfm_math_fence,
-    parse_fenced_code_block, try_parse_fence_open,
+    FenceInfo, emit_planned_fenced_code_block, emit_planned_fenced_math_block, is_closing_fence,
+    is_gfm_math_fence, try_parse_fence_open,
 };
 use super::blocks::container_prefix::{ContainerPrefix, StrippedLines};
 use super::blocks::fenced_divs::{DivFenceInfo, is_div_closing_fence, try_parse_div_fence_open};
@@ -32,12 +33,12 @@ use super::blocks::headings::{
 };
 use super::blocks::horizontal_rules::{emit_horizontal_rule, try_parse_horizontal_rule};
 use super::blocks::html_blocks::{
-    HtmlBlockContext, HtmlBlockType, SoftbreakFusion, ends_at_blank_line, is_closing_marker,
-    parse_html_block_with_wrapper, try_parse_html_block_start,
+    HtmlBlockContext, HtmlBlockType, PreparedCommonMarkHtml, SoftbreakFusion, is_closing_marker,
+    parse_html_block_with_wrapper, prepare_commonmark_html_block, try_parse_html_block_start,
 };
 use super::blocks::hugo::{self, PreparedShortcode};
 use super::blocks::indented_code::{
-    emit_vitepress_indented_code, parse_indented_code_block, vitepress_indented_code_end,
+    emit_planned_indented_code_block, emit_vitepress_indented_code, vitepress_indented_code_end,
 };
 use super::blocks::line_blocks::{PreparedLineBlock, is_bare_marker, try_parse_line_block_start};
 use super::blocks::lists::{ListMarker, OpenListHint, marker_start_number, try_parse_list_marker};
@@ -62,7 +63,7 @@ use super::blocks::tables::{
 use super::blocks::vitepress_containers::{Leaf as VitePressLeaf, OpenContainer};
 use super::core::ParseOrigin;
 use super::diagnostics::Diagnostics;
-use super::inlines::code_spans::pending_code_span_openers;
+use super::inlines::code_spans::has_pending_code_span_opener;
 use super::utils::container_stack::{OpenDisplayMath, leading_indent};
 use super::utils::helpers::{is_blank_line, split_lines_inclusive, trim_end_newlines};
 use super::utils::inline_emission::emit_inlines;
@@ -92,7 +93,7 @@ enum Block<'a> {
     PipeTable(usize, PreparedPipeTable),
     Containers(usize, Vec<containers::Event<'a>>),
     IndentedCode(Range<usize>),
-    Html(Range<usize>, HtmlBlockType),
+    Html(PreparedCommonMarkHtml<'a>),
     PandocHtml(html::PreparedHtml),
     Code(Range<usize>, FenceInfo, bool),
     Metadata(usize, usize, YamlContentOutcome),
@@ -206,6 +207,18 @@ impl ParagraphMath {
         !options.extensions.tex_math_jupyter
             && (!self.environments.is_empty() || self.display.is_some() && !is_blank_line(content))
     }
+}
+
+/// A bare run can close a code span in an open Pandoc paragraph. Only
+/// inspect the buffered text when the current line could supply a closer.
+fn closes_inline_code<'a>(line: &str, paragraph: impl FnOnce() -> &'a str) -> bool {
+    let content = line.trim_start_matches([' ', '\t']);
+    if !content.starts_with("```") {
+        return false;
+    }
+    let trimmed = content.trim_end();
+    trimmed.bytes().all(|byte| byte == b'`')
+        && has_pending_code_span_opener(paragraph(), trimmed.len())
 }
 
 fn push_paragraph(blocks: &mut Vec<Block<'_>>, pos: usize) {
@@ -349,24 +362,19 @@ fn plan<'a>(
             && let Some(leaf) = VitePressLeaf::detect(line, "", fresh)
         {
             blocks.push(Block::VitePressLeaf(pos, leaf));
+        } else if !commonmark
+            && marker == Some(b'`')
+            && let Some(Block::Paragraph(range, _)) = blocks.last()
+            && closes_inline_code(line, || source_span(input, lines, range.clone()))
+        {
+            push_paragraph(&mut blocks, pos);
+            math.update(line, options, true);
         } else if indent < 4
             && matches!(marker, Some(b'`' | b'~'))
             && let Some(fence) = try_parse_fence_open(line, options.dialect)
             && fence_enabled(&fence, options)
             && (commonmark || fresh || (fence.fence_char != '~' && indent == 0))
         {
-            if !commonmark
-                && fence.fence_char == '`'
-                && fence.info_string.trim().is_empty()
-                && let Some(Block::Paragraph(range, _)) = blocks.last()
-                && pending_code_span_openers(source_span(input, lines, range.clone()))
-                    .contains(&fence.fence_count)
-            {
-                push_paragraph(&mut blocks, pos);
-                math.update(line, options, true);
-                pos += 1;
-                continue;
-            }
             let close = lines[pos + 1..]
                 .iter()
                 .position(|line| is_closing_fence(line, &fence));
@@ -640,20 +648,9 @@ fn plan<'a>(
             && let Some(kind) = try_parse_html_block_start(line, true)
             && (fresh || !matches!(kind, HtmlBlockType::Type7))
         {
-            let mut end = pos + 1;
-            if !is_closing_marker(line, &kind) {
-                while let Some(line) = lines.get(end) {
-                    if ends_at_blank_line(&kind) && line.trim().is_empty() {
-                        break;
-                    }
-                    end += 1;
-                    if is_closing_marker(line, &kind) {
-                        break;
-                    }
-                }
-            }
-            blocks.push(Block::Html(pos..end, kind));
-            pos = end;
+            let block = prepare_commonmark_html_block(lines, pos, &kind, &prefix, None, None);
+            pos = block.end;
+            blocks.push(Block::Html(block));
             continue;
         } else if marker == Some(b'\\')
             && options.extensions.raw_tex
@@ -725,6 +722,15 @@ fn plan<'a>(
         pos += 1;
     }
     blocks.extend(divs.into_iter().map(|_| Block::CloseDiv(None)));
+    if options.extensions.implicit_figures {
+        for block in &mut blocks {
+            if let Block::Paragraph(range, kind @ K::PARAGRAPH) = block
+                && paragraph_is_standalone_image(source_span(input, lines, range.clone()), options)
+            {
+                *kind = K::FIGURE;
+            }
+        }
+    }
     Ok(blocks)
 }
 
@@ -827,11 +833,6 @@ fn parse_at(
             }
             Block::Paragraph(range, kind) => {
                 let text = source_span(input, &lines, range);
-                let kind = if kind == K::PARAGRAPH && paragraph_is_standalone_image(text, options) {
-                    K::FIGURE
-                } else {
-                    kind
-                };
                 builder.start_node(kind.into());
                 emit_inlines(&mut builder, text, options, false);
                 builder.finish_node();
@@ -878,26 +879,10 @@ fn parse_at(
                     let window = StrippedLines::new(&lines, range.start, &prefix);
                     emit_vitepress_indented_code(&mut builder, &window, range.end);
                 } else {
-                    parse_indented_code_block(&mut builder, &lines[..range.end], range.start, 0, 0);
+                    emit_planned_indented_code_block(&mut builder, &lines[range], 0, None);
                 }
             }
-            Block::Html(range, kind) => {
-                let context = HtmlBlockContext {
-                    prefix: &prefix,
-                    wrapper_kind: K::HTML_BLOCK,
-                    fusion: SoftbreakFusion::None,
-                    config: options,
-                };
-                parse_html_block_with_wrapper(
-                    &mut builder,
-                    &lines[..range.end],
-                    range.start,
-                    kind,
-                    &context,
-                    None,
-                    None,
-                );
-            }
+            Block::Html(block) => block.emit(&mut builder),
             Block::PandocHtml(block) => block.emit(&mut builder),
             Block::Code(range, fence, closed) => {
                 let window = StrippedLines::new(&lines[..range.end], range.start, &prefix);
@@ -911,14 +896,14 @@ fn parse_at(
                         closed,
                     );
                 } else {
-                    parse_fenced_code_block(
+                    emit_planned_fenced_code_block(
                         &mut builder,
                         &window,
                         fence,
                         None,
                         &diagnostics,
                         options.flavor,
-                        None,
+                        closed,
                     );
                 }
             }
@@ -962,31 +947,6 @@ fn parse_at(
 fn emit_blank(builder: &mut GreenNodeBuilder<'static>, line: &str) {
     builder.start_node(K::BLANK_LINE.into());
     builder.token(K::BLANK_LINE.into(), line);
-    builder.finish_node();
-}
-
-fn emit_buffered_paragraph(
-    builder: &mut GreenNodeBuilder<'static>,
-    kind: K,
-    paragraph: &ParagraphBuffer,
-    options: &ParserOptions,
-    suppress_footnote_refs: bool,
-    markers_at_tokens: bool,
-) {
-    let kind = if options.extensions.implicit_figures
-        && paragraph_is_standalone_image(&paragraph.get_text_for_parsing(), options)
-    {
-        K::FIGURE
-    } else {
-        kind
-    };
-    builder.start_node(kind.into());
-    paragraph.emit_inlines_with_prefixes(
-        builder,
-        options,
-        suppress_footnote_refs,
-        markers_at_tokens,
-    );
     builder.finish_node();
 }
 

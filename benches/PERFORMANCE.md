@@ -1018,3 +1018,28 @@ documents and both sets of VitePress fixtures.
 | `formatter vitepress_quoted_fences` | 12.6 / 14.8 → 8.6 / 10.8 | 10.5 / 11.4 → 8.4 / 8.7 | 8.4 / 8.9 → 6.1 / 6.4 | 1.7 / 1.8 → 0.8 / 0.9 |
 | `formatter vitepress_snippets` | 4.9 / 5.2 → 3.2 / 3.4 | 4.7 / 4.8 → 3.5 / 3.8 | 3.7 / 3.8 → 2.4 / 2.6 | 1.6 / 1.7 → 0.9 / 0.9 |
 | `formatter vitepress_toc` | 4.6 / 4.8 → 2.6 / 2.8 | 4.3 / 4.4 → 3.5 / 3.8 | 3.6 / 3.8 → 2.9 / 3.1 | 1.6 / 1.7 → 0.8 / 0.9 |
+
+### Block-to-inline handoff checkpoint
+
+Both release builds ran on logical CPU 4 of the AMD Ryzen 9 7900 with
+Rust 1.98.1. The comparison used `0189e105` as the baseline and reran all
+136 VitePress checkpoint workloads with identical inputs and resolved
+options. Every workload passed both engines' source, CST, and diagnostic
+checks and reached timing. The 93 workloads with at least two blank lines
+also passed the chained edit checks and reached edit timing.
+
+Each cell gives the median across workloads of the reported median and p95,
+in microseconds.
+
+| Operation | Workloads | Baseline incumbent | Baseline planner | Handoff incumbent | Handoff planner |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full parse | 136 | 8.05 / 8.45 | 5.65 / 6.05 | 8.25 / 8.50 | 5.60 / 5.95 |
+| Line-start edit | 93 | 13.60 / 14.00 | 9.50 / 9.90 | 13.90 / 14.30 | 9.50 / 9.90 |
+| Typing edit | 93 | 6.80 / 7.30 | 5.40 / 5.70 | 7.00 / 7.20 | 5.40 / 5.70 |
+| Whole-file replacement | 93 | 1.80 / 1.90 | 0.90 / 1.00 | 1.80 / 1.90 | 0.90 / 1.00 |
+
+The median planner-to-incumbent ratio for full parses went from 68% to 67%
+for the median and from 69% to 68% for p95. On `large_authoring.qmd`, the
+planner's full-parse median and p95 went from 403.0 / 416.0 µs to
+391.8 / 404.9 µs. On `tables.qmd` they went from 522.4 / 536.0 µs to
+501.6 / 514.7 µs.

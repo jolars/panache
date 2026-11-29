@@ -173,6 +173,100 @@ fn pandoc_family_code_span_closer_does_not_open_a_fence() {
 }
 
 #[test]
+fn pandoc_bare_backtick_closers_match_pandoc_native() {
+    use panache_parser::{pandoc_ast::normalize_native, to_pandoc_ast_with_options};
+
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let input = include_str!(
+        "fixtures/pandoc-conformance/corpus/0618-block-bare-backtick-closes-inline/input.md"
+    );
+    let expected = include_str!(
+        "fixtures/pandoc-conformance/corpus/0618-block-bare-backtick-closes-inline/expected.native"
+    );
+    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    assert_eq!(tree.to_string(), input);
+    assert!(errors.is_empty());
+    assert_eq!(
+        normalize_native(&to_pandoc_ast_with_options(&tree, &options)),
+        normalize_native(expected)
+    );
+}
+
+#[test]
+fn pandoc_bare_closer_preserves_prefixes_and_trailing_whitespace() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for input in [
+        "> Quoted ```r\r\n> body\r\n> ```\t \r\n>\r\n> ```r\r\n> block\r\n> ```\r\n",
+        "> - Listed ```r\n>   body\n>   ```\n\nAfter.\n",
+    ] {
+        let tree = check(input, &options);
+        let code = tree
+            .descendants()
+            .find(|node| node.kind() == K::INLINE_CODE)
+            .unwrap();
+        let prefixes: Vec<_> = code
+            .children_with_tokens()
+            .filter_map(|child| child.into_token())
+            .filter(|token| token.kind() == K::LINE_PREFIX)
+            .map(|token| token.text().to_owned())
+            .collect();
+        assert_eq!(prefixes, [">", " ", ">", " "]);
+    }
+}
+
+#[test]
+fn bare_backtick_fences_respect_paragraph_boundaries_and_dialect() {
+    for (flavor, input) in [
+        (Flavor::Pandoc, "Prose ```r\nbody\n````\nblock\n````\n"),
+        (Flavor::Pandoc, "Prose ```r\n\n```\nblock\n```\n"),
+        (
+            Flavor::Pandoc,
+            "- Prose ```r\n  body\n- ```\n  block\n  ```\n",
+        ),
+        (Flavor::CommonMark, "Prose ```r\nbody\n```\n"),
+    ] {
+        let tree = check(input, &ParserOptions::for_flavor(flavor));
+        assert!(tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+        assert!(!tree.descendants().any(|node| node.kind() == K::INLINE_CODE));
+    }
+}
+
+#[test]
+fn edits_replan_a_fence_that_becomes_inline_code() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let mut input = format!(
+        "# Intro\n\n```r\n1 + 1\n```\n\n{}",
+        "Independent paragraph.\n\n".repeat(60)
+    );
+    let offset = input.find("```r").unwrap();
+    let (mut tree, mut errors) =
+        experimental_block::try_parse_with_errors(&input, &options).unwrap();
+
+    for (remove, insert, kind) in [
+        ("", "Edited prose ", K::INLINE_CODE),
+        ("Edited prose ", "", K::CODE_BLOCK),
+    ] {
+        let edit = Edit {
+            range: offset..offset + remove.len(),
+            insert: insert.into(),
+        };
+        input = edit.apply(&input);
+        let (fresh, fresh_errors) =
+            experimental_block::try_parse_with_errors(&input, &options).unwrap();
+        let result =
+            experimental_block::reparse(&tree.green().to_owned(), &errors, &edit, &input, &options);
+        (tree, errors) = result.map_or_else(
+            || experimental_block::try_parse_with_errors(&input, &options).unwrap(),
+            |result| (SyntaxNode::new_root(result.green), result.errors),
+        );
+        assert_eq!(tree.green(), fresh.green());
+        assert_eq!(errors, fresh_errors);
+        assert_eq!(tree.to_string(), input);
+        assert!(tree.descendants().any(|node| node.kind() == kind));
+    }
+}
+
+#[test]
 fn quarto_fenced_div_in_nested_list_preserves_link_prefixes() {
     let options = ParserOptions::for_flavor(Flavor::Quarto);
     for link in ["<https://example.com>", "[example](https://example.com)"] {
