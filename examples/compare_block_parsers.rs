@@ -37,6 +37,8 @@ enum ComparisonFlavor {
     Hugo,
     Mdsvex,
     Myst,
+    #[value(name = "vitepress")]
+    VitePress,
 }
 
 #[derive(Parser)]
@@ -72,6 +74,7 @@ fn main() -> std::io::Result<()> {
         ComparisonFlavor::Hugo => Flavor::Hugo,
         ComparisonFlavor::Mdsvex => Flavor::Mdsvex,
         ComparisonFlavor::Myst => Flavor::Myst,
+        ComparisonFlavor::VitePress => Flavor::VitePress,
     });
     for file in &args.files {
         let options = load_options(file, args.config.as_deref(), flavor)?;

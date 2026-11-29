@@ -294,7 +294,7 @@ timing. Compare the results with the previous checkpoint to spot regressions.
   their respective flavor fixtures.
 - [x] Port MyST directives, targets, and other MyST block rules. Check directive
   body and closing-fence behavior against the MyST fixtures.
-- [ ] Port VitePress containers and alert handling. Check nested containers,
+- [x] Port VitePress containers and alert handling. Check nested containers,
   code fences, and unclosed containers.
 - [ ] Finalize the block-to-inline handoff. Have the planner resolve block
   boundaries and pass finalized content ranges to inline parsing. Remove

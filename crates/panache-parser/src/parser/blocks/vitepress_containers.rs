@@ -17,7 +17,7 @@ use std::any::Any;
 pub(crate) struct VitePressContainerParser;
 
 pub(crate) struct OpenContainer {
-    list_prefix_bytes: usize,
+    pub(in crate::parser) list_prefix_bytes: usize,
     indent: usize,
     pub fence_len: usize,
     name_start: usize,
@@ -422,4 +422,43 @@ impl BlockParser for VitePressTocParser {
     fn name(&self) -> &'static str {
         "vitepress_toc"
     }
+}
+
+/// The standalone VitePress markers use the same frame columns as containers.
+#[cfg(feature = "experimental-block-parser")]
+pub(in crate::parser) enum Leaf {
+    Snippet(usize),
+    Toc(usize),
+}
+
+#[cfg(feature = "experimental-block-parser")]
+impl Leaf {
+    pub fn detect(line: &str, prefix: &str, allow_snippet: bool) -> Option<Self> {
+        let marker = line.trim_start_matches([' ', '\t']).as_bytes().first()?;
+        match marker {
+            b'<' if allow_snippet => snippet_marker_offset(line, prefix).map(Self::Snippet),
+            b'[' => toc_marker_offset(line, prefix).map(Self::Toc),
+            _ => None,
+        }
+    }
+
+    pub fn emit(&self, builder: &mut GreenNodeBuilder<'static>, line: &str, prefix_bytes: usize) {
+        match *self {
+            Self::Snippet(marker) => emit_snippet(builder, line, prefix_bytes, marker),
+            Self::Toc(marker) => emit_toc(builder, line, prefix_bytes, marker),
+        }
+    }
+}
+
+pub(in crate::parser) fn alert_marker_len(line: &str, prefix: &str) -> Option<usize> {
+    let rest = line.trim_start().strip_prefix("[!")?;
+    if frame_indent(line, prefix).0 >= 4 {
+        return None;
+    }
+    let (name, _) = rest.split_once(']')?;
+    super::blockquotes::GITHUB_ALERT_MARKERS
+        .into_iter()
+        .chain(["[!INFO]", "[!DANGER]"])
+        .any(|marker| marker[2..marker.len() - 1].eq_ignore_ascii_case(name))
+        .then_some(name.len() + 3)
 }

@@ -954,3 +954,67 @@ shared documents and both sets of MyST fixtures.
 | `formatter myst_eval_rst_blockquote_list` | 4.6 / 4.8 → 3.6 / 3.8 | 5.9 / 6.3 → 4.9 / 5.2 | 1.9 / 2.1 → 1.7 / 1.8 | 1.6 / 1.7 → 0.9 / 0.9 |
 | `formatter myst_eval_rst_list` | 4.0 / 4.3 → 3.0 / 3.2 | 5.3 / 5.5 → 4.4 / 4.6 | 5.0 / 5.3 → 4.2 / 4.3 | 1.6 / 1.7 → 0.8 / 0.9 |
 | `formatter myst_toctree` | 1.6 / 1.7 → 1.8 / 2.0 | — | — | — |
+
+### VitePress checkpoint
+
+Both release builds ran on logical CPU 4 of the AMD Ryzen 9 7900 with
+Rust 1.98.1. The comparison used `a1b82e13` as the baseline and reran all
+117 workloads from the MyST checkpoint with the same documents and options.
+Both builds passed source, CST, and diagnostic parity on those workloads.
+The baseline rejected the nine VitePress parser fixtures and ten VitePress
+formatter inputs before timing. With the VitePress port, all 19 reached
+timing and passed the same parity checks on full parses and chained edits.
+
+The planner preserved source and matched diagnostics in a broader probe
+of 627 combinations of containers, lists, quotes, code fences, and alerts.
+The incumbent replaced tabs with spaces before nested block quotes in six
+ordered-list cases. The planner also closed same-length containers in
+their own list frames in a mixed quote and list case. This matches the block
+nesting emitted by VitePress 1.6.4. Focused parser tests cover both cases.
+
+The table gives the median across the 117 shared workloads of the planner's
+time as a percentage of the incumbent's time. For edits, the median includes
+only workloads that ran the edit sequence.
+
+| Operation | Median, baseline → VitePress port | p95, baseline → VitePress port |
+| --- | ---: | ---: |
+| Full parse | 68% → 69% | 70% → 71% |
+| Line-start edit | 78% → 78% | 78% → 78% |
+| Typing edit | 92% → 93% | 88% → 92% |
+| Whole-file replacement | 53% → 56% | 55% → 56% |
+
+Each cell gives median and p95 in microseconds, with the incumbent on the
+left and the planner on the right. The table includes the ten shared
+documents and both sets of VitePress fixtures.
+
+| Workload | Full parse | Line-start edit | Typing edit | Whole-file replacement |
+| --- | ---: | ---: | ---: | ---: |
+| `README.md` | 218.0 / 224.8 → 140.3 / 148.1 | 140.4 / 145.5 → 123.1 / 128.2 | 2.6 / 2.8 → 2.6 / 2.7 | 2.0 / 2.1 → 1.2 / 1.4 |
+| `benches/documents/pandoc_manual.md` | 5040.2 / 5071.4 → 2928.1 / 2968.2 | 1405.7 / 1439.4 → 1384.4 / 1417.4 | 44.8 / 48.8 → 44.1 / 48.4 | 3.7 / 4.0 → 2.9 / 3.2 |
+| `crates/panache-parser/README.md` | 18.1 / 18.6 → 10.8 / 11.2 | 16.8 / 17.7 → 12.0 / 13.0 | 9.9 / 10.4 → 6.8 / 7.5 | 1.6 / 1.7 → 0.8 / 0.9 |
+| `docs/guide/integrations.qmd` | 159.1 / 168.7 → 102.4 / 108.9 | 92.3 / 99.3 → 80.4 / 87.2 | 42.4 / 47.0 → 36.4 / 38.9 | 2.4 / 2.6 → 1.2 / 1.3 |
+| `docs/getting-started.qmd` | 266.7 / 274.6 → 162.5 / 170.9 | 105.8 / 113.8 → 98.5 / 105.2 | 47.3 / 52.4 → 43.4 / 47.5 | 2.3 / 2.4 → 1.2 / 1.3 |
+| `docs/guide/performance.qmd` | 1043.0 / 1059.2 → 898.9 / 912.2 | 202.7 / 217.2 → 191.8 / 201.5 | 103.8 / 116.1 → 95.3 / 104.7 | 2.9 / 3.1 → 1.5 / 1.6 |
+| `benches/documents/large_authoring.qmd` | 581.2 / 593.1 → 384.4 / 398.5 | 212.5 / 221.3 → 202.9 / 211.5 | 4.2 / 4.4 → 4.2 / 4.3 | 2.7 / 2.8 → 1.6 / 1.6 |
+| `benches/documents/tables.qmd` | 677.3 / 693.1 → 515.8 / 537.9 | 228.4 / 240.5 → 216.8 / 229.3 | 111.9 / 119.6 → 103.5 / 111.3 | 2.7 / 2.8 → 1.5 / 1.6 |
+| `benches/documents/math.qmd` | 500.3 / 514.5 → 337.6 / 345.8 | 200.2 / 208.3 → 193.5 / 200.5 | 88.5 / 94.1 → 84.0 / 89.5 | 2.5 / 2.6 → 1.4 / 1.5 |
+| `benches/documents/math.qmd (grid tables disabled)` | 494.3 / 502.9 → 335.6 / 353.8 | 195.9 / 206.6 → 189.4 / 203.7 | 84.7 / 91.5 → 80.2 / 88.3 | 2.5 / 2.6 → 1.4 / 1.5 |
+| `vitepress_alerts` | 25.8 / 28.5 → 16.4 / 18.9 | 25.5 / 26.5 → 17.2 / 18.7 | 22.3 / 23.1 → 14.0 / 14.8 | 1.7 / 1.9 → 0.9 / 1.0 |
+| `vitepress_container_boundaries` | 22.0 / 23.2 → 14.1 / 14.6 | 26.7 / 27.6 → 18.5 / 19.2 | 23.7 / 26.7 → 15.4 / 15.8 | 1.7 / 1.8 → 0.9 / 1.0 |
+| `vitepress_container_nesting` | 24.6 / 25.8 → 17.3 / 18.3 | 26.2 / 27.4 → 18.5 / 19.3 | 25.3 / 28.7 → 17.8 / 18.9 | 1.7 / 1.9 → 0.9 / 1.0 |
+| `vitepress_container_regressions` | 19.8 / 23.4 → 15.2 / 16.1 | 18.0 / 19.3 → 14.4 / 15.5 | 13.9 / 14.4 → 10.2 / 10.7 | 1.7 / 1.9 → 0.8 / 0.9 |
+| `vitepress_containers` | 9.3 / 9.6 → 7.2 / 7.4 | 7.8 / 8.2 → 6.7 / 7.0 | 6.4 / 7.0 → 5.1 / 5.3 | 1.6 / 1.7 → 0.8 / 0.9 |
+| `vitepress_heading_regressions` | 20.4 / 24.2 → 13.6 / 14.3 | 20.6 / 24.3 → 13.8 / 14.4 | 20.3 / 21.0 → 13.3 / 13.7 | 1.7 / 1.7 → 0.9 / 1.0 |
+| `vitepress_quoted_fences` | 12.7 / 13.4 → 8.7 / 9.3 | 10.5 / 11.2 → 8.4 / 8.9 | 8.4 / 8.9 → 6.2 / 6.5 | 1.6 / 1.7 → 0.8 / 0.9 |
+| `vitepress_snippets` | 5.0 / 5.2 → 3.3 / 3.5 | 4.6 / 4.8 → 3.5 / 3.6 | 3.7 / 3.8 → 2.5 / 2.5 | 1.6 / 1.7 → 0.9 / 0.9 |
+| `vitepress_toc` | 4.7 / 4.9 → 2.6 / 2.8 | 4.2 / 4.5 → 3.6 / 3.8 | 3.6 / 3.8 → 3.0 / 3.2 | 1.6 / 1.7 → 0.8 / 0.9 |
+| `formatter vitepress_alerts` | 23.2 / 26.5 → 15.1 / 15.6 | 23.9 / 24.9 → 16.1 / 17.0 | 20.7 / 21.3 → 13.0 / 13.6 | 1.7 / 1.8 → 0.9 / 1.0 |
+| `formatter vitepress_container_body_safety` | 12.1 / 12.5 → 8.7 / 9.2 | 12.4 / 12.9 → 8.5 / 8.9 | 12.4 / 12.7 → 8.3 / 8.6 | 1.6 / 1.6 → 0.9 / 0.9 |
+| `formatter vitepress_container_boundaries` | 21.5 / 23.0 → 13.7 / 14.4 | 26.2 / 27.9 → 18.2 / 19.1 | 23.3 / 24.4 → 15.2 / 16.2 | 1.7 / 1.8 → 0.9 / 1.1 |
+| `formatter vitepress_container_nesting` | 24.5 / 25.6 → 17.2 / 17.8 | 26.1 / 27.9 → 18.8 / 21.6 | 25.4 / 26.7 → 18.1 / 18.7 | 1.8 / 1.9 → 0.9 / 1.0 |
+| `formatter vitepress_container_regressions` | 20.0 / 22.4 → 15.0 / 17.2 | 18.2 / 19.8 → 14.3 / 15.7 | 14.1 / 14.5 → 10.0 / 10.5 | 1.7 / 1.9 → 0.8 / 0.9 |
+| `formatter vitepress_containers` | 9.4 / 9.7 → 7.1 / 7.5 | 7.9 / 8.4 → 6.7 / 7.1 | 6.5 / 7.2 → 5.0 / 5.3 | 1.7 / 1.7 → 0.8 / 0.9 |
+| `formatter vitepress_heading_regressions` | 21.1 / 22.3 → 13.7 / 14.6 | 21.3 / 21.8 → 13.8 / 14.4 | 21.0 / 21.6 → 13.5 / 13.9 | 1.7 / 1.8 → 0.9 / 0.9 |
+| `formatter vitepress_quoted_fences` | 12.6 / 14.8 → 8.6 / 10.8 | 10.5 / 11.4 → 8.4 / 8.7 | 8.4 / 8.9 → 6.1 / 6.4 | 1.7 / 1.8 → 0.8 / 0.9 |
+| `formatter vitepress_snippets` | 4.9 / 5.2 → 3.2 / 3.4 | 4.7 / 4.8 → 3.5 / 3.8 | 3.7 / 3.8 → 2.4 / 2.6 | 1.6 / 1.7 → 0.9 / 0.9 |
+| `formatter vitepress_toc` | 4.6 / 4.8 → 2.6 / 2.8 | 4.3 / 4.4 → 3.5 / 3.8 | 3.6 / 3.8 → 2.9 / 3.1 | 1.6 / 1.7 → 0.8 / 0.9 |

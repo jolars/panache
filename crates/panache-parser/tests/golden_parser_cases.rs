@@ -154,7 +154,12 @@ fn block_planner_flavor_parity() {
         };
         if !matches!(
             options.flavor,
-            Flavor::Gfm | Flavor::Jupyter | Flavor::Hugo | Flavor::Mdsvex | Flavor::Myst
+            Flavor::Gfm
+                | Flavor::Jupyter
+                | Flavor::Hugo
+                | Flavor::Mdsvex
+                | Flavor::Myst
+                | Flavor::VitePress
         ) {
             continue;
         }

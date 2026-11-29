@@ -1,9 +1,9 @@
 //! Experimental block planning followed by lossless CST emission.
 //!
 //! The implementation uses resolved extension settings for CommonMark, Pandoc,
-//! Quarto, R Markdown, MultiMarkdown, GFM, Jupyter, Hugo, mdsvex, and MyST. Compare
-//! the result with the incumbent parser before using a document as a benchmark
-//! workload.
+//! Quarto, R Markdown, MultiMarkdown, GFM, Jupyter, Hugo, mdsvex, MyST, and
+//! VitePress. Compare the result with the incumbent parser before using a
+//! document as a benchmark workload.
 
 mod containers;
 mod html;
@@ -36,7 +36,9 @@ use super::blocks::html_blocks::{
     parse_html_block_with_wrapper, try_parse_html_block_start,
 };
 use super::blocks::hugo::{self, PreparedShortcode};
-use super::blocks::indented_code::parse_indented_code_block;
+use super::blocks::indented_code::{
+    emit_vitepress_indented_code, parse_indented_code_block, vitepress_indented_code_end,
+};
 use super::blocks::line_blocks::{PreparedLineBlock, is_bare_marker, try_parse_line_block_start};
 use super::blocks::lists::{ListMarker, OpenListHint, marker_start_number, try_parse_list_marker};
 use super::blocks::metadata::{
@@ -57,6 +59,7 @@ use super::blocks::tables::{
     DashTableKind, PreparedDashTable, PreparedGridTable, PreparedPipeTable, is_table_caption_start,
     prepare_dash_table_at, prepare_grid_table, prepare_pipe_table,
 };
+use super::blocks::vitepress_containers::{Leaf as VitePressLeaf, OpenContainer};
 use super::core::ParseOrigin;
 use super::diagnostics::Diagnostics;
 use super::inlines::code_spans::pending_code_span_openers;
@@ -97,6 +100,7 @@ enum Block<'a> {
     Hugo(PreparedShortcode),
     Svelte(usize, SvelteBlockInfo),
     MystLeaf(usize, MystLeaf),
+    VitePressLeaf(usize, VitePressLeaf),
     PandocTitle(usize),
     MmdTitle(usize),
     Lines(usize, PreparedLineBlock),
@@ -118,6 +122,9 @@ fn is_quote_prose(text: &str, options: &ParserOptions) -> bool {
     let content = &text[indent..];
     if options.dialect == Dialect::CommonMark {
         return columns < 4
+            && !(options.extensions.vitepress_containers && OpenContainer::parse(text).is_some())
+            && !(options.flavor == Flavor::VitePress
+                && VitePressLeaf::detect(text, "", false).is_some())
             && try_parse_directive_open(text, &options.extensions).is_none()
             && !content.starts_with('>')
             && try_parse_atx_heading(text).is_none()
@@ -318,8 +325,11 @@ fn plan<'a>(
             blocks.push(Block::TomlMetadata(pos..pos + count));
             pos += count;
             continue;
-        } else if matches!(marker, Some(b'`' | b'~' | b':'))
-            && try_parse_directive_open(line, &options.extensions).is_some()
+        } else if (options.extensions.vitepress_containers
+            && marker == Some(b':')
+            && OpenContainer::parse(line).is_some())
+            || (matches!(marker, Some(b'`' | b'~' | b':'))
+                && try_parse_directive_open(line, &options.extensions).is_some())
         {
             plan_containers(
                 input,
@@ -335,6 +345,10 @@ fn plan<'a>(
             && let Some(leaf) = MystLeaf::detect(line, &options.extensions)
         {
             blocks.push(Block::MystLeaf(pos, leaf));
+        } else if options.flavor == Flavor::VitePress
+            && let Some(leaf) = VitePressLeaf::detect(line, "", fresh)
+        {
+            blocks.push(Block::VitePressLeaf(pos, leaf));
         } else if indent < 4
             && matches!(marker, Some(b'`' | b'~'))
             && let Some(fence) = try_parse_fence_open(line, options.dialect)
@@ -563,6 +577,12 @@ fn plan<'a>(
         {
             blocks.push(Block::Rule(pos));
         } else if indent >= 4 && fresh && !line.trim().is_empty() {
+            if options.flavor == Flavor::VitePress {
+                let end = vitepress_indented_code_end(&StrippedLines::new(lines, pos, &prefix));
+                blocks.push(Block::IndentedCode(pos..end));
+                pos = end;
+                continue;
+            }
             let mut end = pos + 1;
             let mut cursor = end;
             while let Some(line) = lines.get(cursor) {
@@ -756,6 +776,7 @@ fn parse_at(
             | Flavor::Hugo
             | Flavor::Mdsvex
             | Flavor::Myst
+            | Flavor::VitePress
     ) || options.dialect != Dialect::for_flavor(options.flavor)
     {
         return Err(Unsupported {
@@ -853,7 +874,12 @@ fn parse_at(
                 containers::emit(&mut builder, events, &lines, start, &diagnostics, options)
             }
             Block::IndentedCode(range) => {
-                parse_indented_code_block(&mut builder, &lines[..range.end], range.start, 0, 0);
+                if options.flavor == Flavor::VitePress {
+                    let window = StrippedLines::new(&lines, range.start, &prefix);
+                    emit_vitepress_indented_code(&mut builder, &window, range.end);
+                } else {
+                    parse_indented_code_block(&mut builder, &lines[..range.end], range.start, 0, 0);
+                }
             }
             Block::Html(range, kind) => {
                 let context = HtmlBlockContext {
@@ -903,6 +929,7 @@ fn parse_at(
             Block::Hugo(block) => hugo::emit_prepared(&mut builder, &block),
             Block::Svelte(pos, block) => block.emit(&mut builder, lines[pos]),
             Block::MystLeaf(pos, leaf) => leaf.emit(&mut builder, lines[pos]),
+            Block::VitePressLeaf(pos, leaf) => leaf.emit(&mut builder, lines[pos], 0),
             Block::PandocTitle(end) => emit_pandoc_title_block(&lines[..end], &mut builder),
             Block::MmdTitle(end) => emit_mmd_title_block(&lines[..end], &mut builder),
             Block::Lines(pos, block) => {

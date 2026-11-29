@@ -2814,3 +2814,148 @@ fn myst_block_extension_overrides_preserve_cst() {
     options.extensions.myst_colon_fence = true;
     check(input, &options);
 }
+
+#[test]
+fn vitepress_container_limits_nested_blocks() {
+    let options = ParserOptions::for_flavor(Flavor::VitePress);
+    for (input, closes) in [
+        (":::: info\n::: tip\n```text\n:::\n```\n::::\nOutside\n", 2),
+        ("::: info\n```text\n::: warning\nBody\n:::\nOutside\n", 1),
+        (":::: info\n::: tip\nBody\n::::\nOutside\n", 1),
+        ("::: info\r\n::: tip\r\nBody", 0),
+        ("- ::: tip\n  \n  :::\n- Outside\n", 1),
+        (">\t::: tip\n>\tBody\n>\t:::\nOutside\n", 1),
+        ("> ::: tip\n> Body\nOutside\n", 0),
+    ] {
+        let tree = check(input, &options);
+        assert_eq!(
+            tree.descendants()
+                .filter(|node| node.kind() == K::VITEPRESS_CONTAINER_CLOSE)
+                .count(),
+            closes
+        );
+    }
+}
+
+#[test]
+fn vitepress_alerts_follow_the_first_inline_block_in_a_quote() {
+    let options = ParserOptions::for_flavor(Flavor::VitePress);
+    for (preamble, is_alert) in [
+        (">\n", true),
+        ("> ---\n", true),
+        ("> ```text\n> Literal\n> ```\n", true),
+        (">     Literal\n", true),
+        ("> <div>\n>\n", true),
+        ("> [ref]: /path\n", true),
+        ("> <<< ./example.rs\n", true),
+        ("> [[toc]]\n", true),
+        ("> ::: tip\n> :::\n", true),
+        ("> # Heading\n", false),
+        ("> Earlier inline text.\n>\n", false),
+    ] {
+        let tree = check(&format!("{preamble}> [!dAnGeR] Title\n> Body\n"), &options);
+        assert_eq!(
+            tree.descendants().any(|node| node.kind() == K::ALERT),
+            is_alert
+        );
+    }
+    check(">     code\n>> - [!INFO] Title\n>   Body\n", &options);
+}
+
+#[test]
+fn vitepress_container_and_alert_extensions_are_independent() {
+    let input = "> ::: tip\n> [!INFO] Title\n> Body\n> :::\n";
+    let mut options = ParserOptions::for_flavor(Flavor::VitePress);
+    options.extensions.alerts = false;
+    let tree = check(input, &options);
+    assert!(
+        tree.descendants()
+            .any(|node| node.kind() == K::VITEPRESS_CONTAINER)
+    );
+    assert!(!tree.descendants().any(|node| node.kind() == K::ALERT));
+
+    options.extensions.vitepress_containers = false;
+    options.extensions.alerts = true;
+    let tree = check(input, &options);
+    assert!(
+        !tree
+            .descendants()
+            .any(|node| node.kind() == K::VITEPRESS_CONTAINER)
+    );
+    assert!(!tree.descendants().any(|node| node.kind() == K::ALERT));
+
+    let tree = check("> [!INFO] Title\n> Body\n", &options);
+    assert!(tree.descendants().any(|node| node.kind() == K::ALERT));
+
+    for flavor in [Flavor::CommonMark, Flavor::Pandoc] {
+        let mut options = ParserOptions::for_flavor(flavor);
+        options.extensions.vitepress_containers = true;
+        let tree = check("::: tip\nBody.\n:::\n", &options);
+        assert_eq!(tree.first_child().unwrap().kind(), K::VITEPRESS_CONTAINER);
+    }
+}
+
+#[test]
+fn vitepress_edits_replan_the_closing_fence() {
+    let options = ParserOptions::for_flavor(Flavor::VitePress);
+    let mut input = ":::: tip\n```text\n:::\n```\n::::\n\nOutside.\n\nLast.\n".to_owned();
+    let mut tree = check(&input, &options);
+    for (before, after) in [(":::: tip", "::: tip"), ("::: tip", ":::: tip")] {
+        let start = input.find(before).unwrap();
+        let edit = Edit {
+            range: start..start + before.len(),
+            insert: after.into(),
+        };
+        let updated = edit.apply(&input);
+        let expected = check(&updated, &options);
+        if let Some(result) =
+            experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
+        {
+            assert_eq!(result.green, expected.green().to_owned());
+            assert!(result.errors.is_empty());
+            tree = SyntaxNode::new_root(result.green);
+        } else {
+            tree = expected;
+        }
+        input = updated;
+    }
+}
+
+#[test]
+fn vitepress_container_preserves_tab_before_nested_quote() {
+    let options = ParserOptions::for_flavor(Flavor::VitePress);
+    let input = "9.\t::: tip\n\t> ::: warning\n\t> Body\n\t> :::\n\t:::\n10. Outside\n";
+    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    assert_eq!(tree.to_string(), input);
+    assert!(errors.is_empty());
+    assert_eq!(
+        tree.descendants()
+            .filter(|node| node.kind() == K::VITEPRESS_CONTAINER_CLOSE)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn vitepress_same_length_fences_close_in_their_own_list_frames() {
+    let options = ParserOptions::for_flavor(Flavor::VitePress);
+    let input = "- > - ::: tip\n  >     - ::: warning\n  >       Body\n  >       :::\n  >   :::\n  > - Outside\n";
+    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    assert_eq!(tree.to_string(), input);
+    assert!(errors.is_empty());
+    let containers: Vec<_> = tree
+        .descendants()
+        .filter(|node| node.kind() == K::VITEPRESS_CONTAINER)
+        .collect();
+    assert_eq!(containers.len(), 2);
+    assert!(
+        containers[0]
+            .descendants()
+            .any(|node| node == containers[1])
+    );
+    for (container, closer) in containers.iter().zip(["  >   :::\n", "  >       :::\n"]) {
+        let close = container.last_child().unwrap();
+        assert_eq!(close.kind(), K::VITEPRESS_CONTAINER_CLOSE);
+        assert_eq!(close.to_string(), closer);
+    }
+}

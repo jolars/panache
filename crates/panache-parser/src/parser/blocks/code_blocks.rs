@@ -1088,7 +1088,7 @@ pub(crate) fn emit_planned_fenced_code_block(
     builder: &mut GreenNodeBuilder<'static>,
     window: &StrippedLines<'_, '_>,
     fence: FenceInfo,
-    first_line: &str,
+    first_line: Option<&str>,
     diags: &Diagnostics,
     flavor: Flavor,
     closed: bool,
@@ -1097,7 +1097,7 @@ pub(crate) fn emit_planned_fenced_code_block(
         builder,
         window,
         fence,
-        Some(first_line),
+        first_line,
         diags,
         flavor,
         FenceBoundary::Planned(closed),
@@ -1108,6 +1108,42 @@ enum FenceBoundary<'a> {
     Scan(Option<&'a DirectiveCloser>),
     #[cfg(feature = "experimental-block-parser")]
     Planned(bool),
+}
+
+/// Resolve the code span within the active block window.
+pub(crate) fn fenced_code_end(
+    window: &StrippedLines<'_, '_>,
+    fence: &FenceInfo,
+    dialect: crate::options::Dialect,
+    closer: Option<&DirectiveCloser>,
+) -> (usize, bool) {
+    let prefix = window.prefix();
+    let bq_outer = bq_outer_of_list(prefix);
+    let bq_depth = prefix.bq_depth();
+    let list_column = prefix.list_content_col();
+    let mut end = window.pos() + 1;
+    for &line in &window.raw()[end..] {
+        let probe = if bq_outer {
+            line
+        } else {
+            strip_list_indent(line, list_column)
+        };
+        let lazy =
+            dialect == crate::options::Dialect::Pandoc && bq_depth > 0 && !line.trim().is_empty();
+        if count_blockquote_markers(probe).0 < bq_depth && !lazy {
+            break;
+        }
+        // The outer directive limits the code block, including unfinished code.
+        if closer.is_some_and(|closer| closer.matches(line)) {
+            break;
+        }
+        let tail = window.peek_prefix_at(end);
+        end += 1;
+        if is_closing_fence(tail, fence) {
+            return (end, true);
+        }
+    }
+    (end, false)
 }
 
 fn emit_fenced_code_block(
@@ -1166,54 +1202,14 @@ fn emit_fenced_code_block(
     }
     builder.finish_node(); // CodeFenceOpen
 
-    let mut current_pos = start_pos + 1;
-    let mut content_lines: Vec<&str> = Vec::new(); // Store original lines for lossless parsing
-    let mut found_closing = false;
-
-    match boundary {
+    let (current_pos, found_closing) = match boundary {
         FenceBoundary::Scan(closer) => {
-            while current_pos < lines.len() {
-                let line = lines[current_pos];
-
-                let probe = if bq_outer {
-                    line
-                } else {
-                    strip_list_indent(line, list_content_col)
-                };
-                let (line_bq_depth, _) = count_blockquote_markers(probe);
-                let gobbled_lazily = Dialect::for_flavor(flavor) == crate::options::Dialect::Pandoc
-                    && bq_depth > 0
-                    && !line.trim().is_empty();
-                if line_bq_depth < bq_depth && !gobbled_lazily {
-                    break;
-                }
-
-                let inner_stripped = window.peek_prefix_at(current_pos);
-
-                // The directive extracts its body before nested code is parsed, so
-                // its closer takes precedence over a code closer or unfinished code.
-                if closer.is_some_and(|closer| closer.matches(line)) {
-                    break;
-                }
-
-                if is_closing_fence(inner_stripped, &fence) {
-                    found_closing = true;
-                    current_pos += 1;
-                    break;
-                }
-
-                content_lines.push(line);
-                current_pos += 1;
-            }
+            fenced_code_end(window, &fence, Dialect::for_flavor(flavor), closer)
         }
         #[cfg(feature = "experimental-block-parser")]
-        FenceBoundary::Planned(closed) => {
-            found_closing = closed;
-            current_pos = lines.len();
-            content_lines
-                .extend_from_slice(&lines[start_pos + 1..current_pos - usize::from(closed)]);
-        }
-    }
+        FenceBoundary::Planned(closed) => (lines.len(), closed),
+    };
+    let content_lines = &lines[start_pos + 1..current_pos - usize::from(found_closing)];
 
     if !content_lines.is_empty() {
         builder.start_node(SyntaxKind::CODE_CONTENT.into());
@@ -1225,7 +1221,7 @@ fn emit_fenced_code_block(
         let mut line_idx = 0usize;
         if let Some(prefix) = hashpipe_prefix {
             let prepared_hashpipe_lines = compute_hashpipe_preamble_line_count(
-                &content_lines,
+                content_lines,
                 prefix,
                 bq_depth,
                 list_content_col,

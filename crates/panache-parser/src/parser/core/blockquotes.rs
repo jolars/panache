@@ -166,17 +166,8 @@ impl<'a> Parser<'a> {
             return blockquotes::github_alert_marker_len(content);
         }
 
-        let rest = content.strip_prefix("[!")?;
         let prefix = self.lines[self.pos].strip_suffix(line).unwrap_or_default();
-        if vitepress_containers::frame_indent(line, prefix).0 >= 4 {
-            return None;
-        }
-        let (name, _) = rest.split_once(']')?;
-        blockquotes::GITHUB_ALERT_MARKERS
-            .into_iter()
-            .chain(["[!INFO]", "[!DANGER]"])
-            .any(|marker| marker[2..marker.len() - 1].eq_ignore_ascii_case(name))
-            .then_some(name.len() + 3)
+        vitepress_containers::alert_marker_len(line, prefix)
     }
 
     pub(super) fn blockquote_marker_info(

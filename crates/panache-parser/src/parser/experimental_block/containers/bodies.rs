@@ -98,7 +98,7 @@ pub(super) fn body_blank_depth(
     let mut keep = 0;
     for (index, frame) in frames.iter().enumerate() {
         match frame {
-            Frame::Quote => {
+            Frame::Quote(_) => {
                 let Some((_, content)) = quote_prefix(tail) else {
                     break;
                 };

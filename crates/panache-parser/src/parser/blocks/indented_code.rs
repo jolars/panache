@@ -22,6 +22,12 @@ pub(crate) fn parse_vitepress_indented_code(
     builder: &mut GreenNodeBuilder<'static>,
     lines: &StrippedLines<'_, '_>,
 ) -> usize {
+    let end = vitepress_indented_code_end(lines);
+    emit_vitepress_indented_code(builder, lines, end);
+    end - lines.pos()
+}
+
+pub(crate) fn vitepress_indented_code_end(lines: &StrippedLines<'_, '_>) -> usize {
     let start = lines.pos();
     let prefix = lines.prefix();
     let mut end = start + 1;
@@ -41,9 +47,17 @@ pub(crate) fn parse_vitepress_indented_code(
         end = index + 1;
     }
 
+    end
+}
+
+pub(crate) fn emit_vitepress_indented_code(
+    builder: &mut GreenNodeBuilder<'static>,
+    lines: &StrippedLines<'_, '_>,
+    end: usize,
+) {
     builder.start_node(SyntaxKind::CODE_BLOCK.into());
     builder.start_node(SyntaxKind::CODE_CONTENT.into());
-    for index in start..end {
+    for index in lines.pos()..end {
         let line = lines.emit_or_dispatch_tail(builder, index);
         let (content, newline) = strip_newline(line);
         let text = content.trim_start_matches([' ', '\t']);
@@ -62,7 +76,6 @@ pub(crate) fn parse_vitepress_indented_code(
     }
     builder.finish_node();
     builder.finish_node();
-    end - start
 }
 
 /// Check if a line is indented enough to be part of an indented code block.
