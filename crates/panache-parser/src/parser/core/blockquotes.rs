@@ -548,8 +548,22 @@ impl<'a> Parser<'a> {
     ) -> LazyInterrupts {
         let is_commonmark = self.config.dialect == crate::options::Dialect::CommonMark;
         let hr = is_commonmark && try_parse_horizontal_rule(inner_content).is_some();
+        let closes_inline_code = !is_commonmark
+            && super::super::inlines::code_spans::bare_backtick_run(inner_content).is_some_and(
+                |count| {
+                    self.open_code_span_openers().contains(&count)
+                        && (!self.config.extensions.backtick_code_blocks
+                            || !code_blocks::has_bare_fence_closer_at_quote_depth(
+                                &self.lines[self.pos + 1..],
+                                count_blockquote_markers(line).0,
+                                count,
+                            ))
+                },
+            );
         let fence = if is_commonmark {
             code_blocks::try_parse_fence_open(inner_content, self.config.dialect).is_some()
+        } else if closes_inline_code {
+            false
         } else {
             self.lazy_content_opens_fence(inner_content.trim_start_matches([' ', '\t']))
                 .is_some_and(|fence| match ctx.fence_rule {
@@ -571,7 +585,9 @@ impl<'a> Parser<'a> {
                 || (fenced_divs::is_div_closing_fence(inner_content)
                     && self.quoted_div_closes_at(count_blockquote_markers(line).0)));
         let html = self.lazy_html_block_interrupts(inner_content);
-        let ends_gobble = !is_commonmark && self.blockquote_gobble_ends_at(line, inner_content);
+        let ends_gobble = !is_commonmark
+            && !closes_inline_code
+            && self.blockquote_gobble_ends_at(line, inner_content);
         let prefix = line.strip_suffix(inner_content).unwrap_or_default();
         let vitepress_block = (self.config.extensions.vitepress_containers
             && vitepress_containers::OpenContainer::parse_in_frame(inner_content, prefix)

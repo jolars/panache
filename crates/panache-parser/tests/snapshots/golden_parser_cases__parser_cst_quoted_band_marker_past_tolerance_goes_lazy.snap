@@ -25,5 +25,6 @@ DOCUMENT@0..29
               NEWLINE@16..17 "\n"
               LINE_PREFIX@17..18 ">"
               LINE_PREFIX@18..19 " "
-              TEXT@19..28 "      - c"
+              LINE_PREFIX@19..21 "  "
+              TEXT@21..28 "    - c"
               NEWLINE@28..29 "\n"

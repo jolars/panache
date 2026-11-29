@@ -727,6 +727,23 @@ pub(crate) fn is_closing_fence(content: &str, fence: &FenceInfo) -> bool {
     trimmed[closing_count..].trim().is_empty()
 }
 
+/// A lazy backtick line can start a real fence in the outer quote frame.
+pub(crate) fn has_bare_fence_closer_at_quote_depth(
+    following: &[&str],
+    depth: usize,
+    length: usize,
+) -> bool {
+    let fence = FenceInfo {
+        fence_char: '`',
+        fence_count: length,
+        info_string: String::new(),
+    };
+    following.iter().any(|line| {
+        let (markers, tail) = count_blockquote_markers(line);
+        markers == depth && is_closing_fence(tail, &fence)
+    })
+}
+
 /// Tracks how far ahead a forward scan for a fence's closer may look before it
 /// walks out of the container the fence was opened in.
 ///

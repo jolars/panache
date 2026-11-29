@@ -1,0 +1,51 @@
+[ Para
+    [ Str "Edited"
+    , Space
+    , Str "prose"
+    , Space
+    , Code ( "" , [] , [] ) "r 1 + 1"
+    ]
+, CodeBlock ( "" , [ "r" ] , [] ) "2 + 2"
+, BlockQuote
+    [ BulletList
+        [ [ Plain
+              [ Str "Marked"
+              , Space
+              , Str "closer"
+              , Space
+              , Code ( "" , [] , [] ) "r 4 + 4  extra space"
+              ]
+          ]
+        ]
+    ]
+, BlockQuote
+    [ BulletList
+        [ [ Plain
+              [ Str "Lazy"
+              , Space
+              , Str "closer"
+              , Space
+              , Code ( "" , [] , [] ) "r 5 + 5"
+              ]
+          ]
+        ]
+    ]
+, BlockQuote
+    [ Para
+        [ Str "Quoted" , Space , Code ( "" , [] , [] ) "r 3 + 3" ]
+    , CodeBlock ( "" , [ "r" ] , [] ) "actual fence"
+    ]
+, Para [ Str "After." ]
+, BlockQuote
+    [ Para
+        [ Str "Unfinished"
+        , Space
+        , Str "inline"
+        , Space
+        , Str "```r"
+        , SoftBreak
+        , Str "prologue"
+        ]
+    ]
+, CodeBlock ( "" , [] , [] ) "\nReal outer fence."
+]

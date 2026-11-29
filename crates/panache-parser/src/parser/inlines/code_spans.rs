@@ -66,6 +66,19 @@ pub fn try_parse_code_span(
     None
 }
 
+/// The delimiter length on a bare backtick fence candidate.
+pub(crate) fn bare_backtick_run(line: &str) -> Option<usize> {
+    let content = line.trim_start_matches([' ', '\t']);
+    if !content.starts_with("```") {
+        return None;
+    }
+    let trimmed = content.trim_end();
+    trimmed
+        .bytes()
+        .all(|byte| byte == b'`')
+        .then_some(trimmed.len())
+}
+
 /// Backtick-run lengths in `text` that are still waiting for a closer.
 ///
 /// A run only becomes a code-span opener once a matching run turns up, and

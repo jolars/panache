@@ -99,6 +99,22 @@ fn corpus_loader_reads_seed_corpus() {
 }
 
 #[test]
+fn pandoc_bare_backtick_closers_preserve_code_content() {
+    let input = include_str!(
+        "fixtures/pandoc-conformance/corpus/0618-block-bare-backtick-closes-inline/input.md"
+    );
+    let expected = include_str!(
+        "fixtures/pandoc-conformance/corpus/0618-block-bare-backtick-closes-inline/expected.native"
+    );
+    let tree = parse(input, Some(pandoc_options()));
+    assert_eq!(tree.to_string(), input);
+    assert_eq!(
+        normalize_native(&to_pandoc_ast(&tree)),
+        normalize_native(expected)
+    );
+}
+
+#[test]
 fn pandoc_allowlist() {
     let allowlist_path = manifest_path(ALLOWLIST_REL);
     assert!(

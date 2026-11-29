@@ -462,6 +462,10 @@ impl ListItemBuffer {
     /// column: the buffered lines are raw source, so an enclosing footnote
     /// definition's or outer item's share has not been taken off them yet.
     pub(crate) fn to_paragraph_buffer(&self, gobble: &[usize]) -> ParagraphBuffer {
+        self.paragraph_buffer(gobble, false)
+    }
+
+    fn paragraph_buffer(&self, gobble: &[usize], strip_quoted_indent: bool) -> ParagraphBuffer {
         let mut paragraph_buffer = ParagraphBuffer::new();
         let mut at_line_start = false;
         for segment in &self.segments {
@@ -491,7 +495,9 @@ impl ListItemBuffer {
                     has_trailing_space,
                 } => {
                     paragraph_buffer.push_marker(*leading_spaces, *has_trailing_space);
-                    at_line_start = false;
+                    // A quote marker at the start of a continuation line
+                    // precedes the list item's content column.
+                    at_line_start &= strip_quoted_indent;
                 }
             }
         }
@@ -680,7 +686,7 @@ impl ListItemBuffer {
 
         builder.start_node(block_kind.into());
 
-        let paragraph_buffer = self.to_paragraph_buffer(gobble);
+        let paragraph_buffer = self.paragraph_buffer(gobble, config.dialect == Dialect::Pandoc);
         if !paragraph_buffer.is_empty() {
             paragraph_buffer.emit_with_inlines(builder, config, suppress_footnote_refs);
         } else if !text.is_empty() {
