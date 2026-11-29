@@ -178,6 +178,22 @@ cargo test -p panache-parser --features experimental-block-parser \
   --test commonmark experimental_block_coverage -- --nocapture
 ```
 
+The replacement parser's incremental gate runs the seeded edit harness and
+focused splice tests used by CI.
+
+```sh
+PANACHE_FUZZ_ITERS=10 cargo test -p panache-parser \
+  --features experimental-block-parser --test incremental_fuzz \
+  --test experimental_block -- --nocapture
+```
+
+The harness carries the tree and diagnostics across edits and compares each
+result with a fresh parse by the replacement parser. It reports how often
+each splice strategy runs and how often the caller falls back to a full
+parse. The focused tests verify green subtree identity and count all fragment
+bytes submitted by the reparser, including failed probes. Download the pinned
+benchmark corpus to include the larger real documents in the seeded run.
+
 The example resolves Panache project settings for each file. Run the full
 Julia guide from the pinned benchmark corpus with the checked-in config.
 

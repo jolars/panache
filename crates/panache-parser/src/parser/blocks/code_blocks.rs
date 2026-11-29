@@ -1037,13 +1037,23 @@ fn emit_code_info_node(
             }
         }
         CodeBlockType::Executable { language } => {
-            builder.token(SyntaxKind::TEXT.into(), "{");
-            builder.token(SyntaxKind::CODE_LANGUAGE.into(), language);
-
-            let start_offset = 1 + language.len(); // Skip "{r"
-            if start_offset < info_string.len() {
-                let rest = &info_string[start_offset..];
+            let trimmed = info_string.trim_start();
+            let leading = &info_string[..info_string.len() - trimmed.len()];
+            if !leading.is_empty() {
+                builder.token(SyntaxKind::WHITESPACE.into(), leading);
+            }
+            let body = &trimmed[1..];
+            let content = body.trim_start();
+            if let Some(rest) = content.strip_prefix(language) {
+                builder.token(SyntaxKind::TEXT.into(), "{");
+                let leading = &body[..body.len() - content.len()];
+                if !leading.is_empty() {
+                    builder.token(SyntaxKind::WHITESPACE.into(), leading);
+                }
+                builder.token(SyntaxKind::CODE_LANGUAGE.into(), language);
                 emit_chunk_options(builder, rest);
+            } else {
+                builder.token(SyntaxKind::TEXT.into(), trimmed);
             }
         }
         CodeBlockType::DisplayExplicit { .. } => {

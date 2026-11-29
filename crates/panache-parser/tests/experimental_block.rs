@@ -304,6 +304,31 @@ fn quarto_fenced_div_ends_when_its_list_item_ends_at_a_blank() {
 }
 
 #[test]
+fn partial_container_edits_parse_losslessly() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    check(">>\t->l para\n", &options);
+    check("text[^1] more\n\n[^1]: ```\n\n", &options);
+    check("```r--[^1]: note\n: v\n---\n 1\n```\n\npara\n", &options);
+    check(
+        "intro\n\n```{r}% Title\n: false\n1 + 1\n```\n\ntail\n",
+        &options,
+    );
+}
+
+#[test]
+fn executable_fence_info_preserves_leading_whitespace() {
+    let options = ParserOptions::for_flavor(Flavor::Quarto);
+    for info in ["\t{r}", "{ r}"] {
+        let text = format!("```{info}\n#| echo: false\n1 + 1\n```\n");
+        let tree = check(&text, &options);
+        assert!(
+            tree.descendants()
+                .any(|node| node.kind() == K::HASHPIPE_YAML_PREAMBLE)
+        );
+    }
+}
+
+#[test]
 fn structural_reparse_reuses_both_sides_across_edits() {
     for flavor in [
         Flavor::CommonMark,
@@ -401,33 +426,106 @@ fn window_strategies_parse_with_the_experimental_engine() {
         );
         let parsed = parsed.unwrap();
         assert_eq!(parsed.strategy, expected);
-        assert!(scanned > 0);
+        assert!((1..updated.len()).contains(&scanned));
+        let (_, baseline_bytes) = experimental_block::measure_fragment_work(
+            &base.green().to_owned(),
+            &[],
+            &edit,
+            &updated,
+            &options,
+            false,
+        );
+        assert_eq!(scanned, baseline_bytes);
         assert_eq!(&*parsed.green, check(&updated, &options).green());
     }
 }
 
 #[test]
-fn hashpipe_edit_shifts_and_preserves_its_diagnostic() {
+fn local_splices_bound_fragment_work_and_global_edits_decline_before_parsing() {
     let options = ParserOptions::for_flavor(Flavor::Quarto);
-    let input = format!(
+    let text = format!(
+        "# Title\n\nOriginal local prose.\n\n{}[label]: /old\n",
+        "Unaffected prose.\n\n".repeat(100),
+    );
+    let base = check(&text, &options);
+    let previous = base.green().to_owned();
+    for (needle, replacement, expected) in [
+        ("local", "nearby", Some(ReparseStrategy::Token)),
+        (
+            "Original local prose.",
+            "Revised *prose*.",
+            Some(ReparseStrategy::Region),
+        ),
+        ("/old", "/new", None),
+    ] {
+        let start = text.find(needle).unwrap();
+        let edit = Edit {
+            range: start..start + needle.len(),
+            insert: replacement.into(),
+        };
+        let updated = edit.apply(&text);
+        let (result, bytes) = experimental_block::measure_fragment_work(
+            &previous,
+            &[],
+            &edit,
+            &updated,
+            &options,
+            true,
+        );
+        assert_eq!(result.as_ref().map(|result| result.strategy), expected);
+        let (_, baseline_bytes) = experimental_block::measure_fragment_work(
+            &previous,
+            &[],
+            &edit,
+            &updated,
+            &options,
+            false,
+        );
+        assert_eq!(bytes, baseline_bytes);
+        if let Some(result) = result {
+            assert_eq!(&*result.green, check(&updated, &options).green());
+            match result.strategy {
+                ReparseStrategy::Token => assert_eq!(bytes, 0),
+                ReparseStrategy::Region => assert!((1..updated.len() / 4).contains(&bytes)),
+                strategy => panic!("unexpected strategy {strategy:?}"),
+            }
+        } else {
+            assert_eq!(bytes, 0);
+        }
+    }
+}
+
+#[test]
+fn chained_hashpipe_edits_shift_remove_and_restore_diagnostics() {
+    let options = ParserOptions::for_flavor(Flavor::Quarto);
+    let mut text = format!(
         "Intro paragraph.\n\n```{{r}}\n#| label: [\nprint(1)\n```\n\n{}",
         "Unchanged prose.\n\n".repeat(60),
     );
-    let (tree, errors) = experimental_block::try_parse_with_errors(&input, &options).unwrap();
+    let (tree, mut errors) = experimental_block::try_parse_with_errors(&text, &options).unwrap();
+    let mut green = tree.green().to_owned();
     assert_eq!(errors.len(), 1);
-    let start = input.find("label").unwrap();
-    let edit = Edit {
-        range: start..start + "label".len(),
-        insert: "description".into(),
-    };
-    let updated = edit.apply(&input);
-    let reparsed =
-        experimental_block::reparse(&tree.green().to_owned(), &errors, &edit, &updated, &options)
-            .expect("editing code cell metadata should splice");
-    let (full, expected_errors) =
-        experimental_block::try_parse_with_errors(&updated, &options).unwrap();
-    assert_eq!(reparsed.errors, expected_errors);
-    assert_eq!(&*reparsed.green, full.green());
+    for (before, after, error_count) in [
+        ("Intro", "Longer intro", 1),
+        ("label: [", "label: []", 0),
+        ("label: []", "label: [", 1),
+    ] {
+        let start = text.find(before).unwrap();
+        let edit = Edit {
+            range: start..start + before.len(),
+            insert: after.into(),
+        };
+        text = edit.apply(&text);
+        let result = experimental_block::reparse(&green, &errors, &edit, &text, &options)
+            .expect("expected to splice a local edit");
+        let (full, full_errors) =
+            experimental_block::try_parse_with_errors(&text, &options).unwrap();
+        assert_eq!(&*result.green, full.green());
+        assert_eq!(result.errors.len(), error_count);
+        assert_eq!(result.errors, full_errors);
+        green = result.green;
+        errors = result.errors;
+    }
 }
 
 #[test]

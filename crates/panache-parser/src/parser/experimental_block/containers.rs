@@ -1618,6 +1618,10 @@ pub(super) fn plan<'a>(
                 && (is_quote_prose(remaining, options)
                     || lazy_html
                     || (note_quote && footnote_marker(remaining, options).is_some())
+                    || (!commonmark
+                        && matches!(unmatched, Some(Frame::Definition { .. }))
+                        && try_parse_fence_open(remaining, options.dialect)
+                            .is_some_and(|fence| fence.info_string.trim().is_empty()))
                     || (matches!(unmatched, Some(Frame::Footnote))
                         && options.extensions.blank_before_header
                         && try_parse_atx_heading(remaining).is_some())
@@ -3228,7 +3232,7 @@ pub(super) fn plan<'a>(
                     }
                 }
                 if !closed {
-                    if math_fence {
+                    if math_fence || !commonmark {
                         planner.push_text(remaining, prefixes);
                         pos += 1;
                         continue;
@@ -3742,7 +3746,13 @@ pub(super) fn plan<'a>(
             pos = end;
             continue;
         } else if opener_as_text
-            || (!commonmark && leading_indent(remaining).0 < 4)
+            || (!commonmark
+                && (leading_indent(remaining).0 < 4
+                    || matches!(
+                        planner.frames.as_slice(),
+                        [Frame::Quote(_), Frame::Quote(_), inner @ ..]
+                            if inner.iter().all(|frame| matches!(frame, Frame::Quote(_)))
+                    ) && remaining.starts_with('\t')))
             || (leading_indent(remaining).0 >= 4
                 && leading_indent_from(remaining, list_columns).0 < 4)
             || is_quote_prose(remaining, options)

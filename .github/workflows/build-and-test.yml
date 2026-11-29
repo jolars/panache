@@ -71,6 +71,14 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --verbose
 
+      - name: Gate replacement parser incremental correctness
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          PANACHE_FUZZ_ITERS: "10"
+        run: >-
+          cargo test -p panache-parser --features experimental-block-parser
+          --test incremental_fuzz --test experimental_block
+
       - name: Test smoke-test scanner
         if: matrix.os == 'ubuntu-latest'
         run: python3 -m unittest discover -s .github/smoke-test

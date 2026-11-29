@@ -981,13 +981,26 @@ pub fn reparse(
     text: &str,
     options: &ParserOptions,
 ) -> Option<Reparsed> {
+    reparse_with_cost_guards(previous, errors, edit, text, options, CostGuards::Enforced)
+}
+
+/// Exercise fragment correctness independently of the window-size cutoff.
+#[doc(hidden)]
+pub fn reparse_with_cost_guards(
+    previous: &GreenNode,
+    errors: &[SyntaxError],
+    edit: &Edit,
+    text: &str,
+    options: &ParserOptions,
+    cost_guards: CostGuards,
+) -> Option<Reparsed> {
     reparse_using(
         previous,
         errors,
         edit,
         text,
         options,
-        CostGuards::Enforced,
+        cost_guards,
         &parse_fragment,
     )
 }

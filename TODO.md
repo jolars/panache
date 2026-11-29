@@ -309,7 +309,7 @@ timing. Compare the results with the previous checkpoint to spot regressions.
   unsupported constructs and divergences by file and source offset, then
   close them in focused slices before the cutover. See the [project parity
   checkpoint](benches/PERFORMANCE.md#project-full-parse-parity-checkpoint).
-- [ ] Gate incremental correctness with chained edits and seeded fuzzing on the
+- [x] Gate incremental correctness with chained edits and seeded fuzzing on the
   shared reparser. Check full-parse equivalence, diagnostics, subtree
   identity, fallback behavior, and fragment work.
 - [ ] Run the release throughput, incremental latency, and LSP gates using the
