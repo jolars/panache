@@ -63,7 +63,7 @@ use super::blocks::tables::{
 use super::blocks::vitepress_containers::{Leaf as VitePressLeaf, OpenContainer};
 use super::core::ParseOrigin;
 use super::diagnostics::Diagnostics;
-use super::inlines::code_spans::has_pending_code_span_opener;
+use super::inlines::code_spans::{bare_backtick_run, has_pending_code_span_opener};
 use super::utils::container_stack::{OpenDisplayMath, leading_indent};
 use super::utils::helpers::{is_blank_line, split_lines_inclusive, trim_end_newlines};
 use super::utils::inline_emission::emit_inlines;
@@ -212,13 +212,7 @@ impl ParagraphMath {
 /// A bare run can close a code span in an open Pandoc paragraph. Only
 /// inspect the buffered text when the current line could supply a closer.
 fn closes_inline_code<'a>(line: &str, paragraph: impl FnOnce() -> &'a str) -> bool {
-    let content = line.trim_start_matches([' ', '\t']);
-    if !content.starts_with("```") {
-        return false;
-    }
-    let trimmed = content.trim_end();
-    trimmed.bytes().all(|byte| byte == b'`')
-        && has_pending_code_span_opener(paragraph(), trimmed.len())
+    bare_backtick_run(line).is_some_and(|length| has_pending_code_span_opener(paragraph(), length))
 }
 
 fn push_paragraph(blocks: &mut Vec<Block<'_>>, pos: usize) {

@@ -195,9 +195,15 @@ fn pandoc_bare_backtick_closers_match_pandoc_native() {
 #[test]
 fn pandoc_bare_closer_preserves_prefixes_and_trailing_whitespace() {
     let options = ParserOptions::for_flavor(Flavor::Pandoc);
-    for input in [
-        "> Quoted ```r\r\n> body\r\n> ```\t \r\n>\r\n> ```r\r\n> block\r\n> ```\r\n",
-        "> - Listed ```r\n>   body\n>   ```\n\nAfter.\n",
+    for (input, expected_prefixes) in [
+        (
+            "> Quoted ```r\r\n> body\r\n> ```\t \r\n>\r\n> ```r\r\n> block\r\n> ```\r\n",
+            &[">", " ", ">", " "][..],
+        ),
+        (
+            "> - Listed ```r\n>   body\n>   ```\n\nAfter.\n",
+            &[">", " ", "  ", ">", " ", "  "][..],
+        ),
     ] {
         let tree = check(input, &options);
         let code = tree
@@ -210,7 +216,7 @@ fn pandoc_bare_closer_preserves_prefixes_and_trailing_whitespace() {
             .filter(|token| token.kind() == K::LINE_PREFIX)
             .map(|token| token.text().to_owned())
             .collect();
-        assert_eq!(prefixes, [">", " ", ">", " "]);
+        assert_eq!(prefixes, expected_prefixes);
     }
 }
 

@@ -19,7 +19,8 @@ use super::super::blocks::blockquotes::{
 };
 use super::super::blocks::code_blocks::{
     FenceInfo, emit_planned_fenced_code_block, emit_planned_fenced_math_block, fenced_code_end,
-    is_closing_fence, is_gfm_math_fence, try_parse_fence_open,
+    has_bare_fence_closer_at_quote_depth, is_closing_fence, is_gfm_math_fence,
+    try_parse_fence_open,
 };
 use super::super::blocks::container_prefix::{
     ContainerPrefix, ContainerPrefixLine, ContainerPrefixState, StripOp, StrippedLines,
@@ -76,7 +77,7 @@ use super::super::utils::list_item_buffer::graft_node;
 use super::super::utils::marker_utils::{count_blockquote_markers, try_parse_blockquote_marker};
 use super::super::utils::text_buffer::ParagraphBuffer;
 use super::{
-    HtmlBlockType, ParagraphMath, ReferenceSpans, SoftbreakFusion, closes_inline_code, emit_blank,
+    HtmlBlockType, ParagraphMath, ReferenceSpans, SoftbreakFusion, bare_backtick_run, emit_blank,
     fence_enabled, html, inline::InlineContent, is_quote_prose, paragraph_is_standalone_image,
     reference_definition_spans, try_parse_html_block_start,
 };
@@ -1042,14 +1043,10 @@ pub(super) fn plan<'a>(
                 && html::detect(remaining.trim_start(), false).is_some())
             && (quote_prefix(remaining).is_none() || options.extensions.blank_before_blockquote)
         {
-            if planner.paragraph_kind == K::PLAIN
-                && planner
-                    .frames
-                    .last()
-                    .is_some_and(|frame| matches!(frame, Frame::Item { .. }))
-                && prefixes
-                    .iter()
-                    .any(|part| matches!(part, Prefix::Quote(..)))
+            if commonmark
+                && planner.paragraph_kind == K::PLAIN
+                && matches!(planner.frames.last(), Some(Frame::Item { .. }))
+                && prefixes.iter().any(|part| matches!(part, Prefix::Quote(..)))
             {
                 remaining = restore_trailing_indent(line, remaining, &mut prefixes);
             }
@@ -1261,17 +1258,20 @@ pub(super) fn plan<'a>(
         if !commonmark
             && sibling.is_none()
             && !planner.paragraph.is_empty()
-            && closes_inline_code(remaining, || planner.paragraph.text())
-        {
-            // Pandoc keeps the paragraph open across a lazy continuation.
-            // Quoted list prose retains its list indentation after the quote.
-            if (planner.paragraph_kind == K::PLAIN
-                && matches!(planner.frames.last(), Some(Frame::Item { .. }))
-                && prefixes
+            && let Some(count) = bare_backtick_run(remaining)
+            && super::has_pending_code_span_opener(planner.paragraph.text(), count)
+            && !(options.extensions.backtick_code_blocks
+                && planner.frames[matched..]
                     .iter()
-                    .any(|part| matches!(part, Prefix::Quote(..))))
-                || (matched < planner.frames.len() && planner.paragraph_kind == K::PARAGRAPH)
-            {
+                    .any(|frame| matches!(frame, Frame::Quote(_)))
+                && has_bare_fence_closer_at_quote_depth(
+                    &lines[pos + 1..],
+                    count_blockquote_markers(line).0,
+                    count,
+                ))
+        {
+            // Preserve indentation that a lazy paragraph keeps as text.
+            if matched < planner.frames.len() && planner.paragraph_kind == K::PARAGRAPH {
                 remaining = restore_trailing_indent(line, remaining, &mut prefixes);
             }
             planner.push_text(remaining, prefixes);
@@ -3492,8 +3492,6 @@ pub(super) fn plan<'a>(
                         )
                         .0 < 4)))
         {
-            // Within a quoted list the incumbent retains list indentation in
-            // the text after the quote marker.
             let after_item_heading = !commonmark
                 && matches!(planner.frames.last(), Some(Frame::Item { .. }))
                 && matches!(
@@ -3523,7 +3521,7 @@ pub(super) fn plan<'a>(
                 && matches!(planner.frames.last(), Some(Frame::Item { .. }))
                 && matches!(prefixes.last(), Some(Prefix::Indent(_)))
                 && (planner.paragraph.is_empty()
-                    || prefixes.iter().any(|p| matches!(p, Prefix::Quote(..))))
+                    || commonmark && prefixes.iter().any(|p| matches!(p, Prefix::Quote(..))))
                 && let Some(Prefix::Indent(indent)) = prefixes.pop()
             {
                 remaining = &line[line.len() - remaining.len() - indent.len()..];
