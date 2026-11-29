@@ -1178,3 +1178,130 @@ The planner's aggregate full-parse timing was nearly unchanged. On
 `large_authoring.qmd`, its full-parse median and p95 went from 409.3 / 430.4 µs
 to 409.8 / 438.1 µs. On `tables.qmd`, they went from 512.6 / 549.1 µs to
 519.1 / 546.7 µs.
+
+### Pre-cutover performance checkpoint
+
+The comparison used revision `69e2c697`, Rust 1.98.1, and the release
+profile on logical CPU 4 of the AMD Ryzen 9 7900. The release
+`compare_block_parsers` example reran the preceding 136-workload matrix,
+including the Quarto defaults and the grid-table override for `math.qmd`.
+Both engines used the same input bytes and resolved parser options, with
+200 interleaved samples per operation and engine after 16 warmups.
+
+All 136 workloads passed the source, CST, and diagnostic checks and
+reached full-parse timing. Both engines replayed the same 93 three-edit
+chains with matching results, reparse strategies, replaced bytes, and
+fragment bytes. The other 43 inputs had fewer than two blank lines, so
+the harness could not place its line-start edit.
+
+Each cell gives the median across workloads of their median and p95
+latencies, in microseconds.
+
+| Operation | Workloads | Previous incumbent | Previous planner | Incumbent | Planner |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full parse | 136 | 8.25 / 8.55 | 5.65 / 6.10 | 12.10 / 13.50 | 8.25 / 9.15 |
+| Line-start edit | 93 | 14.20 / 15.20 | 9.70 / 11.00 | 17.90 / 20.30 | 12.30 / 14.20 |
+| Typing edit | 93 | 6.90 / 7.50 | 5.40 / 5.90 | 7.70 / 8.30 | 6.30 / 6.60 |
+| Whole-file replacement | 93 | 1.80 / 2.00 | 1.00 / 1.10 | 2.50 / 3.00 | 1.40 / 1.70 |
+
+Absolute timings rose for both engines compared with the project parity
+checkpoint. Within the paired run, the median planner-to-incumbent ratio
+was 67% for full parses, 73% for line-start edits, 82% for typing, and
+53% for whole-file replacement.
+
+| Document | Incumbent full parse (µs) | Planner full parse (µs) | Incumbent (MB/s) | Planner (MB/s) |
+| --- | ---: | ---: | ---: | ---: |
+| `pandoc_manual.md` (CommonMark) | 5287.3 / 5472.4 | 3002.9 / 3085.1 | 57.6 | 101.5 |
+| `large_authoring.qmd` | 607.5 / 631.1 | 421.7 / 444.0 | 41.9 | 60.4 |
+| `tables.qmd` | 724.8 / 1193.7 | 544.9 / 834.1 | 34.7 | 46.2 |
+| `math.qmd` | 526.9 / 570.3 | 355.9 / 381.8 | 57.2 | 84.6 |
+| `math.qmd` (grid tables disabled) | 523.2 / 553.9 | 347.8 / 375.8 | 57.6 | 86.6 |
+
+#### LSP gates
+
+Both builds used `--features 'lsp experimental-block-parser'`. The planner
+build used a detached worktree at the same revision. It dispatched
+`parse_with_errors` and `parse_with_refdefs_and_errors` to the planner with
+their existing options and cached reference labels, and passed the planner's
+fragment callback to the shared reparser. An unsupported full parse would
+fail the run. Both builds used the same documents, harness defaults,
+and resolved options. The incremental benchmark uses `Config::default()`.
+The write-phase benchmark uses Quarto, disables caching, and uses the
+shipped incremental parsing default.
+
+The two benchmarks ran with `PANACHE_LSP_BENCH_ASSERT=1` and
+`PANACHE_LSP_WRITE_BENCH_ASSERT=1`, respectively. There were three paired
+runs on logical CPU 4, with engine order reversed for the second pair.
+Both engines passed the write-phase gate in all three runs. The table
+gives the median across runs of the observed median and p95, in microseconds.
+
+| Write-phase workload | Incumbent write | Planner write | Incumbent end to end | Planner end to end |
+| --- | ---: | ---: | ---: | ---: |
+| Small | 0.29 / 0.29 | 0.29 / 0.29 | 19.80 / 20.85 | 16.57 / 17.09 |
+| Medium | 1.03 / 1.08 | 1.05 / 1.11 | 785.76 / 799.83 | 579.11 / 596.75 |
+| Large | 8.91 / 10.00 | 8.82 / 10.11 | 1185.44 / 1221.23 | 1049.15 / 1098.30 |
+
+Both engines failed the incremental gate. All 21 cases passed the
+correctness preflight and used identical strategy counts and fallback
+rates. The incumbent missed the `multi_change_medium_4` and
+`large_authoring_single_edit` contracts on every run, and the
+`pandoc_manual_early_edit` contract once. The planner missed the same
+ten contracts on each run. The following numbers show absolute
+incremental latency, using the median across runs of the reported
+median and p95 in microseconds, and the planner's observed speedup
+range against a full parse with the same engine.
+
+| Planner gate miss | Incumbent | Planner | Planner speedup | Required |
+| --- | ---: | ---: | ---: | ---: |
+| `multi_change_medium_4` | 370.53 / 393.47 | 192.23 / 209.72 | 0.59–0.61× | ≥0.95× or ≤20 µs overhead |
+| `multi_change_medium_clustered_4` | 3.87 / 4.33 | 3.87 / 4.12 | 26.72–29.71× | ≥40.00× |
+| `typing_stream_medium` | 7.54 / 8.71 | 7.78 / 8.28 | 14.24–14.50× | ≥27.00× |
+| `region_width_accepted` | 30.67 / 32.97 | 27.18 / 30.55 | 2.24–2.51× | ≥4.80× |
+| `pandoc_manual_early_edit` | 2890.51 / 2959.26 | 2096.68 / 2341.22 | 1.94–2.02× | ≥2.90× |
+| `pandoc_manual_late_edit` | 999.90 / 1033.89 | 1052.53 / 1177.52 | 3.82–4.13× | ≥7.60× |
+| `pandoc_manual_typing_stream` | 1012.21 / 1126.42 | 1027.78 / 1160.70 | 4.04–4.21× | ≥7.60× |
+| `large_authoring_single_edit` | 161.93 / 181.53 | 133.34 / 150.28 | 2.69–2.79× | ≥3.80× |
+| `tables_single_edit` | 162.85 / 190.07 | 142.60 / 163.44 | 2.68–2.75× | ≥3.80× |
+| `math_single_edit` | 149.13 / 155.80 | 128.27 / 144.75 | 2.25–2.33× | ≥3.00× |
+
+A faster full parse lowers the speedup ratio when the edit cost holds
+steady. The scattered four-change case took about half the incumbent's
+absolute time, but exceeded its own full parse by 77–81 µs. The Pandoc
+manual's late edit had a higher median and p95 in all three planner runs
+despite matching reuse and fallback behavior. The incremental gate remains
+open for the cutover.
+
+A persistent stdio LSP probe also used both release CLIs with explicit
+Quarto configuration and the default incremental setting. Each of three
+paired sessions per engine opened the same documents in order and
+alternated inserting and deleting one character in appended prose.
+The timer covered `didChange` through the full pull-diagnostics response.
+Diagnostics matched after normalizing temporary project paths.
+The timings pool 120 edits per document and engine after warmup.
+
+| Document | Incumbent median / p95 (ms) | Planner median / p95 (ms) |
+| --- | ---: | ---: |
+| `large_authoring.qmd` | 2.886 / 3.933 | 2.491 / 2.874 |
+| `tables.qmd` | 2.677 / 3.503 | 2.240 / 4.690 |
+| `math.qmd` | 3.468 / 4.218 | 2.959 / 4.994 |
+
+#### Container rules
+
+The planner simplifies CST construction and container finalization. Its
+`Frame` stack tracks the active containers, and `close_to` flushes pending
+inline content, closes the requested frames, and restores the enclosing
+VitePress boundary when needed. The emitter consumes these decisions in order.
+The incumbent coordinates the same transitions with builder state, buffered
+list items, and container-specific close routines in the line and inner-block
+dispatchers.
+
+The planner still has substantial boundary logic. Lists and block quotes
+share a stack and prefix model, but blank-line ownership, lazy continuation,
+marker matching, and tab-straddling indentation still depend on dialect and
+nesting. Definition lists, footnotes, and indentation-based admonitions
+share body-frame handling and retain different entry and continuation rules.
+Pandoc fenced divs use fence and indentation rules, MyST directives match
+their own closers, and VitePress sets and restores a line limit for each
+nested container. The planner makes these rules easier to locate and keeps
+them out of emission, while the ordered interactions in
+`experimental_block/containers.rs` remain complex.

@@ -312,9 +312,17 @@ timing. Compare the results with the previous checkpoint to spot regressions.
 - [x] Gate incremental correctness with chained edits and seeded fuzzing on the
   shared reparser. Check full-parse equivalence, diagnostics, subtree
   identity, fallback behavior, and fragment work.
-- [ ] Run the release throughput, incremental latency, and LSP gates using the
+- [x] Run the release throughput, incremental latency, and LSP gates using the
   same documents and resolved options for both engines. Review the completed
-  container rules and record whether the planner simplifies them.
+  container rules and record whether the planner simplifies them. See the
+  [pre-cutover
+  checkpoint](benches/PERFORMANCE.md#pre-cutover-performance-checkpoint) for
+  the incremental gate failures.
+- [ ] Investigate the planner's incremental timing misses before cutover. Find
+  why the Pandoc manual's late edit takes longer and why the scattered
+  four-change edit costs more than a full parse. Revisit speedup thresholds
+  where the planner lowers absolute edit latency but speeds up full parsing
+  by more. Preserve the correctness, reuse, and fallback checks.
 - [ ] In one cutover, route the parser API, CLI, formatter, linter, LSP, and
   WASM through the replacement. Remove the old engine, comparison feature,
   and dual-engine dispatch. Keep focused regressions and rerun workspace
