@@ -2,8 +2,8 @@
 
 use super::{
     ContainerPrefix, FOOTNOTE_INDENT_COLUMNS, Frame, ParserOptions, StrippedLines,
-    byte_index_at_column, container_ops, leading_indent, list_tail, pandoc_list_continues,
-    quote_prefix, try_parse_definition_marker,
+    byte_index_at_column, container_ops, count_blockquote_markers, leading_indent, list_tail,
+    pandoc_list_continues, quote_prefix, try_parse_definition_marker,
 };
 use crate::parser::blocks::definition_lists::next_line_is_definition_marker;
 use crate::parser::blocks::reference_links::try_parse_footnote_marker;
@@ -140,7 +140,12 @@ pub(super) fn body_blank_depth(
                 } else {
                     column
                 };
-                if leading_indent(tail).0 < minimum {
+                let indent_probe = if matches!(frame, Frame::Definition { .. }) {
+                    count_blockquote_markers(tail).1
+                } else {
+                    tail
+                };
+                if leading_indent(indent_probe).0 < minimum {
                     break;
                 }
                 tail = &tail[byte_index_at_column(tail, column)..];

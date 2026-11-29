@@ -1,11 +1,13 @@
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
 use std::time::{Duration, Instant};
 
 use panache_parser::parser::{Edit, experimental_block, parse_with_errors};
-use panache_parser::{Flavor, ParserOptions};
+use panache_parser::{Flavor, ParserOptions, SyntaxNode};
+use rowan::WalkEvent;
 
 fn sample(mut run: impl FnMut()) -> Duration {
     let start = Instant::now();
@@ -47,6 +49,9 @@ struct Args {
     config: Option<PathBuf>,
     #[arg(long)]
     flavor: Option<ComparisonFlavor>,
+    /// Check full parses without timing or incremental edits.
+    #[arg(long)]
+    full_only: bool,
     #[arg(required = true)]
     files: Vec<PathBuf>,
 }
@@ -61,7 +66,7 @@ fn load_options(
     Ok(config.parser_options())
 }
 
-fn main() -> std::io::Result<()> {
+fn main() -> std::io::Result<ExitCode> {
     let args = Args::parse();
     let flavor = args.flavor.map(|value| match value {
         ComparisonFlavor::CommonMark => Flavor::CommonMark,
@@ -76,24 +81,32 @@ fn main() -> std::io::Result<()> {
         ComparisonFlavor::Myst => Flavor::Myst,
         ComparisonFlavor::VitePress => Flavor::VitePress,
     });
+    let mut checked = 0;
+    let mut failed = 0;
     for file in &args.files {
         let options = load_options(file, args.config.as_deref(), flavor)?;
         let input = std::fs::read_to_string(file)?;
-        let path = file.display();
-        let (baseline, errors) = parse_with_errors(&input, Some(options.clone()));
-        let (tree, diagnostics) = match experimental_block::try_parse_with_errors(&input, &options)
-        {
-            Ok(result) => result,
-            Err(gap) => {
-                println!(
-                    "{path}: unsupported {} at byte {}",
-                    gap.construct, gap.offset
-                );
-                continue;
-            }
-        };
-        if baseline.green() != tree.green() || errors != diagnostics || tree.to_string() != input {
-            println!("{path}: CST or diagnostics differ");
+        let path = file.display().to_string();
+        if args.full_only && panache::notebook::is_notebook_path(file) {
+            panache::notebook::visit_markdown_sources(&input, |cell, source| {
+                checked += 1;
+                failed += usize::from(!check_full(
+                    &format!("{path} cell {cell}"),
+                    source,
+                    &options,
+                ));
+            })
+            .map_err(|error| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{path}: {error}"))
+            })?;
+            continue;
+        }
+        checked += 1;
+        if !check_full(&path, &input, &options) {
+            failed += 1;
+            continue;
+        }
+        if args.full_only {
             continue;
         }
         let Some(steps) = check_edits(&input, &options) else {
@@ -134,7 +147,113 @@ fn main() -> std::io::Result<()> {
         );
         compare_edits(&input, &options, &steps);
     }
-    Ok(())
+    if args.full_only {
+        println!("Checked {checked} full parses, {failed} with differences");
+        return Ok(if failed == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn check_full(path: &str, input: &str, options: &ParserOptions) -> bool {
+    let (baseline, expected_errors) = parse_with_errors(input, Some(options.clone()));
+    let (tree, errors) = match experimental_block::try_parse_with_errors(input, options) {
+        Ok(result) => result,
+        Err(gap) => {
+            println!(
+                "{path}: unsupported {} at byte {}",
+                gap.construct, gap.offset
+            );
+            return false;
+        }
+    };
+    let mut matches = true;
+    for (engine, parsed) in [("incumbent", &baseline), ("planner", &tree)] {
+        let reconstructed = parsed.to_string();
+        if reconstructed != input {
+            let offset = input
+                .bytes()
+                .zip(reconstructed.bytes())
+                .position(|(source, emitted)| source != emitted)
+                .unwrap_or(input.len().min(reconstructed.len()));
+            println!("{path}: {engine} source round-trip differs at byte {offset}");
+            matches = false;
+        }
+    }
+    if baseline.green() != tree.green() {
+        if let Some((offset, before, after)) = first_cst_difference(&baseline, &tree) {
+            println!("{path}: CST differs at byte {offset}, incumbent {before}, planner {after}");
+        }
+        matches = false;
+    }
+    if expected_errors != errors {
+        let first = expected_errors
+            .iter()
+            .zip(&errors)
+            .position(|(before, after)| before != after)
+            .unwrap_or(expected_errors.len().min(errors.len()));
+        let before = expected_errors.get(first);
+        let after = errors.get(first);
+        let offset = before
+            .into_iter()
+            .chain(after)
+            .map(|error| u32::from(error.range.start()))
+            .min()
+            .unwrap();
+        println!(
+            "{path}: diagnostics differ at byte {offset}, incumbent {before:?}, planner {after:?}"
+        );
+        matches = false;
+    }
+    matches
+}
+
+fn first_cst_difference(before: &SyntaxNode, after: &SyntaxNode) -> Option<(u32, String, String)> {
+    fn events(
+        tree: &SyntaxNode,
+    ) -> impl Iterator<Item = (bool, u32, panache_parser::syntax::SyntaxElement)> {
+        tree.preorder_with_tokens().filter_map(|event| match event {
+            WalkEvent::Enter(element) => Some((true, element.text_range().start().into(), element)),
+            WalkEvent::Leave(element) if element.as_node().is_some() => {
+                Some((false, element.text_range().end().into(), element))
+            }
+            WalkEvent::Leave(_) => None,
+        })
+    }
+    let mut before = events(before);
+    let mut after = events(after);
+    let describe = |event: Option<(bool, u32, panache_parser::syntax::SyntaxElement)>| match event {
+        None => "end of tree".to_owned(),
+        Some((enter, offset, element)) => {
+            let edge = if enter { "enter" } else { "leave" };
+            format!("{edge} {:?} at {offset}", element.kind())
+        }
+    };
+    loop {
+        let before = before.next();
+        let after = after.next();
+        match (&before, &after) {
+            (None, None) => return None,
+            (Some((a_enter, a_offset, a)), Some((b_enter, b_offset, b)))
+                if a_enter == b_enter
+                    && a_offset == b_offset
+                    && a.kind() == b.kind()
+                    && a.as_token().map(|token| token.text())
+                        == b.as_token().map(|token| token.text()) => {}
+            _ => {
+                let offset = before
+                    .iter()
+                    .chain(&after)
+                    .map(|event| event.1)
+                    .min()
+                    .unwrap();
+                return Some((offset, describe(before), describe(after)));
+            }
+        }
+    }
 }
 
 struct EditStep {

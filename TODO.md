@@ -305,9 +305,10 @@ timing. Compare the results with the previous checkpoint to spot regressions.
   source, CST, and diagnostic parity. Check resolved extension overrides and
   compatibility targets. Verify intentional differences against the upstream
   reference and pin them with fixtures.
-- [ ] Run full-parse parity on representative projects for each flavor. Record
+- [x] Run full-parse parity on representative projects for each flavor. Record
   unsupported constructs and divergences by file and source offset, then
-  close them in focused slices before the cutover.
+  close them in focused slices before the cutover. See the [project parity
+  checkpoint](benches/PERFORMANCE.md#project-full-parse-parity-checkpoint).
 - [ ] Gate incremental correctness with chained edits and seeded fuzzing on the
   shared reparser. Check full-parse equivalence, diagnostics, subtree
   identity, fallback behavior, and fragment work.

@@ -1078,3 +1078,87 @@ Both engines' aggregate timings rose. On `large_authoring.qmd`, the planner's
 full-parse median and p95 went from 391.8 / 404.9 µs to 394.8 / 416.6 µs. On
 `tables.qmd`, they went from 501.6 / 514.7 µs to 496.6 / 667.5 µs, and the
 incumbent's p95 rose from 695.4 µs to 967.2 µs.
+
+### Project full-parse parity checkpoint
+
+The planner and incumbent matched source round-trips, CSTs, and syntax
+diagnostics for all 2,041 full parses. The inputs cover all 11 flavors and
+include 1,716 Markdown cells from 77 notebooks. The full-parse comparison
+does not apply edits or time either engine.
+
+To repeat the comparison, check out each repository at the listed revision.
+Run the release example from each project root, using its row's tracked path
+patterns as arguments to `git ls-files`. The example resolves Panache options
+for each original file. It decodes notebook Markdown cells with the same
+reader used by the CLI. Byte offsets start at zero in the original document
+or, for notebooks, in the decoded cell source. Notebook cell numbers start
+at one and include code cells in the count.
+
+```sh
+cargo build --release --features experimental-block-parser \
+  --example compare_block_parsers
+compare="$PWD/target/release/examples/compare_block_parsers"
+(
+  cd /path/to/MyST-Parser
+  git ls-files -z -- 'docs/*.md' |
+    xargs -0 "$compare" --full-only --flavor myst
+)
+```
+
+| Flavor | Repository and revision | Tracked path patterns | Full parses |
+| --- | --- | --- | ---: |
+| CommonMark | `jgm/commonmark-hs@293554219fef8e4b1efc42c6372451f5e433d5c7` | `README.md`, `commonmark/{README,changelog}.md`, `commonmark-cli/{README,changelog}.md`, `commonmark-pandoc/{README,changelog}.md` (shell brace expansion) | 7 |
+| Pandoc | `jgm/pandoc@44b23c2023f017209af8051a7554b7c165acf247` | `MANUAL.txt`, `doc/*.md` | 21 |
+| Quarto | `jolars/quarto-cli@88dbd079af3f67ee2404fa6a922432871c63873f` | `dev-docs/internals-guide/*.qmd` | 14 |
+| Quarto | `jolars/panache@4042b391df4b94be0a047459f135fe65f882aadf` | `docs/*.qmd` | 26 |
+| R Markdown | `rstudio/bookdown@0a38f2cabf654e13064b839cdfd70c38eaf3fac3` | `inst/examples/*.Rmd`, `vignettes/*.Rmd` | 16 |
+| MultiMarkdown | `fletcher/MultiMarkdown-6@f71254b27645f178176c1a64d5e2782b81a50852` | `tests/Complex/*.md`, `tests/MMD6Tests/*.text`, excluding `tests/MMD6Tests/Encoding-Western.text` | 70 |
+| GFM | `github/linguist@60cad80ad84d8b0b7b70c49682983efb707b23e5` | `README.md`, `CONTRIBUTING.md`, `.github/*.md`, `docs/*.md` | 11 |
+| Jupyter | `jupyter/notebook@b373833c18fb062d304e1aa05d40b1f2141a6eee` | `docs/source/examples/*.ipynb` | 126 |
+| Jupyter | `jakevdp/PythonDataScienceHandbook@d66231454ef753818dc9213c9b5942e067266966` | `notebooks/*.ipynb` | 1,590 |
+| Hugo | `gohugoio/hugoDocs@4c7f7a769f7f64d316282add2fc8d63285568822` | `content/en/content-management/*.md`, `content/en/shortcodes/*.md` | 33 |
+| mdsvex | `jolars/basin@b6ccf77f1b7ef962190a85afc0d7023929f45858` | `web/src/*.md` | 64 |
+| MyST | `executablebooks/MyST-Parser@aee2a71d88687521e8bff53a22f7aed6a0bfa09b` | `docs/*.md` | 27 |
+| VitePress | `vuejs/vitepress@40b2e090772ac11eac358d25ec92ee435fc2adbd` | `docs/en/*.md` | 36 |
+
+`Encoding-Western.text` has a non-UTF-8 byte at offset 48. The Markdown
+parser takes UTF-8 strings.
+
+The first run found one unsupported case and ten CST divergences. The table
+records the first differing byte in each file. Focused parser tests now
+cover all of these cases.
+
+| Flavor | Path | Byte | Finding |
+| --- | --- | ---: | --- |
+| Pandoc | `MANUAL.txt` | 9552 | The first line's indent belonged to the list inside a fenced div in a definition. The same difference recurred at 11990. |
+| MultiMarkdown | `tests/MMD6Tests/BasicLists.text` | 113 | The planner rejected a list marker when a tab covered both its padding and part of the code content. |
+| MultiMarkdown | `tests/MMD6Tests/Blockquotes.text` | 60 | The outer marker belonged to the parent quote when a nested quote followed prose. |
+| MultiMarkdown | `tests/MMD6Tests/FencedCodeBlocks.text` | 92 | A tab overlapping the list content column hid the code fence. |
+| MultiMarkdown | `tests/MMD6Tests/ListEdge.text` | 58 | A tab overlapping the list content column hid the sublist marker. |
+| MultiMarkdown | `tests/MMD6Tests/NestedLists.text` | 48 | The planner measured the sublist's indentation from the source column instead of the item content column. |
+| MultiMarkdown | `tests/MMD6Tests/Tables.text` | 774 | A tab overlapping the list content column hid a pipe table. |
+| Hugo | `content/en/content-management/build-options.md` | 594 | A list inside a definition placed the continuation indent inside subsequent items. |
+| Hugo | `content/en/content-management/content-adapters.md` | 2020 | Definition prose absorbed its line prefix. The quote at 2433 stayed inside the definition. |
+| Hugo | `content/en/content-management/mathematics.md` | 2214 | Definition prose absorbed its line prefix. The quote at 2591 stayed inside the definition. |
+| MyST | `docs/syntax/cross-referencing.md` | 5060 | A blank line after an ordered sublist belonged to the sublist. The same difference recurred at 5815. |
+
+The release comparison reran the previous checkpoint and the project parity
+fixes on logical CPU 4 of the AMD Ryzen 9 7900 with Rust 1.98.1. Both builds
+timed all 136 full-parse workloads and the same 93 edit chains. Each of the
+other 43 inputs had fewer than two blank lines, so the example could not place
+its line-start edit. All measured edits passed the comparison preflight.
+
+Each cell gives the median across workloads of the reported median and p95,
+in microseconds.
+
+| Operation | Workloads | Before, incumbent | Before, planner | After, incumbent | After, planner |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full parse | 136 | 8.35 / 9.40 | 5.70 / 6.10 | 8.25 / 8.55 | 5.65 / 6.10 |
+| Line-start edit | 93 | 14.20 / 15.50 | 9.50 / 11.30 | 14.20 / 15.20 | 9.70 / 11.00 |
+| Typing edit | 93 | 7.20 / 7.80 | 5.70 / 6.20 | 6.90 / 7.50 | 5.40 / 5.90 |
+| Whole-file replacement | 93 | 1.80 / 2.00 | 1.00 / 1.10 | 1.80 / 2.00 | 1.00 / 1.10 |
+
+The planner's aggregate full-parse timing was nearly unchanged. On
+`large_authoring.qmd`, its full-parse median and p95 went from 409.3 / 430.4 µs
+to 409.8 / 438.1 µs. On `tables.qmd`, they went from 512.6 / 549.1 µs to
+519.1 / 546.7 µs.

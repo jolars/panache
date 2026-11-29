@@ -202,6 +202,90 @@ fn block_planner_golden_parity() {
     );
 }
 
+#[cfg(feature = "experimental-block-parser")]
+fn assert_project_parse_parity(flavor: Flavor, input: &str) {
+    use panache_parser::parser::{experimental_block, parse_with_errors};
+
+    let options = ParserOptions::for_flavor(flavor);
+    let (expected, errors) = parse_with_errors(input, Some(options.clone()));
+    let (actual, actual_errors) =
+        experimental_block::try_parse_with_errors(input, &options).unwrap();
+    assert_eq!(actual.text().to_string(), input);
+    assert_eq!(actual_errors, errors);
+    assert!(
+        actual.green() == expected.green(),
+        "CST mismatch for {flavor:?} and {input:?}\nIncumbent:\n{expected:#?}\nPlanner:\n{actual:#?}"
+    );
+}
+
+#[cfg(feature = "experimental-block-parser")]
+#[test]
+fn multimarkdown_lists_with_tab_padding() {
+    for input in ["* First\n\n*\t\tIndented code\n", "1.\t\tIndented code\n"] {
+        assert_project_parse_parity(Flavor::MultiMarkdown, input);
+    }
+}
+
+#[cfg(feature = "experimental-block-parser")]
+#[test]
+fn multimarkdown_tab_indented_sublists() {
+    assert_project_parse_parity(
+        Flavor::MultiMarkdown,
+        "* Outer\n\t* Inner\n\t* Sibling\n* Next\n\n* Outer\n\n\t* Inner\n",
+    );
+}
+
+#[cfg(feature = "experimental-block-parser")]
+#[test]
+fn multimarkdown_quote_prefix_before_nested_quote() {
+    for input in [
+        "> Outer\n>> Inner\n> Lazy\n",
+        "> Outer\n> > Inner\n>\n> Outer\n",
+    ] {
+        assert_project_parse_parity(Flavor::MultiMarkdown, input);
+    }
+}
+
+#[cfg(feature = "experimental-block-parser")]
+#[test]
+fn multimarkdown_tab_indented_list_blocks() {
+    for input in [
+        "* Item\n\n\t```\n\tcode\n\t```\n",
+        "* Item\n\n\t| a | b |\n\t| ----+ | :--:+\t|\n\t| c | d |\n",
+        "* Item\n\n \t```\n \tunclosed\n",
+        "Term\n: - Item\n\t\t```\n\t\tcode\n\t\t```\n",
+    ] {
+        assert_project_parse_parity(Flavor::MultiMarkdown, input);
+    }
+}
+
+#[cfg(feature = "experimental-block-parser")]
+#[test]
+fn project_definition_list_boundaries() {
+    for (flavor, input) in [
+        (Flavor::Hugo, "Term\n: Values.\n\n  - First\n  - Second\n"),
+        (
+            Flavor::Hugo,
+            "Term\n: Definition.\n\n  More text.\n\n  > Note\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "Term\n\n:   Values.\n\n    ::: {#id}\n    - One\n    - Two\n    :::\n",
+        ),
+    ] {
+        assert_project_parse_parity(flavor, input);
+    }
+}
+
+#[cfg(feature = "experimental-block-parser")]
+#[test]
+fn myst_blank_after_ordered_sublist() {
+    assert_project_parse_parity(
+        Flavor::Myst,
+        "1. Outer\n\n   {style=lower-roman}\n   1. Inner\n   2. Inner\n\n2. Outer\n",
+    );
+}
+
 #[test]
 fn myst_directive_options_preserve_container_prefixes() {
     let options = ParserOptions::for_flavor(Flavor::Myst);
