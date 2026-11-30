@@ -451,18 +451,8 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
         if html_tag_has_unquoted_gt(prefix[offset..].bytes().take_while(|&byte| byte != b'\n')) {
             continue;
         }
-        let range = rowan::TextRange::at((offset as u32).into(), 1.into());
-        let node = match tree.covering_element(range) {
-            rowan::NodeOrToken::Node(node) => Some(node),
-            rowan::NodeOrToken::Token(token) => token.parent(),
-        };
-        if let Some(code) = node.and_then(|node| {
-            node.ancestors().find(|node| {
-                node.kind() == SyntaxKind::CODE_BLOCK
-                    && usize::from(node.text_range().end()) <= prefix.len()
-            })
-        }) {
-            search_end = code.text_range().start().into();
+        if let Some(code_start) = completed_code_start(tree, prefix, offset) {
+            search_end = code_start;
             continue;
         }
         break;
@@ -474,7 +464,10 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
     // even when a listing contains thousands of apparent openers.
     let mut raw = [false; 3];
     let mut quoted = [false; 3];
+    let mut line_end = prefix.len();
     for line in prefix.rsplit('\n') {
+        let line_start = line_end - line.len();
+        line_end = line_start.saturating_sub(1);
         let first_marker = line.find('>');
         let tail = count_blockquote_markers(line.trim_start_matches([' ', '\t'])).1;
         let quote_prefix_len = line.len() - tail.len();
@@ -485,7 +478,10 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
                 } else {
                     raw[0]
                 };
-                if !closes && pandoc_html_block_tag_at(&line[offset..]) {
+                if !closes
+                    && pandoc_html_block_tag_at(&line[offset..])
+                    && completed_code_start(tree, prefix, line_start + offset).is_none()
+                {
                     return true;
                 }
             }
@@ -496,6 +492,25 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
         }
     }
     false
+}
+
+fn completed_code_start(tree: &SyntaxNode, prefix: &str, offset: usize) -> Option<usize> {
+    let range = rowan::TextRange::at((offset as u32).into(), 1.into());
+    let node = match tree.covering_element(range) {
+        rowan::NodeOrToken::Node(node) => node,
+        rowan::NodeOrToken::Token(token) => token.parent()?,
+    };
+    node.ancestors().find_map(|node| {
+        let start = usize::from(node.text_range().start());
+        let end = usize::from(node.text_range().end());
+        (end <= prefix.len()
+            && (node.kind() == SyntaxKind::CODE_BLOCK
+                // A tag on a later line of a code span may start a block
+                // if the edit completes it. Keep guarding those candidates.
+                || (node.kind() == SyntaxKind::INLINE_CODE
+                    && !prefix[start..offset].contains('\n'))))
+        .then_some(start)
+    })
 }
 
 fn pandoc_html_block_tag_at(text: &str) -> bool {

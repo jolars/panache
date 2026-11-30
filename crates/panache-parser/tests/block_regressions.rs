@@ -3935,3 +3935,74 @@ fn quoted_reference_lookahead_preserves_multiline_titles() {
         ]
     );
 }
+
+#[test]
+fn pandoc_setext_precedes_container_headings_rules_and_tab_indented_code() {
+    for input in ["> # Title\n> ===\n", "> * * *\n> ===\n", "\tTitle\n---\n"] {
+        let tree = check(input, &ParserOptions::default());
+        let heading = tree
+            .descendants()
+            .find(|node| node.kind() == K::HEADING)
+            .unwrap();
+        assert_eq!(heading.text().to_string().lines().count(), 2, "{input:?}");
+    }
+}
+
+#[test]
+fn pandoc_bare_container_accepts_lazy_prose() {
+    for (input, container) in [
+        (">\nText\n", K::BLOCK_QUOTE),
+        ("> -\n> Text\n", K::LIST_ITEM),
+        ("> -\nText\n", K::LIST_ITEM),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        let node = tree
+            .descendants()
+            .find(|node| node.kind() == container)
+            .unwrap();
+        assert!(node.text().to_string().contains("Text"), "{input:?}");
+    }
+}
+
+#[test]
+fn commonmark_tabbed_quote_text_can_form_a_setext_heading() {
+    let tree = check(
+        "> \tTitle\n> ---\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    assert!(tree.descendants().any(|node| node.kind() == K::HEADING));
+}
+
+#[test]
+fn commonmark_html_comment_can_start_at_a_straddling_list_tab() {
+    let tree = check(
+        "- Item\n\t<!--\n\t\n\thidden\n\t-->\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    let html = tree
+        .descendants()
+        .find(|node| node.kind() == K::HTML_BLOCK)
+        .unwrap();
+    assert_eq!(html.parent().unwrap().kind(), K::LIST_ITEM);
+    assert!(html.text().to_string().contains("hidden"));
+}
+
+#[test]
+fn pandoc_html_looking_inline_code_preserves_distant_token_reuse() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let input = format!(
+        "Example `<div class=\"box\"`.\n\n{}A person cant finish yet.\n",
+        "Earlier text.\n\n".repeat(60)
+    );
+    let tree = check(&input, &options);
+    let start = input.find("cant").unwrap() + 3;
+    let edit = Edit {
+        range: start..start,
+        insert: "'".into(),
+    };
+    let updated = edit.apply(&input);
+    let result = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
+        .expect("a tag inside inline code cannot block token reuse in distant prose");
+    assert_eq!(result.strategy, ReparseStrategy::Token);
+    assert_eq!(result.green, check(&updated, &options).green().to_owned());
+}

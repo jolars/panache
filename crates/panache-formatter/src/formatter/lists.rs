@@ -901,6 +901,8 @@ impl Formatter {
             }
             if Self::is_item_content_block(child.kind()) {
                 self.format_list_continuation_paragraph(&child, hanging);
+            } else if child.kind() == SyntaxKind::CODE_BLOCK {
+                self.format_indented_code_block(&child, hanging);
             } else {
                 self.format_node_sync(&child, hanging);
             }
@@ -1217,9 +1219,9 @@ impl Formatter {
 
         let wrap_source = content_node.as_ref();
 
-        let has_only_empty_nested_list = node
-            .children()
-            .any(|c| c.kind() == SyntaxKind::LIST && Self::is_empty_nested_list(&c))
+        let has_only_empty_nested_list = first_non_blank_child
+            .as_ref()
+            .is_some_and(|c| c.kind() == SyntaxKind::LIST && Self::is_empty_nested_list(c))
             && wrap_source.is_none_or(|source| source.text().to_string().trim().is_empty());
 
         let wrap_mode = self.config.wrap.clone().unwrap_or(WrapMode::Reflow);
@@ -1461,6 +1463,11 @@ impl Formatter {
                 }
                 SyntaxKind::LIST => {
                     if Self::is_empty_nested_list(&child) {
+                        if !has_only_empty_nested_list
+                            || first_non_blank_child.as_ref() != Some(&child)
+                        {
+                            self.output.push_str(&" ".repeat(hanging));
+                        }
                         let nested_marker = Self::extract_list_marker(
                             &child
                                 .children()

@@ -122,6 +122,17 @@ impl Formatter {
                 {
                     self.output.push('\n');
                 }
+            } else if child.kind() == SyntaxKind::HTML_BLOCK_RAW && in_list_item {
+                let outer_div = node
+                    .ancestors()
+                    .take_while(|ancestor| ancestor.kind() == SyntaxKind::FENCED_DIV)
+                    .last()
+                    .expect("the starting node is a fenced div");
+                let from = self.container_content_offset(&outer_div);
+                self.format_html_block_reindented(
+                    child,
+                    (from != indent).then_some((from, indent)),
+                );
             } else {
                 self.format_node_sync(child, indent);
             }

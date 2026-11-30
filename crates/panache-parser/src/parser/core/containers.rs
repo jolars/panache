@@ -1619,6 +1619,12 @@ pub(super) fn plan<'a>(
             let continues_after_html = after_html
                 && sibling.is_none()
                 && matches!(unmatched, Some(Frame::Quote(_) | Frame::Item { .. }));
+            let continues_after_marked_blank = !commonmark
+                && matches!(unmatched, Some(Frame::Quote(_)))
+                && matches!(planner.events.last(), Some(Event::Blank(_)))
+                && pos > 0
+                && !is_blank_line(lines[pos - 1])
+                && is_quote_prose(remaining, options, false);
             let continues_after_quote_fence = !commonmark
                 && matches!(unmatched, Some(Frame::Quote(_)))
                 && matches!(planner.events.last(), Some(Event::Fence(_, _, _, _, true)))
@@ -1706,7 +1712,8 @@ pub(super) fn plan<'a>(
                 || after_body_block
                 || continues_after_html
                 || continues_after_special_block
-                || continues_after_quote_fence)
+                || continues_after_quote_fence
+                || continues_after_marked_blank)
                 && !is_blank_line(remaining)
                 && !planner.frames[matched..]
                     .iter()
@@ -2566,7 +2573,10 @@ pub(super) fn plan<'a>(
             && next
                 .trim_start_matches([' ', '\t', '>'])
                 .starts_with(['=', '-'])
-            && super::pandoc_setext_block_candidate(remaining, options)
+            && (super::pandoc_setext_block_candidate(remaining, options)
+                || try_parse_atx_heading(remaining).is_some()
+                || try_parse_horizontal_rule(remaining).is_some()
+                || leading_indent(remaining).0 >= 4)
         {
             let ops = container_ops(&planner.frames);
             if ContainerPrefix::strip_required_ops(next, &ops)
@@ -3139,10 +3149,11 @@ pub(super) fn plan<'a>(
                         (!commonmark
                             && matches!(
                                 planner.frames.as_slice(),
-                                [Frame::List { .. }, Frame::Item { .. }]
-                            )
-                            && is_quote_prose(line, options, false))
-                        .then_some(*line)
+                                [quotes @ .., Frame::List { .. }, Frame::Item { .. }]
+                                    if quotes.iter().all(|frame| matches!(frame, Frame::Quote(_)))
+                            ))
+                        .then(|| count_blockquote_markers(line).1)
+                        .filter(|tail| is_quote_prose(tail, options, false))
                     })
                 });
                 if !commonmark
@@ -3236,15 +3247,19 @@ pub(super) fn plan<'a>(
         } else if !opener_as_text
             && planner.paragraph.is_empty()
             && !vitepress_flavor
-            && leading_indent_from(
-                remaining,
-                if !commonmark && matches!(planner.frames.last(), Some(Frame::Quote(_))) {
-                    line.len() - remaining.len()
-                } else {
-                    list_columns
-                },
-            )
-            .0 >= 4
+            && (if commonmark && matches!(planner.frames.last(), Some(Frame::Quote(_))) {
+                vitepress::frame_indent(remaining, &line[..line.len() - remaining.len()]).0
+            } else {
+                leading_indent_from(
+                    remaining,
+                    if matches!(planner.frames.last(), Some(Frame::Quote(_))) {
+                        line.len() - remaining.len()
+                    } else {
+                        list_columns
+                    },
+                )
+                .0
+            }) >= 4
             && (commonmark
                 || in_body
                 || opened_item
@@ -3855,7 +3870,18 @@ pub(super) fn plan<'a>(
             continue;
         } else if commonmark
             && options.extensions.raw_html
-            && let Some(kind) = try_parse_html_block_start(remaining, true)
+            && let Some(kind) = try_parse_html_block_start(remaining, true).or_else(|| {
+                let (columns, bytes) = leading_indent(line);
+                (list_columns > 0
+                    && columns >= list_columns
+                    && columns - list_columns < 4
+                    && prefixes
+                        .iter()
+                        .all(|part| matches!(part, Prefix::Indent(_)))
+                    && remaining.starts_with('\t'))
+                .then(|| try_parse_html_block_start(&line[bytes..], true))
+                .flatten()
+            })
             && (planner.paragraph.is_empty() || !matches!(kind, HtmlBlockType::Type7))
         {
             let ops = container_ops(&planner.frames);

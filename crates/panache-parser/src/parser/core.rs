@@ -693,6 +693,14 @@ fn plan<'a>(
                 continue;
             }
             blocks.push(Block::Rule(pos));
+        } else if !commonmark
+            && fresh
+            && indent >= 4
+            && try_parse_setext_heading(lines, pos).is_some()
+        {
+            blocks.push(Block::Setext(pos..pos + 1, pos + 1));
+            pos += 2;
+            continue;
         } else if indent >= 4 && fresh && !line.trim().is_empty() {
             if options.flavor == Flavor::VitePress {
                 let end = vitepress_indented_code_end(&StrippedLines::new(lines, pos, &prefix));

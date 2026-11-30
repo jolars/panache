@@ -265,6 +265,10 @@ macro_rules! golden_test_cases {
 // 1. Create a new directory under tests/fixtures/cases/
 // 2. Add the directory name to this list
 golden_test_cases!(
+    pandoc_raw_html_in_list_div,
+    commonmark_empty_nested_list_at_eof,
+    commonmark_fence_after_list_reference,
+    commonmark_html_comment_after_list_tab,
     commonmark_list_item_reference_definition,
     commonmark_quoted_reference_definition,
     commonmark_reference_definitions_in_quoted_list,
