@@ -15,6 +15,7 @@ impl Formatter {
                     ancestor.kind(),
                     SyntaxKind::LIST_ITEM
                         | SyntaxKind::DEFINITION
+                        | SyntaxKind::FOOTNOTE_DEFINITION
                         | SyntaxKind::VITEPRESS_CONTAINER
                 )
             })

@@ -1053,3 +1053,76 @@ fn reviewed_block_boundaries_format_idempotently() {
         assert_eq!(format(&output, Some(config), None), output, "{input:?}");
     }
 }
+
+#[test]
+fn reviewed_container_blocks_preserve_meaning_when_formatted() {
+    for (flavor, input, expected) in [
+        (
+            Flavor::Pandoc,
+            "> # Title\nfirst\n second\n",
+            Some("> # Title\n>\n> first second\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "> - item\n> ```python\n> print(1)\n> ```\n",
+            None,
+        ),
+        (Flavor::Pandoc, "- > Quote\n  - item\n", None),
+        (
+            Flavor::Pandoc,
+            "> - item\n1. next\n",
+            Some("> - item\n> 1. next\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "- > - <div>\n  >\n  >   body\n  >\n  >   </div>\n",
+            None,
+        ),
+        (
+            Flavor::Pandoc,
+            "> Quote\n<!--\ncomment\n-->\nText\n",
+            Some("> Quote <!--\n> comment\n> --> Text\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "> A[^a]\n>\n> [^a]: > q\n",
+            Some("> A[^a]\n>\n> [^a]:\n>     > q\n"),
+        ),
+        (Flavor::VitePress, "> - First\n>   line\n>   ---\n", None),
+        (
+            Flavor::Pandoc,
+            "- > - +---+---+\n  >   | a | b |\n  >   +---+---+\n",
+            None,
+        ),
+        (
+            Flavor::Pandoc,
+            "-\t| a | b |\n  |---|---|\n  | 1 | 2 |\n",
+            Some("- | a   | b   |\n  | --- | --- |\n  | 1   | 2   |\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            ">\tTerm\n> :   Definition\n",
+            Some("> Term\n> :   Definition\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "Term\n:   Definition\n\\begin{center}\ncenter\n\\end{center}\n",
+            Some("Term\n\n:   Definition\n\\begin{center}\ncenter\n\\end{center}\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "- item\n::: note\nbody\n:::\n",
+            Some("- item ::: note body :::\n"),
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected.unwrap_or(input), "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}

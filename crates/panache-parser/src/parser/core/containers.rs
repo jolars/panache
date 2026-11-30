@@ -979,8 +979,15 @@ pub(super) fn plan<'a>(
                         let first = restore_trailing_indent(line, remaining, &mut prefixes);
                         prefixes.push(Prefix::Indent(&first[..first.len() - remaining.len()]));
                     }
+                    let tab_padding = !commonmark
+                        && matches!(prefix, Prefix::Quote(_, false))
+                        && tail.starts_with('\t');
                     prefixes.push(prefix);
                     remaining = tail;
+                    if tab_padding {
+                        prefixes.push(Prefix::Indent(&tail[..1]));
+                        remaining = &tail[1..];
+                    }
                 }
                 Frame::MystDirective {
                     fence_char,
@@ -1555,9 +1562,13 @@ pub(super) fn plan<'a>(
                 && !planner.paragraph.is_empty()
                 && let Some(fence) = try_parse_fence_open(remaining, options.dialect)
                 && fence_enabled(&fence, options)
-                && !lines[pos + 1..]
-                    .iter()
-                    .any(|raw| is_closing_fence(raw, &fence))
+                && {
+                    let parent_ops = container_ops(&planner.frames[..matched]);
+                    !lines[pos + 1..]
+                        .iter()
+                        .map_while(|raw| ContainerPrefix::strip_required_ops(raw, &parent_ops))
+                        .any(|tail| is_closing_fence(tail, &fence))
+                }
             {
                 planner.push_text(remaining, prefixes);
                 pos += 1;
@@ -1577,6 +1588,26 @@ pub(super) fn plan<'a>(
                 planner.push_text(remaining, prefixes);
                 pos += 1;
                 continue;
+            }
+            if !commonmark
+                && sibling.is_none()
+                && marker(remaining, options).is_some()
+                && try_parse_horizontal_rule(remaining).is_none()
+            {
+                if matches!(planner.frames.get(matched), Some(Frame::Quote(_)))
+                    && matches!(
+                        planner.frames.get(matched.wrapping_sub(1)),
+                        Some(Frame::Item { .. })
+                    )
+                {
+                    planner.close_to(matched);
+                } else if matches!(
+                    planner.frames.get(matched..),
+                    Some([Frame::Quote(_), Frame::List { .. }, Frame::Item { .. }])
+                ) {
+                    matched += 1;
+                    planner.close_to(matched);
+                }
             }
             let unmatched = planner.frames.get(matched);
             let lazy_footnote_underline = !commonmark
@@ -1621,10 +1652,13 @@ pub(super) fn plan<'a>(
                     )
                 )
                 && remaining.trim_start().starts_with('<');
-            // A comment in lazy list prose may contain block-looking lines.
+            // A comment in lazy prose may contain block-looking lines.
             if lazy_html
                 && sibling.is_none()
-                && let [Frame::Item { column, .. }] = &planner.frames[matched..]
+                && matches!(
+                    &planner.frames[matched..],
+                    [Frame::Item { .. } | Frame::Quote(_)]
+                )
                 && !planner.paragraph.is_empty()
                 && remaining
                     .trim_start()
@@ -1639,8 +1673,13 @@ pub(super) fn plan<'a>(
                     .map_while(|raw| ContainerPrefix::strip_required_ops(raw, &parent_ops))
                     .take_while(|tail| {
                         !is_blank_line(tail)
-                            && (leading_indent(tail).0 >= *column
-                                || marker(tail, options).is_none())
+                            && match unmatched {
+                                Some(Frame::Item { column, .. }) => {
+                                    leading_indent(tail).0 >= *column
+                                        || marker(tail, options).is_none()
+                                }
+                                _ => true,
+                            }
                     })
                     .position(|tail| tail.contains("-->"));
                 if let Some(close) = close {
@@ -1723,7 +1762,10 @@ pub(super) fn plan<'a>(
             } else if !commonmark
                 && options.extensions.raw_tex
                 && sibling.is_none()
-                && matches!(planner.frames[matched..], [Frame::Item { .. }])
+                && matches!(
+                    planner.frames[matched..],
+                    [Frame::Item { .. } | Frame::Definition { .. }]
+                )
                 && !planner.paragraph.is_empty()
                 && raw_blocks::raw_tex_environment(remaining).is_some()
             {
@@ -1751,11 +1793,10 @@ pub(super) fn plan<'a>(
                 && let (columns, indent) = leading_indent(remaining)
                 && (columns >= 4 || is_quote_prose(remaining, options, false))
             {
-                planner.structural_prefixes(prefixes);
                 if indent > 0 {
-                    planner.events.push(Event::Whitespace(&remaining[..indent]));
+                    prefixes.push(Prefix::Indent(&remaining[..indent]));
                 }
-                planner.push_text(&remaining[indent..], Vec::new());
+                planner.push_text(&remaining[indent..], prefixes);
                 pos += 1;
                 continue;
             } else if (!planner.paragraph.is_empty()
@@ -1777,6 +1818,16 @@ pub(super) fn plan<'a>(
                 && !myst_leaf_interrupts
                 && !hugo_block
                 && (is_quote_prose(remaining, options, !planner.paragraph.is_empty())
+                    || (!commonmark
+                        && !planner.paragraph.is_empty()
+                        && remaining.trim_start().starts_with(':')
+                        && leading_indent(remaining).0 < 4
+                        && try_parse_definition_marker(remaining).is_none()
+                        && outer_div_indent.is_none()
+                        && !planner
+                            .frames
+                            .iter()
+                            .any(|frame| matches!(frame, Frame::Div { .. })))
                     || (open_commonmark_definition
                         && !planner.frames[..matched]
                             .iter()
@@ -2011,6 +2062,7 @@ pub(super) fn plan<'a>(
         }
 
         let mut opened_item = false;
+        let mut tabbed_pipe_header = false;
         let mut nested_item_on_marker_line = false;
         let mut opened_body = false;
         let mut note_opener = false;
@@ -2210,12 +2262,19 @@ pub(super) fn plan<'a>(
                 }
                 planner.events.push(Event::Open(K::BLOCK_QUOTE));
                 planner.structural_prefixes(std::mem::take(&mut prefixes));
+                let tab_padding = !commonmark
+                    && matches!(prefix, Prefix::Quote(_, false))
+                    && tail.starts_with('\t');
                 planner.structural_prefixes(vec![prefix]);
                 planner
                     .frames
                     .push(Frame::Quote(vitepress_flavor.then_some(pos)));
                 list_columns = 0;
                 remaining = tail;
+                if tab_padding {
+                    planner.events.push(Event::Whitespace(&tail[..1]));
+                    remaining = &tail[1..];
+                }
                 continue;
             }
             let (mut indent, bytes) = leading_indent(remaining);
@@ -2387,7 +2446,29 @@ pub(super) fn plan<'a>(
                 } else {
                     next.spaces_after_cols
                 };
-                let column = list_item_content_col(indent, next.marker_len, padding, options);
+                let mut column = list_item_content_col(indent, next.marker_len, padding, options);
+                tabbed_pipe_header = false;
+                // A tab in Pandoc list-marker padding can separate a pipe header
+                // from the marker even when the separator reaches only the byte column.
+                if !commonmark
+                    && options.extensions.pipe_tables
+                    && !options.extensions.four_space_rule
+                    && next.spaces_after_bytes < next.spaces_after_cols
+                    && tail.contains('|')
+                    && let Some(next_line) = lines.get(pos + 1)
+                {
+                    let parent_ops = container_ops(&planner.frames);
+                    let byte_column = indent + next.marker_len + next.spaces_after_bytes;
+                    if let Some(next_tail) =
+                        ContainerPrefix::strip_required_ops(next_line, &parent_ops)
+                        && leading_indent(next_tail).0 < column
+                        && list_tail(next_tail, byte_column)
+                            .is_some_and(|separator| try_parse_pipe_separator(separator).is_some())
+                    {
+                        column = byte_column;
+                        tabbed_pipe_header = true;
+                    }
+                }
                 planner.events.push(Event::Item(item_line, next, true));
                 nested_item_on_marker_line = opened_item;
                 planner.frames.push(Frame::Item {
@@ -2961,7 +3042,7 @@ pub(super) fn plan<'a>(
                 ""
             };
             let mut window = StrippedLines::new(lines, pos, &prefix);
-            if !task_body && in_body {
+            if !task_body && (in_body || opened_item) {
                 window = window.with_dispatch_override(remaining, indent);
             }
             if window.detect_at(pos) == remaining
@@ -3048,11 +3129,12 @@ pub(super) fn plan<'a>(
             } else {
                 (in_body
                     || opened_item
-                        && matches!(
-                            planner.frames.as_slice(),
-                            [outer @ .., Frame::Quote(_), Frame::List { .. }, Frame::Item { .. }]
-                                if outer.iter().any(|frame| matches!(frame, Frame::Item { .. }))
-                        ))
+                        && (tabbed_pipe_header
+                            || matches!(
+                                planner.frames.as_slice(),
+                                [outer @ .., Frame::Quote(_), Frame::List { .. }, Frame::Item { .. }]
+                                    if outer.iter().any(|frame| matches!(frame, Frame::Item { .. }))
+                            )))
                     && !definition_opener
                     && (remaining.contains('|')
                         || (options.extensions.table_captions && is_table_caption_start(remaining)))
@@ -4185,7 +4267,9 @@ pub(super) fn plan<'a>(
                 && matches!(planner.frames.last(), Some(Frame::Item { .. }))
                 && matches!(prefixes.last(), Some(Prefix::Indent(_)))
                 && (planner.paragraph.is_empty()
-                    || commonmark && prefixes.iter().any(|p| matches!(p, Prefix::Quote(..)))
+                    || commonmark
+                        && !vitepress_flavor
+                        && prefixes.iter().any(|p| matches!(p, Prefix::Quote(..)))
                     || !commonmark
                         && matches!(
                             planner.frames.as_slice(),

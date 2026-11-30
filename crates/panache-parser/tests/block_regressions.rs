@@ -4148,3 +4148,73 @@ fn quoted_fences_keep_tab_padding_outside_the_fence_and_body() {
         assert_eq!(markers[1].text(), "```");
     }
 }
+
+#[test]
+fn reviewed_lazy_blocks_preserve_their_container_structure() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    check("> # Title\nfirst\n second\n", &options);
+    for (input, kind, parent) in [
+        (
+            "> - item\n> ```python\n> print(1)\n> ```\n",
+            K::CODE_BLOCK,
+            K::BLOCK_QUOTE,
+        ),
+        ("- > Quote\n  - item\n", K::LIST, K::LIST_ITEM),
+        ("> - item\n1. next\n", K::LIST, K::BLOCK_QUOTE),
+        (
+            "> Quote\n<!--\ncomment\n-->\nText\n",
+            K::INLINE_HTML,
+            K::PARAGRAPH,
+        ),
+        (
+            "- > - +---+---+\n  >   | a | b |\n  >   +---+---+\n",
+            K::GRID_TABLE,
+            K::LIST_ITEM,
+        ),
+        (
+            "-\t| a | b |\n  |---|---|\n  | 1 | 2 |\n",
+            K::PIPE_TABLE,
+            K::LIST_ITEM,
+        ),
+        (
+            ">\tTerm\n> :   Definition\n",
+            K::DEFINITION_LIST,
+            K::BLOCK_QUOTE,
+        ),
+        (
+            "Term\n:   Definition\n\\begin{center}\ncenter\n\\end{center}\n",
+            K::TEX_BLOCK,
+            K::DEFINITION,
+        ),
+        ("- item\n::: note\nbody\n:::\n", K::PLAIN, K::LIST_ITEM),
+    ] {
+        let tree = check(input, &options);
+        let matches: Vec<_> = tree
+            .descendants()
+            .filter(|node| node.kind() == kind && node.parent().is_some_and(|p| p.kind() == parent))
+            .collect();
+        if input.starts_with("> - item\n1.") {
+            assert_eq!(matches.len(), 2, "{tree:#?}");
+        } else {
+            assert!(!matches.is_empty(), "{tree:#?}");
+        }
+        if input.contains("<!--") {
+            assert!(
+                matches[0]
+                    .ancestors()
+                    .any(|node| node.kind() == K::BLOCK_QUOTE)
+            );
+            assert!(
+                matches[0]
+                    .parent()
+                    .unwrap()
+                    .text()
+                    .to_string()
+                    .contains("Text")
+            );
+        }
+        if input.contains(":::") {
+            assert!(matches[0].text().to_string().ends_with(":::\n"));
+        }
+    }
+}

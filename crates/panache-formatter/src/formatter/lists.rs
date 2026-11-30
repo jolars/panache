@@ -1611,7 +1611,12 @@ impl Formatter {
                             self.output.push_str(cb);
                             self.output.push(' ');
                         }
-                        if self.config.dialect() == panache_parser::Dialect::CommonMark {
+                        if self.config.dialect() == panache_parser::Dialect::CommonMark
+                            || (child.kind() == SyntaxKind::HTML_BLOCK_DIV
+                                && child
+                                    .ancestors()
+                                    .any(|node| node.kind() == SyntaxKind::BLOCK_QUOTE))
+                        {
                             let content_indent = list_indent.hanging_indent(total_indent);
                             let reindent = (self.container_content_offset(&child), content_indent);
                             self.format_html_block_reindented(&child, Some(reindent));
