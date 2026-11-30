@@ -703,7 +703,7 @@ fn plan_reference<'a>(
     let quoted = ops.contains(&StripOp::BlockQuoteMarker);
     let strip_prefix = quoted || matches!(frames.last(), Some(Frame::Item { .. }));
     let strict_eol = !options.extensions.mmd_link_attributes;
-    let spans_for = |text| {
+    let spans_for = |text: &str| {
         reference_definition_spans(
             text,
             strict_eol,
@@ -713,14 +713,17 @@ fn plan_reference<'a>(
     };
     let continuation = |raw: &'a str| -> Option<&'a str> {
         let tail = ContainerPrefix::strip_required_ops(raw, &ops)?;
-        (!is_blank_line(tail)).then_some(if strip_prefix { tail } else { raw })
+        (!is_blank_line(tail)
+            && (options.dialect != Dialect::CommonMark || quote_prefix(tail).is_none()))
+        .then_some(if strip_prefix { tail } else { raw })
     };
 
     // A complete first line can extend only with a title on the next line.
     // These flavors dispatch quoted definitions one line at a time.
     let single_line =
         quoted && (options.dialect == Dialect::Pandoc || options.flavor == Flavor::VitePress);
-    if let Some(spans) = spans_for(first)
+    let first_spans = spans_for(first);
+    if let Some(spans) = &first_spans
         && (single_line
             || (spans.title.is_some()
                 || following
@@ -738,12 +741,22 @@ fn plan_reference<'a>(
     {
         return Some(PlannedReference {
             source: Cow::Borrowed(first),
-            spans,
+            spans: spans.clone(),
             markers: Vec::new(),
             consumed_lines: 1,
         });
     }
-    if single_line {
+    if single_line
+        || (options.dialect == Dialect::CommonMark
+            && first_spans.is_none()
+            && following
+                .first()
+                .and_then(|raw| continuation(raw))
+                .is_some_and(|tail| {
+                    leading_indent(tail).0 < 4
+                        && try_parse_setext_heading(&[first, tail], 0).is_some()
+                }))
+    {
         return None;
     }
 
@@ -758,6 +771,14 @@ fn plan_reference<'a>(
             markers.push((source.len(), InjectedMarker::Indent(prefix)));
         }
         source.push_str(tail);
+        // Check geometrically so a multiline title can span any number of
+        // lines without repeatedly parsing each prefix of the title.
+        if strict_eol
+            && starts.len().is_power_of_two()
+            && spans_for(&source).is_some_and(|spans| spans.title.is_some())
+        {
+            break;
+        }
     }
     let spans = spans_for(&source)?;
     let mut consumed_lines = starts.partition_point(|&start| start < spans.consumed);
@@ -1219,8 +1240,7 @@ pub(super) fn plan<'a>(
             continue;
         }
 
-        if !commonmark
-            && options.extensions.fenced_divs
+        if options.extensions.fenced_divs
             && remaining.trim_start_matches(' ').starts_with(':')
             && is_div_closing_fence(remaining)
             && let Some(depth) = (0..planner.frames.len()).rfind(|&depth| {
@@ -1584,7 +1604,10 @@ pub(super) fn plan<'a>(
             let lazy_html = !commonmark
                 && options.extensions.raw_html
                 && (!planner.paragraph.is_empty() || after_line_or_tex_block)
-                && matches!(unmatched, Some(Frame::Quote(_) | Frame::Item { .. }))
+                && matches!(
+                    unmatched,
+                    Some(Frame::Quote(_) | Frame::Item { .. } | Frame::Footnote)
+                )
                 && remaining.trim_start().starts_with('<');
             let lazy_html_interrupts = lazy_html
                 && html::detect(remaining.trim_start(), false).is_some_and(|kind| {
@@ -1670,8 +1693,7 @@ pub(super) fn plan<'a>(
                 && matches!(unmatched, Some(Frame::Quote(_)))
                 && matches!(planner.events.last(), Some(Event::Atx(..)))
                 && let (columns, indent) = leading_indent(remaining)
-                && (columns >= 4
-                    || is_quote_prose(remaining, options, false) && (columns > 0 || matched > 0))
+                && (columns >= 4 || is_quote_prose(remaining, options, false))
             {
                 planner.structural_prefixes(prefixes);
                 if indent > 0 {
@@ -1741,13 +1763,13 @@ pub(super) fn plan<'a>(
                             || (options.extensions.blank_before_blockquote
                                 && quote_prefix(remaining).is_some())))
                     || (leading_indent(remaining).0 >= 4)
-                    || (matches!(planner.frames.get(matched), Some(Frame::Quote(_)))
+                    || (!commonmark
+                        && matches!(planner.frames.get(matched), Some(Frame::Quote(_)))
                         && marker(remaining, options).is_some_and(|next| {
                             let (_, indent) = leading_indent(remaining);
                             let tail = &remaining[indent + next.marker_len..];
                             !list_interrupts_quote_paragraph(&next, tail, options)
-                                && (commonmark
-                                    || !options.extensions.lists_without_preceding_blankline)
+                                && !options.extensions.lists_without_preceding_blankline
                         })))
             {
                 // Missing quote markers do not erase the indent of an
@@ -2160,8 +2182,17 @@ pub(super) fn plan<'a>(
                     opener_as_text = true;
                     break;
                 }
+                let in_quote = matches!(planner.frames.last(), Some(Frame::Quote(_)));
+                let marked_quote_in_item = in_quote
+                    && prefixes
+                        .iter()
+                        .any(|prefix| matches!(prefix, Prefix::Quote(..)))
+                    && planner
+                        .frames
+                        .iter()
+                        .any(|frame| matches!(frame, Frame::Item { .. }));
                 if !planner.paragraph.is_empty()
-                    && (commonmark || matches!(planner.frames.last(), Some(Frame::Quote(_))))
+                    && (commonmark || (in_quote && !marked_quote_in_item))
                     && !list_interrupts_quote_paragraph(&next, tail, options)
                 {
                     opener_as_text = true;
@@ -2337,8 +2368,10 @@ pub(super) fn plan<'a>(
                     && indent < 4
                     && try_parse_atx_heading(remaining).is_none()
                     && try_parse_horizontal_rule(remaining).is_none()
-                    && !try_parse_fence_open(remaining, options.dialect)
-                        .is_some_and(|fence| fence_enabled(&fence, options))
+                    // Root dispatch has already rejected any complete fence here.
+                    && ((pos == 0 && planner.frames.is_empty())
+                        || !try_parse_fence_open(remaining, options.dialect)
+                            .is_some_and(|fence| fence_enabled(&fence, options)))
                     && !(options.extensions.raw_html
                         && html::detect(remaining, true).is_some_and(|kind| {
                             let ops = container_ops(&planner.frames);
@@ -3135,8 +3168,7 @@ pub(super) fn plan<'a>(
                     }
                 }
             }
-        } else if !commonmark
-            && !note_opener
+        } else if !note_opener
             && options.extensions.fenced_divs
             && planner.paragraph.is_empty()
             && remaining.trim_start_matches(' ').starts_with(':')
@@ -3204,7 +3236,15 @@ pub(super) fn plan<'a>(
         } else if !opener_as_text
             && planner.paragraph.is_empty()
             && !vitepress_flavor
-            && leading_indent_from(remaining, list_columns).0 >= 4
+            && leading_indent_from(
+                remaining,
+                if !commonmark && matches!(planner.frames.last(), Some(Frame::Quote(_))) {
+                    line.len() - remaining.len()
+                } else {
+                    list_columns
+                },
+            )
+            .0 >= 4
             && (commonmark
                 || in_body
                 || opened_item
@@ -3272,12 +3312,7 @@ pub(super) fn plan<'a>(
         } else if let Some((fence_line, fence)) = {
             let ordinary = try_parse_fence_open(remaining, options.dialect);
             ordinary.map(|fence| (remaining, fence)).or_else(|| {
-                if commonmark
-                    || in_body
-                    || opened_item
-                    || list_columns == 0
-                    || !remaining.starts_with('\t')
-                {
+                if in_body || opened_item || list_columns == 0 || !remaining.starts_with('\t') {
                     return None;
                 }
                 let ops = container_ops(&planner.frames);
@@ -3488,14 +3523,27 @@ pub(super) fn plan<'a>(
                 }
                 let prefix = ContainerPrefix::from_ops(&ops, true);
                 let first = planner.interrupt_commonmark(line, remaining, prefixes);
-                planner.events.push(Event::PlannedFence(
-                    pos..end,
-                    fence,
-                    prefix,
-                    Some(first),
-                    closed,
-                    math_fence,
-                ));
+                if fence_line != remaining {
+                    let indent = &first[..first.len() - fence_line.len()];
+                    planner.events.push(Event::BodyFence(
+                        pos..end,
+                        fence,
+                        prefix,
+                        fence_line,
+                        indent,
+                        closed,
+                        math_fence,
+                    ));
+                } else {
+                    planner.events.push(Event::PlannedFence(
+                        pos..end,
+                        fence,
+                        prefix,
+                        Some(first),
+                        closed,
+                        math_fence,
+                    ));
+                }
                 pos = end;
                 continue;
             };

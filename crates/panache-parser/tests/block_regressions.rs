@@ -3781,3 +3781,157 @@ fn quote_in_definition_owns_only_its_own_opening_marker() {
         1
     );
 }
+
+#[test]
+fn pandoc_lists_interrupt_marked_quotes_inside_list_items() {
+    for marker in ["-", "1."] {
+        let input = format!("- > Intro\n  > {marker} item\n");
+        let tree = check(&input, &ParserOptions::default());
+        let quote = tree
+            .descendants()
+            .find(|node| node.kind() == K::BLOCK_QUOTE)
+            .unwrap();
+        assert!(quote.children().any(|node| node.kind() == K::LIST));
+    }
+}
+
+#[test]
+fn commonmark_tab_after_list_prose_allows_a_fence() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for input in [
+        "- Intro\n\t~~~\n\tx\n\t~~~\n",
+        "- > - a\n  > \t~~~\n  > \tx\n  > \t~~~\n",
+    ] {
+        let tree = check(input, &options);
+        let fence = tree
+            .descendants()
+            .find(|node| node.kind() == K::CODE_BLOCK)
+            .unwrap();
+        assert_eq!(fence.parent().unwrap().kind(), K::LIST_ITEM);
+        let marker = fence
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == K::CODE_FENCE_MARKER)
+            .unwrap();
+        assert_eq!(marker.text(), "~~~");
+    }
+}
+
+#[test]
+fn commonmark_unquoted_list_markers_end_lazy_quotes() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for input in ["> - a\n2. b\n", "> - a\n-\n  b\n"] {
+        let tree = check(input, &options);
+        assert_eq!(
+            tree.children().map(|node| node.kind()).collect::<Vec<_>>(),
+            [K::BLOCK_QUOTE, K::LIST],
+        );
+    }
+}
+
+#[test]
+fn commonmark_containers_honor_fenced_div_extension() {
+    let mut options = ParserOptions::for_flavor(Flavor::CommonMark);
+    options.extensions.fenced_divs = true;
+    for input in ["> ::: note\n> body\n> :::\n", "- ::: note\n  body\n  :::\n"] {
+        let tree = check(input, &options);
+        let div = tree
+            .descendants()
+            .find(|node| node.kind() == K::FENCED_DIV)
+            .unwrap();
+        assert!(div.children().any(|node| node.kind() == K::DIV_FENCE_CLOSE));
+    }
+}
+
+#[test]
+fn commonmark_reference_candidates_leave_quote_markers_and_underlines_to_blocks() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for (input, kind, count) in [
+        ("> [ref]:\n> >\n\n[ref]\n", K::BLOCK_QUOTE, 2),
+        ("[ref]:\n>\n\n[ref]\n", K::BLOCK_QUOTE, 1),
+        ("[ref]:\n---\n", K::HEADING, 1),
+        ("> [ref]:\n> ---\n", K::HEADING, 1),
+    ] {
+        let tree = check(input, &options);
+        assert_eq!(
+            tree.descendants()
+                .filter(|node| node.kind() == kind)
+                .count(),
+            count
+        );
+        assert!(
+            !tree
+                .descendants()
+                .any(|node| matches!(node.kind(), K::REFERENCE_DEFINITION | K::LINK))
+        );
+    }
+}
+
+#[test]
+fn commonmark_setext_underline_cannot_start_at_column_four() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("alpha\n\t=\n", &options);
+    assert_eq!(tree.first_child().unwrap().kind(), K::PARAGRAPH);
+}
+
+#[test]
+fn pandoc_quote_marker_contributes_to_tab_stop() {
+    for input in [">\tNote\n", "> \tNote\n"] {
+        let tree = check(input, &ParserOptions::default());
+        assert!(tree.descendants().any(|node| node.kind() == K::PARAGRAPH));
+        assert!(!tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+    }
+}
+
+#[test]
+fn pandoc_lazy_prose_stays_in_quote_after_heading() {
+    let tree = check("> # Heading\nText.\n", &ParserOptions::default());
+    let paragraph = tree
+        .descendants()
+        .find(|node| node.kind() == K::PARAGRAPH)
+        .unwrap();
+    assert_eq!(paragraph.parent().unwrap().kind(), K::BLOCK_QUOTE);
+}
+
+#[test]
+fn pandoc_unmarked_html_stays_in_footnote() {
+    let tree = check(
+        "See [^n].\n\n[^n]: note\n<pre>x</pre>\n",
+        &ParserOptions::default(),
+    );
+    let html = tree
+        .descendants()
+        .find(|node| node.kind() == K::HTML_BLOCK_RAW)
+        .unwrap();
+    assert!(
+        html.ancestors()
+            .any(|node| node.kind() == K::FOOTNOTE_DEFINITION)
+    );
+}
+
+#[test]
+fn pandoc_unmatched_fence_can_be_a_definition_term() {
+    let tree = check("```text\n:   term\n", &ParserOptions::default());
+    assert_eq!(tree.first_child().unwrap().kind(), K::DEFINITION_LIST);
+}
+
+#[test]
+fn quoted_reference_lookahead_preserves_multiline_titles() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check(
+        "> [a]: /a\n> \"one\"\n> [b]: /b\n> \"two\n> more\n> lines\"\n",
+        &options,
+    );
+    let definitions = tree
+        .descendants()
+        .filter(|node| node.kind() == K::REFERENCE_DEFINITION)
+        .map(|node| node.text().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        definitions,
+        [
+            "[a]: /a\n> \"one\"\n",
+            "[b]: /b\n> \"two\n> more\n> lines\"\n"
+        ]
+    );
+}

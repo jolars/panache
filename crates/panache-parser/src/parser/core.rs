@@ -450,18 +450,15 @@ fn plan<'a>(
             && let Some(fence) = try_parse_fence_open(line, options.dialect)
             && fence_enabled(&fence, options)
             && (commonmark || fresh || (fence.fence_char != '~' && indent == 0))
-        {
-            let close = lines[pos + 1..]
+            && let close = lines[pos + 1..]
                 .iter()
-                .position(|line| is_closing_fence(line, &fence));
-            if close.is_some() || commonmark {
-                let end = close.map_or(lines.len(), |close| pos + close + 2);
-                blocks.push(Block::Code(pos..end, fence, close.is_some()));
-                pos = end;
-                continue;
-            }
-            push_paragraph(&mut blocks, pos);
-            math.update(line, options, true);
+                .position(|line| is_closing_fence(line, &fence))
+            && (close.is_some() || commonmark)
+        {
+            let end = close.map_or(lines.len(), |close| pos + close + 2);
+            blocks.push(Block::Code(pos..end, fence, close.is_some()));
+            pos = end;
+            continue;
         } else if options.extensions.fenced_divs
             && marker == Some(b':')
             && divs.last().is_some_and(|open| indent <= *open)
@@ -477,7 +474,8 @@ fn plan<'a>(
         {
             divs.push(indent);
             blocks.push(Block::OpenDiv(pos, fence));
-        } else if matches!(marker, Some(b'=' | b'-'))
+        } else if (!commonmark || indent < 4)
+            && matches!(marker, Some(b'=' | b'-'))
             && let Some(Block::Paragraph(range, _)) = blocks.last_mut()
             && (commonmark || range.len() == 1)
             && !(options.extensions.tex_math_jupyter
@@ -536,7 +534,10 @@ fn plan<'a>(
                     pos..pos
                         + lines[pos..]
                             .iter()
-                            .take_while(|line| !is_blank_line(line))
+                            .take_while(|line| {
+                                !is_blank_line(line)
+                                    && (!commonmark || count_blockquote_markers(line).0 == 0)
+                            })
                             .count(),
                 ),
                 !options.extensions.mmd_link_attributes,
@@ -544,7 +545,9 @@ fn plan<'a>(
                 options.extensions.hugo_shortcodes,
             )
         {
-            if !commonmark && try_parse_setext_heading(lines, pos).is_some() {
+            let setext_takes_precedence = !commonmark
+                || (spans.url.start >= line.len() && leading_indent(lines[pos + 1]).0 < 4);
+            if setext_takes_precedence && try_parse_setext_heading(lines, pos).is_some() {
                 blocks.push(Block::Setext(pos..pos + 1, pos + 1));
                 pos += 2;
                 continue;

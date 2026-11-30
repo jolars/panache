@@ -152,10 +152,11 @@ impl Formatter {
                     self.output.push('\n');
                 }
                 SyntaxKind::HORIZONTAL_RULE => {
-                    if child
-                        .prev_sibling()
-                        .is_some_and(|prev| prev.kind() == SyntaxKind::LINE_BLOCK)
-                    {
+                    if child.prev_sibling().is_some_and(|prev| {
+                        prev.kind() == SyntaxKind::LINE_BLOCK
+                            || (self.config.dialect() == panache_parser::Dialect::CommonMark
+                                && matches!(prev.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN))
+                    }) {
                         self.output.push_str(&blank_prefix);
                         self.output.push('\n');
                     }

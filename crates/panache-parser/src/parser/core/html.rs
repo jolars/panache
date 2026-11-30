@@ -146,6 +146,8 @@ pub(super) fn prepare<'a>(
     );
     if options.refdef_labels.is_none()
         && let Some(block) = &mut prepared
+        // A reference link in the lifted Markdown needs a bracket in the source.
+        && window.raw()[window.pos()..block.end].iter().any(|line| line.contains('['))
     {
         let (lines, pos, prefix) = (window.raw(), window.pos(), window.prefix().clone());
         block.resolve_labels = Some(Box::new(move |options| {
@@ -364,7 +366,9 @@ pub(super) fn prepare_body<'a>(
     if SyntaxNode::new_root(fragment.clone()).text() != source.as_str() {
         return None;
     }
-    let resolve_labels = if options.refdef_labels.is_none() {
+    let resolve_labels = if options.refdef_labels.is_none()
+        && window.raw()[pos..end].iter().any(|line| line.contains('['))
+    {
         let (lines, pos, prefix) = (window.raw(), window.pos(), window.prefix().clone());
         let resolve: ResolveLabels<'a> = Box::new(move |options| {
             prepare_body(

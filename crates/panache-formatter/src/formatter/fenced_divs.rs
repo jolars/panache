@@ -35,7 +35,16 @@ impl Formatter {
                 .opening_fence()
                 .map(|open| open.syntax().text().to_string())
                 .unwrap_or_else(|| node.text().to_string());
-            self.output.push_str(text.trim_end_matches('\n'));
+            if node
+                .ancestors()
+                .any(|ancestor| ancestor.kind() == SyntaxKind::LIST_ITEM)
+            {
+                self.output.push_str(&" ".repeat(indent));
+                self.output
+                    .push_str(text.trim_start_matches([' ', '\t']).trim_end_matches('\n'));
+            } else {
+                self.output.push_str(text.trim_end_matches('\n'));
+            }
             if !self.output.ends_with('\n') {
                 self.output.push('\n');
             }

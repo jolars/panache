@@ -285,7 +285,11 @@ pub(super) fn strip_leading_spaces_budget(text: &str, columns: usize) -> &str {
 }
 
 fn indent_columns(indent: &str) -> usize {
-    let mut cols = 0usize;
+    indent_columns_from(indent, 0)
+}
+
+fn indent_columns_from(indent: &str, start: usize) -> usize {
+    let mut cols = start;
     for ch in indent.chars() {
         match ch {
             ' ' => cols += 1,
@@ -293,7 +297,7 @@ fn indent_columns(indent: &str) -> usize {
             _ => break,
         }
     }
-    cols
+    cols - start
 }
 
 /// A fenced code block whose immediate container is a blockquote — the one
@@ -315,6 +319,64 @@ fn fenced_in_blockquote(node: &SyntaxNode, has_fence: bool) -> bool {
     has_fence && node.parent().map(|p| p.kind()) == Some(SyntaxKind::BLOCK_QUOTE)
 }
 
+// A tab that straddles the list content column stays whole in the CST.
+fn commonmark_tabbed_fence_indent(node: &SyntaxNode, indent: &str) -> Option<(usize, usize)> {
+    if !indent.contains('\t') {
+        return None;
+    }
+    let item = node.parent().and_then(crate::syntax::ListItem::cast)?;
+    let marker = item
+        .syntax()
+        .children_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .find(|token| token.kind() == SyntaxKind::LIST_MARKER)?;
+    let marker_end = source_column(&marker) + marker.text().len();
+    let padding = marker
+        .next_token()
+        .filter(|token| token.kind() == SyntaxKind::WHITESPACE)?;
+    let content_column = marker_end + indent_columns_from(padding.text(), marker_end);
+    let start = source_column(&node.first_token()?);
+    let mut column = start;
+    for (index, byte) in indent.bytes().enumerate() {
+        let next = if byte == b'\t' {
+            column + 4 - column % 4
+        } else {
+            column + 1
+        };
+        if column < content_column && next > content_column {
+            // cmark uses the remaining opener bytes as the fence's dedent.
+            return Some((start, content_column - start + indent.len() - index));
+        }
+        column = next;
+    }
+    None
+}
+
+fn source_column(token: &crate::syntax::SyntaxToken) -> usize {
+    let mut parts = Vec::new();
+    let mut previous = token.prev_token();
+    while let Some(token) = previous {
+        let text = token.text();
+        if let Some((_, tail)) = text.rsplit_once('\n') {
+            parts.push(tail.to_owned());
+            break;
+        }
+        parts.push(text.to_owned());
+        previous = token.prev_token();
+    }
+    parts
+        .iter()
+        .rev()
+        .flat_map(|part| part.chars())
+        .fold(0, |column, ch| {
+            if ch == '\t' {
+                column + 4 - column % 4
+            } else {
+                column + 1
+            }
+        })
+}
+
 fn extract_code_block_parts(
     node: &SyntaxNode,
     flavor: Flavor,
@@ -325,6 +387,9 @@ fn extract_code_block_parts(
     let mut has_fence = false;
     let mut fence_indent = String::new();
     let mut fence_indent_cols = 0usize;
+    let mut tabbed_fence_start = None;
+    let commonmark =
+        panache_parser::Dialect::for_flavor(flavor) == panache_parser::Dialect::CommonMark;
     // VitePress emits whole list and quote prefixes as LINE_PREFIX.
     // Only the code block's own indentation can dedent its payload.
     let vitepress = flavor == Flavor::VitePress;
@@ -348,6 +413,13 @@ fn extract_code_block_parts(
                 SyntaxKind::CODE_FENCE_OPEN => {
                     has_fence = true;
                     fence_indent_cols = indent_columns(&fence_indent);
+                    if commonmark
+                        && let Some((start, columns)) =
+                            commonmark_tabbed_fence_indent(node, &fence_indent)
+                    {
+                        tabbed_fence_start = Some(start);
+                        fence_indent_cols = columns;
+                    }
                     for child_token in n.children_with_tokens() {
                         if let NodeOrToken::Node(node) = child_token
                             && node.kind() == SyntaxKind::CODE_INFO
@@ -377,6 +449,9 @@ fn extract_code_block_parts(
                                 SyntaxKind::LINE_PREFIX
                                     if at_line_start && !t.text().trim().is_empty() =>
                                 {
+                                    if commonmark {
+                                        line_indent.clear();
+                                    }
                                     saw_blockquote_marker = true;
                                 }
                                 SyntaxKind::WHITESPACE | SyntaxKind::LINE_PREFIX
@@ -403,6 +478,12 @@ fn extract_code_block_parts(
                                     }
                                     let mut text = t.text();
                                     if at_line_start {
+                                        if let Some(start) = tabbed_fence_start
+                                            && line_indent.contains('\t')
+                                        {
+                                            line_indent = " "
+                                                .repeat(indent_columns_from(&line_indent, start));
+                                        }
                                         let (kept, budget) = strip_indent_columns_budget(
                                             &line_indent,
                                             base_indent_cols,
