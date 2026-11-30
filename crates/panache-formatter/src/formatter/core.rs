@@ -2,12 +2,13 @@ use super::FormatContext;
 use crate::config::{Config, Flavor, HorizontalRuleStyle, SmartPunctuation, WrapMode};
 use crate::directives::DirectiveTracker;
 use crate::syntax::{
-    AstNode, Definition, ExampleListMarker, ListItem, SyntaxKind, SyntaxNode, TomlMetadata,
+    AstNode, Definition, ExampleListMarker, ListItem, ReferenceDefinition, SyntaxKind, SyntaxNode,
+    TomlMetadata,
 };
+use panache_parser::normalize_reference_label;
 use panache_parser::parser::blocks::definition_lists::try_parse_definition_marker;
 use panache_parser::parser::blocks::headings::try_parse_atx_heading;
 use panache_parser::parser::blocks::horizontal_rules::try_parse_horizontal_rule;
-use panache_parser::parser::inlines::refdef_map::collect_refdef_labels_with_options;
 use panache_parser::parser::utils::attributes::{AttrComponent, attribute_content_spans};
 use rowan::NodeOrToken;
 
@@ -67,10 +68,14 @@ impl Formatter {
     }
     pub fn format(mut self, node: &SyntaxNode) -> String {
         let root = node.ancestors().last().unwrap_or_else(|| node.clone());
-        self.config.refdef_labels = Some(collect_refdef_labels_with_options(
-            &root.text().to_string(),
-            &self.config.parser_options(),
-        ));
+        if self.config.parser_extensions.reference_links {
+            let labels = root
+                .descendants()
+                .filter_map(ReferenceDefinition::cast)
+                .map(|definition| normalize_reference_label(&definition.label()))
+                .collect();
+            self.config.refdef_labels = Some(std::sync::Arc::new(labels));
+        }
         self.config.punctuation =
             std::sync::Arc::new(super::smart::smart_text_map(node, &self.config));
         self.format_node_sync(node, 0);

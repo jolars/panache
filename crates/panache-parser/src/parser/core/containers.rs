@@ -9,10 +9,7 @@ use std::{borrow::Cow, cell::RefCell, ops::Range};
 
 use rowan::GreenNodeBuilder;
 
-use super::super::block_dispatcher::{
-    SvelteBlockInfo, emit_admonition_marker_line, emit_div_fence_close_with_prefix,
-    emit_div_fence_open, emit_reference_definition_spans,
-};
+use super::super::blocks::admonitions::emit_admonition_marker_line;
 use super::super::blocks::admonitions::{AdmonitionOpen, try_parse_admonition_open};
 use super::super::blocks::blockquotes::{
     emit_alert_header, emit_one_blockquote_marker, emit_one_line_prefix_marker,
@@ -32,6 +29,7 @@ use super::super::blocks::definition_lists::{
 use super::super::blocks::fenced_divs::{
     DivFenceInfo, is_div_closing_fence, try_parse_div_fence_open,
 };
+use super::super::blocks::fenced_divs::{emit_div_fence_close_with_prefix, emit_div_fence_open};
 use super::super::blocks::headings::{
     emit_atx_heading, emit_setext_underline, prepare_jupyter_heading, try_parse_atx_heading,
     try_parse_setext_heading,
@@ -50,9 +48,9 @@ use super::super::blocks::indented_code::{
 use super::super::blocks::jupyter::LookaheadCache;
 use super::super::blocks::line_blocks::{PreparedLineBlock, try_parse_line_block_start};
 use super::super::blocks::lists::{
-    ListItemEmissionInput, ListMarker, ListMarkerMatch, OpenListHint, OrderedMarker,
-    emit_list_item_with_checkbox, is_task_checkbox, list_item_content_col, marker_start_number,
-    markers_match, try_parse_list_marker,
+    ListMarker, ListMarkerMatch, OpenListHint, OrderedMarker, emit_list_item_with_checkbox,
+    is_task_checkbox, list_item_content_col, marker_start_number, markers_match,
+    try_parse_list_marker,
 };
 use super::super::blocks::myst_directives::{
     DirectiveCloser, DirectiveOpen, PreparedDirective, emit_directive_close,
@@ -60,9 +58,11 @@ use super::super::blocks::myst_directives::{
 };
 use super::super::blocks::myst_targets::Leaf as MystLeaf;
 use super::super::blocks::raw_blocks::{self, emit_raw_tex_block};
+use super::super::blocks::reference_links::emit_reference_definition_spans;
 use super::super::blocks::reference_links::{
     emit_footnote_marker, line_is_mmd_link_attribute_continuation,
 };
+use super::super::blocks::svelte::SvelteBlockInfo;
 use super::super::blocks::tables::{
     DashTableKind, PreparedDashTable, PreparedGridTable, PreparedPipeTable, is_table_caption_start,
     prepare_dash_table_at, prepare_grid_table, prepare_pipe_table, try_parse_pipe_separator,
@@ -77,8 +77,8 @@ use super::super::utils::container_stack::{
     FOOTNOTE_INDENT_COLUMNS, OpenDisplayMath, byte_index_at_column, gobbled_indent_prefix_len,
     leading_indent, leading_indent_from,
 };
+use super::super::utils::graft::graft_node;
 use super::super::utils::helpers::{is_blank_line, strip_newline};
-use super::super::utils::list_item_buffer::graft_node;
 use super::super::utils::marker_utils::{count_blockquote_markers, try_parse_blockquote_marker};
 use super::super::utils::text_buffer::ParagraphBuffer;
 use super::{
@@ -88,8 +88,6 @@ use super::{
 };
 use crate::options::{Dialect, Flavor, ParserOptions};
 use crate::syntax::SyntaxKind as K;
-
-type UnsupportedLine<'a> = (&'a str, &'static str);
 
 pub(super) enum Event<'a> {
     Open(K),
@@ -223,9 +221,9 @@ enum Frame {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DivSource {
     Ordinary,
-    // The incumbent reparses the list buffer and restores prefixes at tokens.
+    // Restore continuation prefixes at token boundaries.
     BufferedListItem,
-    // A blank after the item marker makes the incumbent open the div directly.
+    // A blank after the item marker lets the div open directly.
     ListItem,
 }
 
@@ -790,9 +788,9 @@ pub(super) fn plan<'a>(
     jupyter_lines: &RefCell<LookaheadCache>,
     scope: Scope,
     html_probe: html::ContinuationProbe,
-) -> Result<(usize, Vec<Event<'a>>), UnsupportedLine<'a>> {
+) -> Option<(usize, Vec<Event<'a>>)> {
     if lines.is_empty() {
-        return Ok((0, Vec::new()));
+        return None;
     }
     let outer_div_indent = scope.outer_div_indent;
     let html_closer = scope
@@ -1187,8 +1185,8 @@ pub(super) fn plan<'a>(
                                 && markers_match(first, &next.marker, options.dialect)
                                 && next_indent < *column
                             {
-                                // The incumbent keeps a blank in an ordered
-                                // sublist when the next marker also matches
+                                // Keep the blank in an ordered sublist
+                                // when the next marker also matches
                                 // that list within its indentation tolerance.
                                 depth += if matches!(
                                     planner.frames.get(depth + 2),
@@ -2457,8 +2455,7 @@ pub(super) fn plan<'a>(
             planner
                 .events
                 .push(Event::OpenAdmonition(indent, remaining, open));
-            // The incumbent advances the list indentation before dispatch
-            // but counts those columns toward the four-column body indent.
+            // Count list indentation toward the four-column body indent.
             planner.frames.push(Frame::Admonition {
                 column: 4usize.saturating_sub(list_columns),
             });
@@ -2467,7 +2464,7 @@ pub(super) fn plan<'a>(
         }
 
         if planner.frames.is_empty() {
-            return Err((remaining, "container opener"));
+            return None;
         }
         let quote_inside_list = commonmark
             && matches!(planner.frames.last(), Some(Frame::Quote(_)))
@@ -2522,7 +2519,7 @@ pub(super) fn plan<'a>(
                     || quote_tail(lines[pos - 1], quote_depth).is_some_and(is_blank_line));
             if let Some(kind) = html::detect(html_content, after_blank)
                 && (!note_opener
-                    || !super::super::block_dispatcher::html_block_cannot_interrupt(
+                    || !super::super::blocks::html_blocks::html_block_cannot_interrupt(
                         &kind,
                         html_content,
                         true,
@@ -2603,8 +2600,7 @@ pub(super) fn plan<'a>(
                         probe.limit(fusion),
                         (!owns_indent).then_some(html_content),
                     )
-                }
-                .map_err(|error| (html_content, error.construct))?;
+                };
                 if let Some(block) = block {
                     let interrupted = !planner.paragraph.is_empty();
                     if interrupted {
@@ -4009,7 +4005,7 @@ pub(super) fn plan<'a>(
         pos += 1;
     }
     planner.close_to(0);
-    Ok((pos, planner.events))
+    Some((pos, planner.events))
 }
 
 pub(super) fn emit(
@@ -4019,7 +4015,7 @@ pub(super) fn emit(
     start: usize,
     diagnostics: &Diagnostics,
     options: &ParserOptions,
-) -> Result<(), super::Unsupported> {
+) {
     for event in events {
         match event {
             Event::Open(kind) => builder.start_node(kind.into()),
@@ -4032,21 +4028,7 @@ pub(super) fn emit(
                 emit_alert_header(builder, header, newline, indent, marker_len);
             }
             Event::Item(line, marker, claim_task_checkbox) => {
-                let (indent_cols, indent_bytes) = leading_indent(line);
-                emit_list_item_with_checkbox(
-                    builder,
-                    &ListItemEmissionInput {
-                        content: line,
-                        marker_len: marker.marker_len,
-                        spaces_after_cols: marker.spaces_after_cols,
-                        spaces_after_bytes: marker.spaces_after_bytes,
-                        indent_cols,
-                        indent_bytes,
-                        virtual_marker_space: marker.virtual_marker_space,
-                    },
-                    options,
-                    claim_task_checkbox,
-                );
+                emit_list_item_with_checkbox(builder, line, &marker, claim_task_checkbox);
             }
             Event::Paragraph(kind, buffer, suppress_footnote_refs, markers_at_tokens) => {
                 builder.start_node(kind.into());
@@ -4070,7 +4052,7 @@ pub(super) fn emit(
             Event::Fence(range, fence, prefix, first, closed) => {
                 let window =
                     StrippedLines::new(&lines[..start + range.end], start + range.start, &prefix);
-                // The incumbent's direct list-marker path emits ordinary code.
+                // Fences on the list marker line emit ordinary code.
                 if first.is_none() && options.extensions.tex_math_gfm && is_gfm_math_fence(&fence) {
                     emit_planned_fenced_math_block(
                         builder,
@@ -4304,9 +4286,8 @@ pub(super) fn emit(
                 };
                 emit_raw_tex_block(builder, &window, start + range.end);
             }
-            Event::PandocHtml(block) => block.emit(builder, options)?,
+            Event::PandocHtml(block) => block.emit(builder, options),
             Event::Html(block) => block.emit(builder),
         }
     }
-    Ok(())
 }

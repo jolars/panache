@@ -1,40 +1,20 @@
-#![cfg(feature = "experimental-block-parser")]
-
 use panache_parser::parser::{
-    Edit, Parser, ReparseStrategy, experimental_block, parse_with_errors,
-    parse_with_refdefs_and_errors,
+    Edit, Parser, ReparseStrategy, parse_and_collect_refdefs, parse_with_errors,
+    parse_with_refdefs_and_errors, reparse, reparse_with_cost_guards,
 };
 use panache_parser::syntax::SyntaxKind as K;
 use panache_parser::{Dialect, Flavor, ParserOptions, SyntaxNode};
 
 fn check(input: &str, options: &ParserOptions) -> SyntaxNode {
-    let (actual, actual_errors, labels) =
-        experimental_block::try_parse_and_collect_refdefs(input, options)
-            .unwrap_or_else(|error| panic!("{input}\n{error:?}"));
-    let (expected, errors) = parse_with_refdefs_and_errors(input, Some(options.clone()), labels);
-    assert_eq!(actual.to_string(), input, "expected {expected:#?}");
-    assert_eq!(
-        actual.green(),
-        expected.green(),
-        "{input}\nactual {actual:#?}\nexpected {expected:#?}"
-    );
-    assert_eq!(actual_errors, errors);
-    actual
+    let tree = Parser::new(input, options).parse();
+    assert_eq!(tree.text(), input);
+    tree
 }
 
 fn check_fragment(input: &str, options: &ParserOptions) -> SyntaxNode {
-    let (expected, errors) = Parser::new_fragment(input, options).parse_with_errors();
-    let (actual, actual_errors) =
-        experimental_block::try_parse_fragment_with_errors(input, options)
-            .unwrap_or_else(|error| panic!("{input}\n{error:?}"));
-    assert_eq!(actual.to_string(), input);
-    assert_eq!(
-        actual.green(),
-        expected.green(),
-        "{input}\nactual {actual:#?}\nexpected {expected:#?}"
-    );
-    assert_eq!(actual_errors, errors);
-    actual
+    let tree = Parser::new_fragment(input, options).parse();
+    assert_eq!(tree.text(), input);
+    tree
 }
 
 #[test]
@@ -71,8 +51,7 @@ fn pandoc_pipe_table_keeps_nested_and_lazy_markers_as_rows() {
 #[test]
 fn pandoc_marker_shaped_delimiter_in_a_twice_quoted_list_item() {
     let input = "- > > - a | b\n  > >   - | -\n";
-    let (tree, errors) =
-        experimental_block::try_parse_with_errors(input, &ParserOptions::default()).unwrap();
+    let (tree, errors) = Parser::new(input, &ParserOptions::default()).parse_with_errors();
     assert_eq!(tree.to_string(), input);
     assert!(errors.is_empty());
     let table = tree
@@ -101,7 +80,7 @@ fn gfm_table_delimiter_does_not_preempt_a_nested_list_marker() {
 fn pandoc_list_item_html_closer_obeys_the_table_run_boundary() {
     let input = "- <div>\n\n  col1  col2\n  ----- -----\n  a     b\n  </div>\n  after\n";
     let options = ParserOptions::for_flavor(Flavor::Pandoc);
-    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (tree, errors) = Parser::new(input, &options).parse_with_errors();
     assert_eq!(tree.to_string(), input);
     assert!(errors.is_empty());
     let table = tree
@@ -111,7 +90,7 @@ fn pandoc_list_item_html_closer_obeys_the_table_run_boundary() {
     assert!(table.text().to_string().ends_with("  </div>\n  after\n"));
 
     let input = format!("{input}- next\n");
-    let (tree, errors) = experimental_block::try_parse_with_errors(&input, &options).unwrap();
+    let (tree, errors) = Parser::new(&input, &options).parse_with_errors();
     assert_eq!(tree.to_string(), input);
     assert!(errors.is_empty());
     assert!(
@@ -255,13 +234,13 @@ fn planned_list_definition_leaves_supplied_reference_labels_intact() {
     let input = "- [local]: /url\n\n[omitted][local].\n";
     let mut options = ParserOptions::for_flavor(Flavor::Quarto);
     options.dialect = Dialect::CommonMark;
-    let (uncached, _) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (uncached, _) = Parser::new(input, &options).parse_with_errors();
     assert_eq!(paragraph_links(&uncached), ["[omitted][local]"]);
 
     options.refdef_labels = Some(Default::default());
     for (tree, errors) in [
-        experimental_block::try_parse_with_errors(input, &options).unwrap(),
-        experimental_block::try_parse_fragment_with_errors(input, &options).unwrap(),
+        Parser::new(input, &options).parse_with_errors(),
+        Parser::new_fragment(input, &options).parse_with_errors(),
     ] {
         assert_eq!(tree.to_string(), input);
         assert!(errors.is_empty());
@@ -287,9 +266,8 @@ fn mixed_options_splice_fragments_with_cached_reference_labels() {
         insert: "Revised [text][remote].".into(),
     };
     let updated = edit.apply(&input);
-    let result =
-        experimental_block::reparse(&old.green().to_owned(), &[], &edit, &updated, &options)
-            .expect("expected a fragment splice");
+    let result = reparse(&old.green().to_owned(), &[], &edit, &updated, &options)
+        .expect("expected a fragment splice");
     assert_eq!(result.strategy, ReparseStrategy::Region);
     let tree = SyntaxNode::new_root(result.green);
     assert_eq!(tree.green(), check(&updated, &options).green());
@@ -305,17 +283,16 @@ fn distant_edit_preserves_an_uncached_list_reference() {
         "- [local]: /url\n\n[kept][local].\n\n{}Original text.\n",
         "Unrelated paragraph.\n\n".repeat(40),
     );
-    let (old, errors) = experimental_block::try_parse_with_errors(&input, &options).unwrap();
+    let (old, errors) = Parser::new(&input, &options).parse_with_errors();
     let start = input.find("Original text.").unwrap();
     let edit = Edit {
         range: start..start + "Original text.".len(),
         insert: "Revised *text*.".into(),
     };
     let updated = edit.apply(&input);
-    let expected = experimental_block::try_parse_with_errors(&updated, &options).unwrap();
-    let result =
-        experimental_block::reparse(&old.green().to_owned(), &errors, &edit, &updated, &options)
-            .expect("a distant edit should reuse the list reference");
+    let expected = Parser::new(&updated, &options).parse_with_errors();
+    let result = reparse(&old.green().to_owned(), &errors, &edit, &updated, &options)
+        .expect("a distant edit should reuse the list reference");
     let tree = SyntaxNode::new_root(result.green);
     assert_eq!(tree.green(), expected.0.green());
     assert_eq!(result.errors, expected.1);
@@ -394,7 +371,7 @@ fn pandoc_and_rmarkdown_use_their_own_chunk_and_yaml_defaults() {
             tree.children().any(|node| node.kind() == K::CODE_BLOCK),
             executable
         );
-        let (_, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+        let (_, errors) = Parser::new(input, &options).parse_with_errors();
         assert_eq!(errors.len(), if executable { 2 } else { 0 });
 
         let tree = check("% Title\n% Author\n\nProse.\n", &options);
@@ -487,7 +464,7 @@ fn pandoc_bare_backtick_closers_match_pandoc_native() {
     let expected = include_str!(
         "fixtures/pandoc-conformance/corpus/0618-block-bare-backtick-closes-inline/expected.native"
     );
-    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (tree, errors) = Parser::new(input, &options).parse_with_errors();
     assert_eq!(tree.to_string(), input);
     assert!(errors.is_empty());
     assert_eq!(
@@ -549,8 +526,7 @@ fn edits_replan_a_fence_that_becomes_inline_code() {
         "Independent paragraph.\n\n".repeat(60)
     );
     let offset = input.find("```r").unwrap();
-    let (mut tree, mut errors) =
-        experimental_block::try_parse_with_errors(&input, &options).unwrap();
+    let (mut tree, mut errors) = Parser::new(&input, &options).parse_with_errors();
 
     for (remove, insert, kind) in [
         ("", "Edited prose ", K::INLINE_CODE),
@@ -561,12 +537,10 @@ fn edits_replan_a_fence_that_becomes_inline_code() {
             insert: insert.into(),
         };
         input = edit.apply(&input);
-        let (fresh, fresh_errors) =
-            experimental_block::try_parse_with_errors(&input, &options).unwrap();
-        let result =
-            experimental_block::reparse(&tree.green().to_owned(), &errors, &edit, &input, &options);
+        let (fresh, fresh_errors) = Parser::new(&input, &options).parse_with_errors();
+        let result = reparse(&tree.green().to_owned(), &errors, &edit, &input, &options);
         (tree, errors) = result.map_or_else(
-            || experimental_block::try_parse_with_errors(&input, &options).unwrap(),
+            || Parser::new(&input, &options).parse_with_errors(),
             |result| (SyntaxNode::new_root(result.green), result.errors),
         );
         assert_eq!(tree.green(), fresh.green());
@@ -657,9 +631,8 @@ fn structural_reparse_reuses_both_sides_across_edits() {
                 insert: after.into(),
             };
             text = edit.apply(&text);
-            let result =
-                experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &text, &options)
-                    .expect("expected a structural splice");
+            let result = reparse(&tree.green().to_owned(), &[], &edit, &text, &options)
+                .expect("expected a structural splice");
             assert_eq!(result.strategy, ReparseStrategy::Region);
             let updated = SyntaxNode::new_root(result.green);
             assert_eq!(updated.green(), check(&text, &options).green());
@@ -687,116 +660,12 @@ fn reference_definition_change_declines_splice_and_updates_links() {
         insert: "renamed".into(),
     };
     let updated = edit.apply(text);
-    assert!(
-        experimental_block::reparse(&old.green().to_owned(), &[], &edit, &updated, &options)
-            .is_none()
-    );
+    assert!(reparse(&old.green().to_owned(), &[], &edit, &updated, &options).is_none());
     let new = check(&updated, &options);
     assert_ne!(
         old.first_child().unwrap().green(),
         new.first_child().unwrap().green()
     );
-}
-
-#[test]
-fn window_strategies_parse_with_the_experimental_engine() {
-    let options = ParserOptions::for_flavor(Flavor::Quarto);
-    for (text, needle, expected) in [
-        (
-            "para one\n\npara two\n\npara three\n\npara four\n\npara five\n",
-            "five",
-            ReparseStrategy::SuffixWindow,
-        ),
-        (
-            "# Intro\n\nalpha\n\n# Middle\n\nbeta section\n\n# End\n\nomega\n",
-            "section",
-            ReparseStrategy::SectionWindow,
-        ),
-    ] {
-        let base = check(text, &options);
-        let offset = text.find(needle).unwrap();
-        let edit = Edit {
-            range: offset..offset + needle.len(),
-            insert: needle.to_ascii_uppercase(),
-        };
-        let updated = edit.apply(text);
-        let (parsed, scanned) = experimental_block::measure_fragment_work(
-            &base.green().to_owned(),
-            &[],
-            &edit,
-            &updated,
-            &options,
-            true,
-        );
-        let parsed = parsed.unwrap();
-        assert_eq!(parsed.strategy, expected);
-        assert!((1..updated.len()).contains(&scanned));
-        let (_, baseline_bytes) = experimental_block::measure_fragment_work(
-            &base.green().to_owned(),
-            &[],
-            &edit,
-            &updated,
-            &options,
-            false,
-        );
-        assert_eq!(scanned, baseline_bytes);
-        assert_eq!(&*parsed.green, check(&updated, &options).green());
-    }
-}
-
-#[test]
-fn local_splices_bound_fragment_work_and_global_edits_decline_before_parsing() {
-    let options = ParserOptions::for_flavor(Flavor::Quarto);
-    let text = format!(
-        "# Title\n\nOriginal local prose.\n\n{}[label]: /old\n",
-        "Unaffected prose.\n\n".repeat(100),
-    );
-    let base = check(&text, &options);
-    let previous = base.green().to_owned();
-    for (needle, replacement, expected) in [
-        ("local", "nearby", Some(ReparseStrategy::Token)),
-        (
-            "Original local prose.",
-            "Revised *prose*.",
-            Some(ReparseStrategy::Region),
-        ),
-        ("/old", "/new", None),
-    ] {
-        let start = text.find(needle).unwrap();
-        let edit = Edit {
-            range: start..start + needle.len(),
-            insert: replacement.into(),
-        };
-        let updated = edit.apply(&text);
-        let (result, bytes) = experimental_block::measure_fragment_work(
-            &previous,
-            &[],
-            &edit,
-            &updated,
-            &options,
-            true,
-        );
-        assert_eq!(result.as_ref().map(|result| result.strategy), expected);
-        let (_, baseline_bytes) = experimental_block::measure_fragment_work(
-            &previous,
-            &[],
-            &edit,
-            &updated,
-            &options,
-            false,
-        );
-        assert_eq!(bytes, baseline_bytes);
-        if let Some(result) = result {
-            assert_eq!(&*result.green, check(&updated, &options).green());
-            match result.strategy {
-                ReparseStrategy::Token => assert_eq!(bytes, 0),
-                ReparseStrategy::Region => assert!((1..updated.len() / 4).contains(&bytes)),
-                strategy => panic!("unexpected strategy {strategy:?}"),
-            }
-        } else {
-            assert_eq!(bytes, 0);
-        }
-    }
 }
 
 #[test]
@@ -806,7 +675,7 @@ fn chained_hashpipe_edits_shift_remove_and_restore_diagnostics() {
         "Intro paragraph.\n\n```{{r}}\n#| label: [\nprint(1)\n```\n\n{}",
         "Unchanged prose.\n\n".repeat(60),
     );
-    let (tree, mut errors) = experimental_block::try_parse_with_errors(&text, &options).unwrap();
+    let (tree, mut errors) = Parser::new(&text, &options).parse_with_errors();
     let mut green = tree.green().to_owned();
     assert_eq!(errors.len(), 1);
     for (before, after, error_count) in [
@@ -820,10 +689,9 @@ fn chained_hashpipe_edits_shift_remove_and_restore_diagnostics() {
             insert: after.into(),
         };
         text = edit.apply(&text);
-        let result = experimental_block::reparse(&green, &errors, &edit, &text, &options)
+        let result = reparse(&green, &errors, &edit, &text, &options)
             .expect("expected to splice a local edit");
-        let (full, full_errors) =
-            experimental_block::try_parse_with_errors(&text, &options).unwrap();
+        let (full, full_errors) = Parser::new(&text, &options).parse_with_errors();
         assert_eq!(&*result.green, full.green());
         assert_eq!(result.errors.len(), error_count);
         assert_eq!(result.errors, full_errors);
@@ -866,9 +734,8 @@ fn mixed_container_region_edits_match_full_parse() {
             insert: new.into(),
         };
         text = edit.apply(&text);
-        let result =
-            experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &text, &options)
-                .expect("expected a mixed-container splice");
+        let result = reparse(&tree.green().to_owned(), &[], &edit, &text, &options)
+            .expect("expected a mixed-container splice");
         assert_eq!(result.strategy, ReparseStrategy::Region);
         let updated = SyntaxNode::new_root(result.green);
         assert_eq!(updated.green(), check(&text, &options).green());
@@ -886,9 +753,8 @@ fn mixed_container_region_edits_match_full_parse() {
         insert: "<div>".into(),
     };
     let updated = edit.apply(&text);
-    let result =
-        experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
-            .expect("expected a mixed-container splice for the HTML edit");
+    let result = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
+        .expect("expected a mixed-container splice for the HTML edit");
     assert_eq!(
         SyntaxNode::new_root(result.green).green(),
         check(&updated, &options).green()
@@ -1048,7 +914,7 @@ fn commonmark_html_in_quote_inside_list() {
 fn commonmark_fence_interrupting_a_quote_inside_a_list_keeps_its_prefix_once() {
     let options = ParserOptions::for_flavor(Flavor::CommonMark);
     let input = "- > a\n  > ```\n  > code\n  > ```\n";
-    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (tree, errors) = Parser::new(input, &options).parse_with_errors();
     assert_eq!(tree.to_string(), input);
     assert!(errors.is_empty());
     assert!(
@@ -1084,7 +950,7 @@ fn commonmark_multiline_reference_stays_inside_its_list_item() {
     let options = ParserOptions::for_flavor(Flavor::CommonMark);
     check("- a\n\n  [ref]:\n  /url\n- next\n", &options);
     let input = "- a\n\n  [ref]:\n/url\n";
-    let (tree, _) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (tree, _) = Parser::new(input, &options).parse_with_errors();
     assert_eq!(tree.to_string(), input);
     assert!(
         !tree
@@ -1113,7 +979,7 @@ fn commonmark_nested_quote_marker_respects_paragraph_precedence() {
         ("*", K::PARAGRAPH),
     ] {
         let input = format!("- > a\n  > {underline}\n");
-        let (tree, errors) = experimental_block::try_parse_with_errors(&input, &options).unwrap();
+        let (tree, errors) = Parser::new(&input, &options).parse_with_errors();
         assert_eq!(tree.to_string(), input);
         assert!(errors.is_empty());
         let quote = tree
@@ -1150,7 +1016,7 @@ fn commonmark_indented_code_in_alternating_list_and_quote_frames() {
             "      code\n>   >\n>   >       more\n",
         ),
     ] {
-        let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+        let (tree, errors) = Parser::new(input, &options).parse_with_errors();
         assert_eq!(tree.to_string(), input);
         assert!(errors.is_empty());
         let code: Vec<_> = tree
@@ -1174,9 +1040,8 @@ fn commonmark_fence_in_alternating_list_and_quote_frames() {
     let options = ParserOptions::for_flavor(Flavor::CommonMark);
     check("- > - ```\n  >   body\n  >   ```\n", &options);
 
-    // The incumbent loses a fence byte in this order of containers.
     let input = "> - > ```\n>   > body\n>   > ```\n";
-    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (tree, errors) = Parser::new(input, &options).parse_with_errors();
     assert_eq!(tree.to_string(), input);
     assert!(errors.is_empty());
     let code = tree
@@ -1211,7 +1076,7 @@ fn edits_open_and_close_quarto_fences_in_alternating_containers() {
     );
     let open = input.find("``").unwrap();
     let close = input.rfind("``").unwrap() + 1;
-    let (tree, mut errors) = experimental_block::try_parse_with_errors(&input, &options).unwrap();
+    let (tree, mut errors) = Parser::new(&input, &options).parse_with_errors();
     let mut green = tree.green().to_owned();
     for (offset, delete, insert, closed) in [
         (open, 0, "`", false),
@@ -1223,9 +1088,8 @@ fn edits_open_and_close_quarto_fences_in_alternating_containers() {
             insert: insert.into(),
         };
         input = edit.apply(&input);
-        let result = experimental_block::reparse(&green, &errors, &edit, &input, &options);
-        let (fresh, fresh_errors) =
-            experimental_block::try_parse_with_errors(&input, &options).unwrap();
+        let result = reparse(&green, &errors, &edit, &input, &options);
+        let (fresh, fresh_errors) = Parser::new(&input, &options).parse_with_errors();
         let result = result.expect("the surrounding paragraphs allow incremental reuse");
         assert_eq!(result.green, fresh.green().to_owned());
         assert_eq!(result.errors, fresh_errors);
@@ -1412,9 +1276,7 @@ fn quarto_chained_container_edits_preserve_cst() {
         };
         text = edit.apply(&text);
         let expected = check(&text, &options);
-        if let Some(result) =
-            experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &text, &options)
-        {
+        if let Some(result) = reparse(&tree.green().to_owned(), &[], &edit, &text, &options) {
             let updated = SyntaxNode::new_root(result.green);
             assert_eq!(updated.green(), expected.green());
             assert!(result.errors.is_empty());
@@ -1601,8 +1463,7 @@ fn quarto_chained_body_edits_preserve_cst() {
         };
         text = edit.apply(&text);
         let expected = check(&text, &options);
-        let attempt =
-            experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &text, &options);
+        let attempt = reparse(&tree.green().to_owned(), &[], &edit, &text, &options);
         if old == "[^note]" {
             assert!(attempt.is_none());
         } else {
@@ -1849,9 +1710,8 @@ fn grid_table_cell_edit_preserves_cst() {
     };
     let updated = edit.apply(&input);
     let expected = check(&updated, &options);
-    let result =
-        experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
-            .expect("grid table cell edit can be spliced");
+    let result = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
+        .expect("grid table cell edit can be spliced");
     assert_eq!(result.green, expected.green().to_owned());
     assert!(result.errors.is_empty());
 }
@@ -2075,9 +1935,8 @@ fn dash_table_edits_preserve_cst() {
                 insert: new.into(),
             };
             input = edit.apply(&input);
-            let result =
-                experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &input, &options)
-                    .expect("table cell edit can be spliced");
+            let result = reparse(&tree.green().to_owned(), &[], &edit, &input, &options)
+                .expect("table cell edit can be spliced");
             let expected = check(&input, &options);
             assert_eq!(result.green, expected.green().to_owned());
             assert!(result.errors.is_empty());
@@ -2248,14 +2107,8 @@ fn dash_table_review_container_regressions() {
 
     let unicode = "* --- ---\n  A\n  abcé\n  --- ---\n";
     assert_eq!(
-        parse_with_errors(unicode, Some(options.clone()))
-            .0
-            .to_string(),
-        unicode
-    );
-    assert_eq!(
-        experimental_block::try_parse_with_errors(unicode, &options)
-            .unwrap()
+        Parser::new(unicode, &options)
+            .parse_with_errors()
             .0
             .to_string(),
         unicode
@@ -2299,8 +2152,7 @@ fn dash_table_review_incremental_regressions() {
         let updated = edit.apply(&input);
         let full = check(&updated, &options);
         assert!(full.descendants().any(|node| node.kind() == kind));
-        let reparsed =
-            experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &updated, &options);
+        let reparsed = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options);
         if let Some(reparsed) = reparsed {
             assert_eq!(reparsed.green, full.green().to_owned());
             assert!(reparsed.errors.is_empty());
@@ -2382,14 +2234,12 @@ fn pandoc_html_subparses_keep_enclosing_labels() {
         Some(Arc::new(["cached".into()].into())),
     ] {
         options.refdef_labels = labels;
-        let mut trees = vec![experimental_block::try_parse_fragment_with_errors(
-            input, &options,
-        )];
+        let mut trees = vec![Parser::new_fragment(input, &options).parse_with_errors()];
         if options.refdef_labels.is_some() {
-            trees.push(experimental_block::try_parse_with_errors(input, &options));
+            trees.push(Parser::new(input, &options).parse_with_errors());
         }
         for parsed in trees {
-            let (tree, errors) = parsed.unwrap();
+            let (tree, errors) = parsed;
             assert!(errors.is_empty());
             assert_eq!(tree.text(), input);
             let links: Vec<_> = tree
@@ -2488,7 +2338,7 @@ fn pandoc_html_probe_limits_fusion_to_its_first_line() {
         "Outside.\n",
     );
     let options = ParserOptions::for_flavor(Flavor::Quarto);
-    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (tree, errors) = Parser::new(input, &options).parse_with_errors();
     assert!(errors.is_empty());
     assert_eq!(tree.text(), input);
     let div = tree
@@ -2553,8 +2403,7 @@ fn quarto_html_edits_preserve_cst() {
         };
         input = edit.apply(&input);
         let expected = check(&input, &options);
-        let result =
-            experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &input, &options);
+        let result = reparse(&tree.green().to_owned(), &[], &edit, &input, &options);
         if before == "Body text here." {
             assert!(
                 result.is_some(),
@@ -2589,10 +2438,7 @@ fn quarto_html_edits_can_pair_across_a_reparse_region() {
         let updated = edit.apply(&input);
         let expected = check(&updated, &options);
         assert!(expected.descendants().any(|node| node.kind() == kind));
-        assert!(
-            experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
-                .is_none()
-        );
+        assert!(reparse(&tree.green().to_owned(), &[], &edit, &updated, &options).is_none());
     }
 }
 
@@ -2620,13 +2466,8 @@ fn quarto_html_review_container_regressions() {
     }
 
     let input = "- >\n  > <!--a--><!--b--> tail\n  > next\n";
-    let trees = [
-        parse_with_errors(input, Some(options.clone())).0,
-        experimental_block::try_parse_with_errors(input, &options)
-            .unwrap()
-            .0,
-    ];
-    for tree in trees {
+    {
+        let tree = check(input, &options);
         assert_eq!(tree.to_string(), input);
         assert_eq!(
             tree.descendants()
@@ -2640,7 +2481,7 @@ fn quarto_html_review_container_regressions() {
     }
 
     let input = "Term\n\n:   > a\n    > <div\n    > id=x>\n    > </div>\n";
-    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (tree, errors) = Parser::new(input, &options).parse_with_errors();
     assert!(errors.is_empty());
     assert_eq!(tree.to_string(), input);
     assert!(
@@ -2698,10 +2539,7 @@ fn quarto_html_reparse_reuses_only_independent_prose() {
             .descendants()
             .any(|node| node.kind() == K::HTML_BLOCK_DIV)
     );
-    assert!(
-        experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
-            .is_none()
-    );
+    assert!(reparse(&tree.green().to_owned(), &[], &edit, &updated, &options).is_none());
 
     let input = format!(
         "<div>closed</div>\n\n{}A person cant finish yet.\n",
@@ -2714,9 +2552,8 @@ fn quarto_html_reparse_reuses_only_independent_prose() {
         insert: "'".into(),
     };
     let updated = edit.apply(&input);
-    let result =
-        experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
-            .expect("a closed tag cannot block token reuse in distant prose");
+    let result = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
+        .expect("a closed tag cannot block token reuse in distant prose");
     assert_eq!(result.strategy, ReparseStrategy::Token);
     assert_eq!(result.green, check(&updated, &options).green().to_owned());
 }
@@ -2734,12 +2571,8 @@ fn quarto_html_preserves_list_and_quote_boundaries() {
     let expected = include_str!(
         "fixtures/pandoc-conformance/corpus/0616-block-html-before-sibling-fenced-div/expected.native"
     );
-    for tree in [
-        parse_with_errors(input, Some(options.clone())).0,
-        experimental_block::try_parse_with_errors(input, &options)
-            .unwrap()
-            .0,
-    ] {
+    {
+        let tree = check(input, &options);
         assert_eq!(tree.to_string(), input);
         assert_eq!(
             normalize_native(&to_pandoc_ast_with_options(&tree, &options)),
@@ -2754,9 +2587,7 @@ fn quarto_html_preserves_list_and_quote_boundaries() {
     }
 
     let input = "> - item\n  <div>body</div>\n";
-    let tree = experimental_block::try_parse_with_errors(input, &options)
-        .unwrap()
-        .0;
+    let tree = Parser::new(input, &options).parse_with_errors().0;
     assert_eq!(tree.to_string(), input);
     assert!(
         tree.descendants()
@@ -2767,9 +2598,7 @@ fn quarto_html_preserves_list_and_quote_boundaries() {
         ("- <div>x</div>\nnext\n", K::LIST_ITEM),
         ("> <div>x</div>\nnext\n", K::BLOCK_QUOTE),
     ] {
-        let tree = experimental_block::try_parse_with_errors(input, &options)
-            .unwrap()
-            .0;
+        let tree = Parser::new(input, &options).parse_with_errors().0;
         assert_eq!(tree.to_string(), input);
         let container = tree
             .descendants()
@@ -2788,9 +2617,7 @@ fn quarto_html_task_item_keeps_matched_tags_together() {
     };
     let options = ParserOptions::for_flavor(Flavor::Quarto);
     let input = "- [ ] <div>\n  **bold**\n  </div>\n";
-    let tree = experimental_block::try_parse_with_errors(input, &options)
-        .unwrap()
-        .0;
+    let tree = Parser::new(input, &options).parse_with_errors().0;
     assert_eq!(tree.to_string(), input);
     assert_eq!(
         normalize_native(&to_pandoc_ast_with_options(&tree, &options)),
@@ -2850,9 +2677,8 @@ fn quarto_html_looking_code_preserves_distant_token_reuse() {
         insert: "'".into(),
     };
     let updated = edit.apply(&input);
-    let result =
-        experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
-            .expect("HTML-looking code leaves the distant prose edit eligible for reuse");
+    let result = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
+        .expect("HTML-looking code leaves the distant prose edit eligible for reuse");
     assert_eq!(result.strategy, ReparseStrategy::Token);
     assert_eq!(result.green, check(&updated, &options).green().to_owned());
 }
@@ -2877,12 +2703,8 @@ fn quarto_html_comment_keeps_structural_tails_across_blank_lines() {
     }
 
     let input = "> <!-- note -->```text\n> line\n>";
-    for tree in [
-        parse_with_errors(input, Some(options.clone())).0,
-        experimental_block::try_parse_with_errors(input, &options)
-            .unwrap()
-            .0,
-    ] {
+    {
+        let tree = check(input, &options);
         assert_eq!(tree.text(), input);
     }
 }
@@ -2891,7 +2713,7 @@ fn quarto_html_comment_keeps_structural_tails_across_blank_lines() {
 fn quarto_html_body_rejects_a_fragment_that_changes_source_bytes() {
     let options = ParserOptions::for_flavor(Flavor::Quarto);
     let input = "- <div> > Quote\n   : Definition\n  </div>\n";
-    let (tree, _) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (tree, _) = Parser::new(input, &options).parse_with_errors();
     assert_eq!(tree.text(), input);
 }
 
@@ -2913,9 +2735,7 @@ fn quarto_html_keeps_lazy_headings_in_lists_and_quotes() {
             r#"[ BulletList [[Div ("", [], []) [Plain [Str "x"]], Header 1 ("heading", [], []) [Str "Heading"]], [Plain [Str "next"]]] ]"#,
         ),
     ] {
-        let tree = experimental_block::try_parse_with_errors(input, &options)
-            .unwrap()
-            .0;
+        let tree = Parser::new(input, &options).parse_with_errors().0;
         assert_eq!(tree.text(), input);
         let heading = tree
             .descendants()
@@ -3126,7 +2946,7 @@ fn pandoc_native_normalizes_raw_tex_line_endings() {
 }
 
 #[test]
-fn reviewed_tex_and_verse_cases_are_lossless_and_match_the_incumbent() {
+fn raw_tex_and_line_blocks_are_lossless() {
     let options = ParserOptions::for_flavor(Flavor::Quarto);
     for input in [
         "\\begin{center}% \\end{center}\nbody\n\\end{center}\n",
@@ -3167,7 +2987,7 @@ fn bare_verse_does_not_absorb_indented_content() {
 }
 
 #[test]
-fn planner_keeps_raw_environment_inside_open_inline_math() {
+fn open_inline_math_keeps_raw_environment_inside_open_inline_math() {
     let options = ParserOptions::for_flavor(Flavor::Quarto);
     let input = "\\begin{equation}\n\\begin{bmatrix}1\\end{bmatrix}\n\\end{equation}\n";
     let tree = check(input, &options);
@@ -3193,7 +3013,6 @@ fn display_math_preserves_block_boundaries_and_diagnostics() {
                     "{before}{opener}\r\n{prefix}# TeX content }}\r\n{prefix}{closer}\r\n\r\n# Heading\r\n"
                 );
                 let tree = check(&input, &options);
-                let (expected, _) = parse_with_errors(&input, Some(options.clone()));
                 assert!(
                     tree.descendants()
                         .any(|node| node.kind() == K::DISPLAY_MATH)
@@ -3201,7 +3020,6 @@ fn display_math_preserves_block_boundaries_and_diagnostics() {
                 assert_eq!(tree.children().last().unwrap().kind(), K::HEADING);
                 let diagnostics = math_diagnostics(&tree);
                 assert!(!diagnostics.is_empty());
-                assert_eq!(diagnostics, math_diagnostics(&expected));
             }
         }
         options.extensions.tex_math_double_backslash = false;
@@ -3256,7 +3074,6 @@ fn fenced_math_uses_the_planned_fence_boundary() {
                     &options,
                 );
             }
-            // A fence directly on the item marker uses the incumbent's code path.
             let tree = check("- ```math\n  x\n  ```\n", &options);
             assert!(tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
         }
@@ -3335,9 +3152,8 @@ fn math_edits_preserve_full_parse_equivalence() {
                 insert: to.to_owned(),
             };
             input = edit.apply(&input);
-            let updated =
-                experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &input, &options)
-                    .expect("isolated math edit should splice");
+            let updated = reparse(&tree.green().to_owned(), &[], &edit, &input, &options)
+                .expect("isolated math edit should splice");
             tree = check(&input, &options);
             assert_eq!(&*updated.green, tree.green());
             assert!(updated.errors.is_empty());
@@ -3665,9 +3481,7 @@ fn vitepress_edits_replan_the_closing_fence() {
         };
         let updated = edit.apply(&input);
         let expected = check(&updated, &options);
-        if let Some(result) =
-            experimental_block::reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
-        {
+        if let Some(result) = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options) {
             assert_eq!(result.green, expected.green().to_owned());
             assert!(result.errors.is_empty());
             tree = SyntaxNode::new_root(result.green);
@@ -3682,7 +3496,7 @@ fn vitepress_edits_replan_the_closing_fence() {
 fn vitepress_container_preserves_tab_before_nested_quote() {
     let options = ParserOptions::for_flavor(Flavor::VitePress);
     let input = "9.\t::: tip\n\t> ::: warning\n\t> Body\n\t> :::\n\t:::\n10. Outside\n";
-    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (tree, errors) = Parser::new(input, &options).parse_with_errors();
     assert_eq!(tree.to_string(), input);
     assert!(errors.is_empty());
     assert_eq!(
@@ -3697,7 +3511,7 @@ fn vitepress_container_preserves_tab_before_nested_quote() {
 fn vitepress_same_length_fences_close_in_their_own_list_frames() {
     let options = ParserOptions::for_flavor(Flavor::VitePress);
     let input = "- > - ::: tip\n  >     - ::: warning\n  >       Body\n  >       :::\n  >   :::\n  > - Outside\n";
-    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (tree, errors) = Parser::new(input, &options).parse_with_errors();
     assert_eq!(tree.to_string(), input);
     assert!(errors.is_empty());
     let containers: Vec<_> = tree
@@ -3723,8 +3537,7 @@ fn unclosed_gfm_footnote_fence_stays_inside_the_note() {
     let open = "A note.[^n]\n\n[^n]:\n    ```text\n    content\n";
     let suffix = "\nOutside the note.\n";
     let mut input = format!("{open}{suffix}{}", "\nUnrelated prose.\n".repeat(40));
-    let (mut tree, mut errors) =
-        experimental_block::try_parse_with_errors(&input, &options).unwrap();
+    let (mut tree, mut errors) = Parser::new(&input, &options).parse_with_errors();
 
     for (range, insert) in [
         (open.len()..open.len(), "    ```\n"),
@@ -3735,18 +3548,12 @@ fn unclosed_gfm_footnote_fence_stays_inside_the_note() {
             insert: insert.into(),
         };
         let updated = edit.apply(&input);
-        let expected = experimental_block::try_parse_with_errors(&updated, &options).unwrap();
-        (tree, errors) = experimental_block::reparse(
-            &tree.green().to_owned(),
-            &errors,
-            &edit,
-            &updated,
-            &options,
-        )
-        .map_or_else(
-            || experimental_block::try_parse_with_errors(&updated, &options).unwrap(),
-            |result| (SyntaxNode::new_root(result.green), result.errors),
-        );
+        let expected = Parser::new(&updated, &options).parse_with_errors();
+        (tree, errors) = reparse(&tree.green().to_owned(), &errors, &edit, &updated, &options)
+            .map_or_else(
+                || Parser::new(&updated, &options).parse_with_errors(),
+                |result| (SyntaxNode::new_root(result.green), result.errors),
+            );
         assert_eq!(tree.green(), expected.0.green());
         assert_eq!(errors, expected.1);
         let fence = tree
@@ -3786,23 +3593,19 @@ fn document_labels_come_from_recognized_reference_blocks() {
         "```text\n[example]: /not-a-definition\n```\n",
     );
     let mut options = ParserOptions::for_flavor(Flavor::CommonMark);
-    let (tree, errors, labels) =
-        experimental_block::try_parse_and_collect_refdefs(input, &options).unwrap();
+    let (tree, errors, labels) = parse_and_collect_refdefs(input, Some(options.clone()));
     assert_eq!(labels.as_ref(), &["local".to_owned()].into());
     assert_eq!(tree.text(), input);
     assert_eq!(paragraph_links(&tree), ["[defined][local]"]);
 
     options.refdef_labels = Some(labels);
-    let (cached, cached_errors) =
-        experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (cached, cached_errors) = Parser::new(input, &options).parse_with_errors();
     assert_eq!(cached.green(), tree.green());
     assert_eq!(cached_errors, errors);
 
-    let (fragment, _) = experimental_block::try_parse_fragment_with_errors(
-        "[defined][local] and [literal][example].\n",
-        &options,
-    )
-    .unwrap();
+    let (fragment, _) =
+        Parser::new_fragment("[defined][local] and [literal][example].\n", &options)
+            .parse_with_errors();
     assert_eq!(paragraph_links(&fragment), ["[defined][local]"]);
 }
 
@@ -3818,8 +3621,7 @@ fn lifted_pandoc_html_shares_document_reference_labels() {
         "```text\n[opaque]: /not-a-definition\n```\n",
     );
     let mut options = ParserOptions::for_flavor(Flavor::Pandoc);
-    let (tree, errors, labels) =
-        experimental_block::try_parse_and_collect_refdefs(input, &options).unwrap();
+    let (tree, errors, labels) = parse_and_collect_refdefs(input, Some(options.clone()));
     assert_eq!(
         labels.as_ref(),
         &["inner".to_owned(), "later".to_owned()].into()
@@ -3838,8 +3640,7 @@ fn lifted_pandoc_html_shares_document_reference_labels() {
     assert_eq!(links, ["[outer][inner]", "  [body][later]"]);
 
     options.refdef_labels = Some(labels);
-    let (cached, cached_errors) =
-        experimental_block::try_parse_with_errors(input, &options).unwrap();
+    let (cached, cached_errors) = Parser::new(input, &options).parse_with_errors();
     assert_eq!(cached.green(), tree.green());
     assert_eq!(cached_errors, errors);
 }
@@ -3852,8 +3653,7 @@ fn distant_fence_edit_invalidates_cached_reference_resolution() {
         "Earlier paragraph.\n\n".repeat(100),
         "Fence contents.\n".repeat(120),
     );
-    let (old, errors, labels) =
-        experimental_block::try_parse_and_collect_refdefs(&input, &options).unwrap();
+    let (old, errors, labels) = parse_and_collect_refdefs(&input, Some(options.clone()));
     assert!(labels.is_empty());
     options.refdef_labels = Some(labels);
     let end = input.find("Fence contents.").unwrap();
@@ -3863,7 +3663,7 @@ fn distant_fence_edit_invalidates_cached_reference_resolution() {
     };
     let updated = edit.apply(&input);
     assert!(
-        experimental_block::reparse_with_cost_guards(
+        reparse_with_cost_guards(
             &old.green().to_owned(),
             &errors,
             &edit,
@@ -3874,8 +3674,7 @@ fn distant_fence_edit_invalidates_cached_reference_resolution() {
         .is_none()
     );
     options.refdef_labels = None;
-    let (fresh, _, labels) =
-        experimental_block::try_parse_and_collect_refdefs(&updated, &options).unwrap();
+    let (fresh, _, labels) = parse_and_collect_refdefs(&updated, Some(options.clone()));
     assert!(labels.contains("local"));
     assert_eq!(paragraph_links(&fresh), ["[link][local]"]);
 }

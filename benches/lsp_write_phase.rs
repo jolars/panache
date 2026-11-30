@@ -69,152 +69,6 @@
 //! and are meant to be ratcheted down as the costs come off the path, not left
 //! as a high-water mark.
 //!
-//! # Results
-//!
-//! Median microseconds per iteration. AMD Ryzen 9 7900, rustc 1.94.1, release,
-//! `experimental.incrementalParsing` off.
-//!
-//! Baseline, when this bench was written --- `did_change` resolved config from
-//! disk on every keystroke:
-//!
-//! ```text
-//!                            small (756 B)   medium (29 KB)   large (293 KB)
-//! config load + intern             54.40            53.74            55.39
-//! didChange, 1-char edit           54.47            73.69           282.27
-//! didChange, 4 changes             57.87           130.23           907.50
-//! didChange + parse               165.49           809.34        11 803.31
-//! ```
-//!
-//! The config load is a flat ~54 us whatever the document, so on a small one it
-//! *was* the write phase: 54.40 of 54.47 us, over 0.06 us of actual text work.
-//!
-//! After taking config resolution off the keystroke path:
-//!
-//! ```text
-//!                            small (756 B)   medium (29 KB)   large (293 KB)
-//! config load + intern             52.67            53.06            52.65
-//! didChange, 1-char edit            0.94            19.31           215.27
-//! didChange, 4 changes              3.03            73.48           902.05
-//! didChange + parse                84.68           697.55        10 606.75
-//! ```
-//!
-//! A keystroke in a small document costs 58x less than it did. What was left
-//! was the text work: two redundant copies of the document and a from-scratch
-//! index per *change*. After splicing once through one index per notification:
-//!
-//! ```text
-//!                            small (756 B)   medium (29 KB)   large (293 KB)
-//! config load + intern             52.33            52.86            52.89
-//! didChange, 1-char edit            0.94             6.00            97.68
-//! didChange, 4 changes              1.33             8.72           147.34
-//! didChange + parse                83.05           691.37        10 139.70
-//! ```
-//!
-//! Against the original baseline: 58x on a small document, 12x on a medium one,
-//! 2.9x on a large one, and 6.2x for a four-change notification -- where the
-//! per-change fan-out fell from 3-4x the cost of a single change to about 1.5x.
-//!
-//! Every table above was measured with incremental parsing off, which was the
-//! default until it was flipped. Only `didChange + parse` moves with that flag
-//! --- the write-phase rows never parse --- so the contracts are recalibrated
-//! against the shipped mode. Same corpus, same run pair, median us:
-//!
-//! ```text
-//!                    small (756 B)   medium (25 KB)   large (297 KB)
-//! parse off                 105.05         1 024.89         10 132.03
-//! parse on                   20.70           977.26          1 392.49
-//! ```
-//!
-//! Re-measured after the region tier landed. The medium row used to
-//! be the embarrassing one: `large_authoring.qmd` declined the window cutoff on
-//! every edit, so its keystroke was a full parse *plus* the cost of preparing
-//! and rejecting a reuse, and across three run pairs it landed 13-17% **slower**
-//! with the flag on. That regression is gone --- it is now marginally faster
-//! (1.05x) rather than materially slower --- and the large document went from
-//! 3.2x to 7.3x, most of which is the refdef guard no longer reading its
-//! old-text window out of the whole tree.
-//!
-//! The medium row is still only break-even, and that is worth chasing rather
-//! than accepting: `benches/lsp_incremental.rs` splices the same document at
-//! 4.0x. The two differ in where they edit --- this bench types at 4/5 of the way
-//! through, that one at line 60 --- so the gap is either a shape the region tier
-//! declines at that position or host-side work this bench includes and that one
-//! does not. It is recorded in `TODO.md` as an open item.
-//!
-//! Finally, the write phase stopped rebuilding the line index. It read it from
-//! the salsa `line_index` memo, which every keystroke invalidates --- so inside
-//! a typing burst, which is the only time the write phase runs, it was always
-//! cold and always re-scanned the whole document. `GlobalState` now keeps the
-//! patched index per open document and hands it to the next keystroke, which
-//! also removes the `Arc::make_mut` clone of the tables (the memo used to hold
-//! the other reference; taking the index out of the cache leaves one). Same
-//! machine, one run pair, median us:
-//!
-//! ```text
-//!                            small (756 B)   medium (24 KB)   large (297 KB)
-//! config load + intern             52.42            52.95            54.10
-//! didChange, 1-char edit            0.93             6.51           109.33
-//! didChange, 4 changes              1.16             8.70           139.37
-//! didChange + parse                21.60           991.75         1 386.59
-//! ```
-//!
-//! ```text
-//!                            small (756 B)   medium (24 KB)   large (297 KB)
-//! config load + intern             52.41            52.73            52.71
-//! didChange, 1-char edit            0.35             1.10             8.54
-//! didChange, 4 changes              0.56             3.17            34.27
-//! didChange + parse                20.75           962.79         1 207.62
-//! ```
-//!
-//! 2.7x on a small document, 5.9x on a medium one, and 12.8x on a large one ---
-//! the last against an original baseline of 282 us, so 33x in total. What is
-//! left is the two copies `LineIndex::replace_range` makes to splice an
-//! `Arc<str>`: at 8.54 us for 297 KB the large row is now memory bandwidth and
-//! nothing else, which is the floor this bench has been driving toward.
-//!
-//! Two consequences for the checks below. The keystroke's medium -> large
-//! scaling fell from 16.8x to 7.8x, which is the sharpest remaining signal that
-//! the rebuild has not come back, so it is ratcheted hard. The four-change
-//! fan-out *rose*, to almost exactly 4.0x on the large document, and that is
-//! correct: with the shared fixed cost gone, four changes are four splices. See
-//! [`BATCH_FANOUT_MAX`] for why that check has lost its original meaning.
-//!
-//! Note the direction of the share check below: a cheaper parse is a smaller
-//! denominator, so the write phase's share *rises* when the feature works.
-//!
-//! Then the *reader* stopped rebuilding it too. The cache above lived on
-//! `GlobalState`, which is main-thread-only, so a worker read still went through
-//! the salsa memo --- and a keystroke invalidates it, so every request an editor
-//! issues between keystrokes re-scanned the whole document while the write phase
-//! held an index for those very bytes. The `read_after_keystroke` row is what
-//! priced that, and one shared cache
-//! (`crate::lsp::line_index::LineIndexCache`) is what removed it. Same machine,
-//! medians of three runs, large document:
-//!
-//! ```text
-//!                                   before    after
-//! didChange, 1-char edit              9.47     9.33
-//! didChange, 4 changes               37.15    37.61
-//! didChange + line index read        81.94     9.51
-//! ```
-//!
-//! 8.6x on the read row, which now sits *on* the keystroke it follows: the read
-//! adds 0.2 us at every document size, i.e. a lock, a hash lookup and a refcount
-//! bump. The two write-phase rows do not move, which is the other half of the
-//! claim --- the reader's index is the writer's index, not a second one.
-//!
-//! It also removed a coupling that had nothing to do with reading. While the memo
-//! existed, a read left a *second* live `Arc` to the index, so the next
-//! keystroke's `Arc::make_mut` copied the tables instead of patching them: with
-//! this row placed before `batch4`, that row went 34.24 -> 143.71 us on the large
-//! document (fan-out 16.73x against 3.19x on medium). One holder, one index, and
-//! the row order stops mattering --- see [`ROWS`].
-//!
-//! Run-to-run spread on the large rows is wide (the `keystroke` row has been
-//! seen anywhere from 215 to 400 us on an otherwise idle machine), which is why
-//! every check below is a ratio taken within one run rather than a comparison
-//! against a recorded number.
-//!
 //! # Known optimism
 //!
 //! `GlobalState::document_map_mut` is `Arc::make_mut`, which clones the whole
@@ -294,19 +148,14 @@ const KEYSTROKE_SCALING_MAX: f64 = 12.0;
 /// enough to blunt the row that matters. Same ~1.5x headroom.
 const BATCH_SCALING_MAX: f64 = 15.0;
 
-/// The write phase's ceiling as a share of the end-to-end keystroke. The write
-/// phase runs on the main loop and the parse does not, so this is the number
-/// that decides whether typing stays responsive. Measured at 1.7% / 0.1% / 0.7%
-/// (small / medium / large) once the line index stopped being rebuilt, against
-/// 4.6% / 0.7% / 6.4% before it, 4.1% / 0.6% / 2.6% before the region tier, and
-/// 1.1% / 2.8% / 2.0% before the incremental flip.
-///
-/// Ratcheted to 5%, which is ~3x the worst measured share. It is deliberately
-/// not tighter: a cheaper parse is a smaller denominator, so this share *rises*
-/// when the parser gets faster (the large row more than doubled once, without
-/// the write phase changing at all). Making the parser faster must not fail
-/// this gate.
+/// The write phase's ceiling as a share of the end-to-end keystroke on
+/// small and medium documents.
 const KEYSTROKE_SHARE_MAX: f64 = 0.05;
+
+/// Median write-phase budget on the large document, including the immediate
+/// line-index read. This row stays meaningful when the parse after the edit
+/// takes only a fraction of a millisecond.
+const LARGE_KEYSTROKE_BUDGET_US: f64 = 15.0;
 
 /// Four changes in one notification against one. Measured at 1.6x / 2.9x / 4.0x
 /// (small / medium / large).
@@ -827,17 +676,25 @@ fn check_expectations(results: &[RowResult]) -> Vec<String> {
                 ) else {
                     continue;
                 };
-                let share = measured / end_to_end;
-                checks.push((
-                    share <= max || measured <= MIN_ABSOLUTE_US,
-                    format!(
-                        "{}/{}: {:.1}% of the end-to-end keystroke <= {:.0}%",
-                        document.label,
-                        row.key(),
-                        share * 100.0,
-                        max * 100.0
-                    ),
-                ));
+                let name = format!("{}/{}", document.label, row.key());
+                if document.label == "large" {
+                    checks.push((
+                        measured <= LARGE_KEYSTROKE_BUDGET_US,
+                        format!(
+                            "{name}: median {measured:.2} us <= {LARGE_KEYSTROKE_BUDGET_US:.2} us"
+                        ),
+                    ));
+                } else {
+                    let share = measured / end_to_end;
+                    checks.push((
+                        share <= max || measured <= MIN_ABSOLUTE_US,
+                        format!(
+                            "{name}: {:.1}% of the end-to-end keystroke <= {:.0}%",
+                            share * 100.0,
+                            max * 100.0
+                        ),
+                    ));
+                }
             }
         }
     }

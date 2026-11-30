@@ -85,11 +85,8 @@ fn commonmark_reads_a_leading_dash_rule_as_yaml_only_in_a_document() {
     );
 }
 
-/// The whole risk of the flag: it must move *only* the three constructs above.
-///
-/// Every snippet here is one whose first line reaches a consumer that is
-/// `||`-ed with `has_blank_before`, which is already `true` at `pos == 0`, so
-/// document and fragment must agree byte for byte.
+/// With the same reference labels, fragment and document parses agree when
+/// there is no document-start construct.
 #[test]
 fn fragment_agrees_with_document_on_everything_else() {
     let cases = [
@@ -111,12 +108,10 @@ fn fragment_agrees_with_document_on_everything_else() {
     ];
 
     for flavor in [Flavor::Pandoc, Flavor::Quarto, Flavor::Gfm] {
-        let config = ParserOptions {
-            flavor,
-            extensions: crate::options::Extensions::for_flavor(flavor),
-            ..Default::default()
-        };
+        let config = ParserOptions::for_flavor(flavor);
         for input in cases {
+            let mut config = config.clone();
+            config.refdef_labels = Some(crate::collect_refdef_labels_with_options(input, &config));
             assert_eq!(
                 fingerprint(&parse_fragment(input, &config)),
                 fingerprint(&parse_document(input, &config)),

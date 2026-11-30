@@ -8,29 +8,6 @@ use crate::parser::yaml::{YamlValidationContext, parse_stream, validate_yaml_wit
 use crate::syntax::{SyntaxKind, SyntaxNode};
 use rowan::{GreenNode, GreenNodeBuilder, TextRange};
 
-/// Try to parse a YAML metadata block starting at the given position.
-/// Returns the new position after the block if successful, None otherwise.
-///
-/// A YAML block:
-/// - Starts with `---` at column 0 (not followed by blank line)
-/// - Ends with `---` or `...`, also at column 0
-/// - At document start OR preceded by blank line
-/// - Content passes [`prepare_yaml_content`]'s metadata gate
-pub(crate) fn try_parse_yaml_block(
-    lines: &[&str],
-    pos: usize,
-    builder: &mut GreenNodeBuilder<'static>,
-    at_document_start: bool,
-    diags: &Diagnostics,
-    flavor: Flavor,
-) -> Option<usize> {
-    let closing_pos =
-        find_yaml_block_closing_pos(lines, pos, at_document_start, |i| Some(lines[i]))?;
-    let content = collect_yaml_content(lines, pos, closing_pos);
-    let outcome = prepare_yaml_content(&content, flavor)?;
-    emit_yaml_block(lines, pos, closing_pos, builder, diags, &outcome)
-}
-
 /// Reconstruct the content between the delimiters as a contiguous byte
 /// string. The lines returned by `split_lines_inclusive` are non-overlapping
 /// slices of the original input that retain their trailing LF / CRLF, so
@@ -259,27 +236,6 @@ pub(crate) fn emit_yaml_block(
     Some(closing_pos + 1)
 }
 
-/// Try to parse a Pandoc title block starting at the beginning of document.
-/// Returns the new position after the block if successful, None otherwise.
-///
-/// A Pandoc title block:
-/// - Must be at document start (pos == 0)
-/// - Has 1-3 lines starting with `%`
-/// - Format: % title, % author(s), % date
-/// - Continuation lines start with leading space
-pub(crate) fn try_parse_pandoc_title_block(
-    lines: &[&str],
-    pos: usize,
-    builder: &mut GreenNodeBuilder<'static>,
-) -> Option<usize> {
-    if pos != 0 {
-        return None;
-    }
-    let end = pandoc_title_block_end(lines)?;
-    emit_pandoc_title_block(&lines[..end], builder);
-    Some(end)
-}
-
 pub(crate) fn pandoc_title_block_end(lines: &[&str]) -> Option<usize> {
     let mut end = 0;
     for _ in 0..3 {
@@ -343,136 +299,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_yaml_block_at_start() {
-        let lines = vec!["---", "title: Test", "---", "Content"];
-        let mut builder = GreenNodeBuilder::new();
-        let result = try_parse_yaml_block(
-            &lines,
-            0,
-            &mut builder,
-            true,
-            &Diagnostics::default(),
-            Flavor::Pandoc,
-        );
-        assert_eq!(result, Some(3));
-    }
-
-    #[test]
-    fn test_yaml_block_not_at_start() {
-        let lines = vec!["Paragraph", "", "---", "title: Test", "---", "Content"];
-        let mut builder = GreenNodeBuilder::new();
-        let result = try_parse_yaml_block(
-            &lines,
-            2,
-            &mut builder,
-            false,
-            &Diagnostics::default(),
-            Flavor::Pandoc,
-        );
-        assert_eq!(result, Some(5));
-    }
-
-    #[test]
-    fn test_horizontal_rule_not_yaml() {
-        let lines = vec!["---", "", "Content"];
-        let mut builder = GreenNodeBuilder::new();
-        let result = try_parse_yaml_block(
-            &lines,
-            0,
-            &mut builder,
-            true,
-            &Diagnostics::default(),
-            Flavor::Pandoc,
-        );
-        assert_eq!(result, None); // Followed by blank line, so not YAML
-    }
-
-    #[test]
-    fn test_yaml_with_dots_closer() {
-        let lines = vec!["---", "title: Test", "...", "Content"];
-        let mut builder = GreenNodeBuilder::new();
-        let result = try_parse_yaml_block(
-            &lines,
-            0,
-            &mut builder,
-            true,
-            &Diagnostics::default(),
-            Flavor::Pandoc,
-        );
-        assert_eq!(result, Some(3));
-    }
-
-    #[test]
-    fn test_yaml_without_closing_delimiter_is_not_yaml_block() {
-        let lines = vec!["---", "title: Test", "Content"];
-        let mut builder = GreenNodeBuilder::new();
-        let result = try_parse_yaml_block(
-            &lines,
-            0,
-            &mut builder,
-            true,
-            &Diagnostics::default(),
-            Flavor::Pandoc,
-        );
-        assert_eq!(result, None);
-    }
-
-    #[test]
     fn test_find_yaml_block_closing_pos() {
         let lines = vec!["---", "title: Test", "---", "Content"];
         let result = find_yaml_block_closing_pos(&lines, 0, true, |i| Some(lines[i]));
         assert_eq!(result, Some(2));
-    }
-
-    #[test]
-    fn test_indented_opening_delimiter_is_not_metadata() {
-        for indent in [" ", "  ", "   ", "    ", "\t"] {
-            let opener = format!("{indent}---");
-            let content = format!("{indent}title: Test");
-            let lines = vec![opener.as_str(), content.as_str(), opener.as_str()];
-            let mut builder = GreenNodeBuilder::new();
-            let result = try_parse_yaml_block(
-                &lines,
-                0,
-                &mut builder,
-                true,
-                &Diagnostics::default(),
-                Flavor::Pandoc,
-            );
-            assert_eq!(result, None, "indent {indent:?} should not open metadata");
-        }
-    }
-
-    #[test]
-    fn test_indented_closing_delimiter_does_not_close_metadata() {
-        for closer in ["  ---", "    ---", "  ...", "    ..."] {
-            let lines = vec!["---", "title: Test", closer];
-            let mut builder = GreenNodeBuilder::new();
-            let result = try_parse_yaml_block(
-                &lines,
-                0,
-                &mut builder,
-                true,
-                &Diagnostics::default(),
-                Flavor::Pandoc,
-            );
-            assert_eq!(result, None, "{closer:?} should not close metadata");
-        }
-    }
-
-    #[test]
-    fn test_delimiter_trailing_whitespace_is_allowed() {
-        let lines = vec!["---  ", "title: Test", "---\t"];
-        let mut builder = GreenNodeBuilder::new();
-        let result = try_parse_yaml_block(
-            &lines,
-            0,
-            &mut builder,
-            true,
-            &Diagnostics::default(),
-            Flavor::Pandoc,
-        );
-        assert_eq!(result, Some(3));
     }
 
     #[test]
@@ -484,68 +314,6 @@ mod tests {
             tree.descendants()
                 .any(|n| n.kind() == SyntaxKind::YAML_METADATA),
             "list-item metadata block should still be recognized"
-        );
-    }
-
-    #[test]
-    fn test_nonmapping_yaml_is_not_metadata() {
-        for content in ["- a", "plain prose here", "42", "[a, b]"] {
-            let lines = vec!["---", content, "---"];
-            let mut builder = GreenNodeBuilder::new();
-            let result = try_parse_yaml_block(
-                &lines,
-                0,
-                &mut builder,
-                true,
-                &Diagnostics::default(),
-                Flavor::Pandoc,
-            );
-            assert_eq!(result, None, "{content:?} should not parse as metadata");
-        }
-    }
-
-    #[test]
-    fn test_mapping_and_null_yaml_is_metadata() {
-        for content in ["foo: bar", "{a: 1}", "null", "~", "# comment"] {
-            let lines = vec!["---", content, "---"];
-            let mut builder = GreenNodeBuilder::new();
-            let result = try_parse_yaml_block(
-                &lines,
-                0,
-                &mut builder,
-                true,
-                &Diagnostics::default(),
-                Flavor::Pandoc,
-            );
-            assert_eq!(result, Some(3), "{content:?} should parse as metadata");
-        }
-    }
-
-    #[test]
-    fn test_nonmapping_yaml_stays_metadata_for_lenient_flavors() {
-        let lines = vec!["---", "42", "---"];
-        let mut builder = GreenNodeBuilder::new();
-        let result = try_parse_yaml_block(
-            &lines,
-            0,
-            &mut builder,
-            true,
-            &Diagnostics::default(),
-            Flavor::Gfm,
-        );
-        assert_eq!(result, Some(3));
-    }
-
-    #[test]
-    fn test_invalid_yaml_stays_metadata_with_diagnostic() {
-        let lines = vec!["---", "foo: \"bar", "---"];
-        let mut builder = GreenNodeBuilder::new();
-        let diags = Diagnostics::default();
-        let result = try_parse_yaml_block(&lines, 0, &mut builder, true, &diags, Flavor::Pandoc);
-        assert_eq!(result, Some(3));
-        assert!(
-            !diags.take().is_empty(),
-            "malformed YAML should surface a syntax error"
         );
     }
 
@@ -562,46 +330,6 @@ mod tests {
             .find(|n| n.kind() == SyntaxKind::YAML_METADATA_CONTENT)
             .expect("yaml metadata content node");
         assert_eq!(content.text().to_string(), "title: Test\nlist:\n  - a\n");
-    }
-
-    #[test]
-    fn test_pandoc_title_simple() {
-        let lines = vec!["% My Title", "% Author", "% Date", "", "Content"];
-        let mut builder = GreenNodeBuilder::new();
-        let result = try_parse_pandoc_title_block(&lines, 0, &mut builder);
-        assert_eq!(result, Some(3));
-    }
-
-    #[test]
-    fn test_pandoc_title_with_continuation() {
-        let lines = vec![
-            "% My Title",
-            "  on multiple lines",
-            "% Author One",
-            "  Author Two",
-            "% June 15, 2006",
-            "",
-            "Content",
-        ];
-        let mut builder = GreenNodeBuilder::new();
-        let result = try_parse_pandoc_title_block(&lines, 0, &mut builder);
-        assert_eq!(result, Some(5));
-    }
-
-    #[test]
-    fn test_pandoc_title_partial() {
-        let lines = vec!["% My Title", "%", "% June 15, 2006", "", "Content"];
-        let mut builder = GreenNodeBuilder::new();
-        let result = try_parse_pandoc_title_block(&lines, 0, &mut builder);
-        assert_eq!(result, Some(3));
-    }
-
-    #[test]
-    fn test_pandoc_title_not_at_start() {
-        let lines = vec!["Content", "% Title"];
-        let mut builder = GreenNodeBuilder::new();
-        let result = try_parse_pandoc_title_block(&lines, 1, &mut builder);
-        assert_eq!(result, None);
     }
 
     #[test]

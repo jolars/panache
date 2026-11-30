@@ -59,15 +59,20 @@
 //! `crate::parser::verify`; `docs/development/lsp.qmd` covers how the host
 //! stores and admits reparse bases.
 
-use std::ops::Range;
+use std::{borrow::Cow, collections::HashSet, ops::Range, sync::Arc};
 
 use rowan::Language;
 
+use super::core::{ParseOrigin, parse_with_origin};
+use super::inlines::refdef_map::definition_labels;
 use crate::options::{Dialect, ParserOptions};
+#[cfg(test)]
+use crate::parser::Parser;
+use crate::parser::SyntaxError;
 use crate::parser::verify::assert_matches_full_parse;
-use crate::parser::{Parser, SyntaxError, populate_refdef_labels};
 use crate::range_utils::find_incremental_restart_offset;
 use crate::syntax::{PanacheLanguage, SyntaxKind, SyntaxNode};
+use rowan::GreenNode;
 
 /// A single contiguous text edit: replace `range` (a byte range in the *old*
 /// text) with `insert`.
@@ -257,70 +262,59 @@ pub enum CostGuards {
 ///
 /// See [`CostGuards`] for who wants the non-default and why.
 pub fn reparse_with_cost_guards(
-    prev_green: &rowan::GreenNode,
-    prev_errors: &[SyntaxError],
+    previous: &rowan::GreenNode,
+    errors: &[SyntaxError],
     edit: &Edit,
-    new_text: &str,
-    options: &ParserOptions,
-    cost_guards: CostGuards,
-) -> Option<Reparsed> {
-    reparse_using(
-        prev_green,
-        prev_errors,
-        edit,
-        new_text,
-        options,
-        cost_guards,
-        &parse_current,
-    )
-}
-
-pub(super) trait BlockParse:
-    Fn(&str, &ParserOptions, super::core::ParseOrigin) -> Option<(SyntaxNode, Vec<SyntaxError>)>
-{
-}
-
-impl<F> BlockParse for F where
-    F: Fn(&str, &ParserOptions, super::core::ParseOrigin) -> Option<(SyntaxNode, Vec<SyntaxError>)>
-{
-}
-
-pub(super) fn parse_current(
     text: &str,
     options: &ParserOptions,
-    origin: super::core::ParseOrigin,
-) -> Option<(SyntaxNode, Vec<SyntaxError>)> {
-    Some(
-        match origin {
-            super::core::ParseOrigin::Document => Parser::new(text, options),
-            super::core::ParseOrigin::Fragment => Parser::new_fragment(text, options),
+    cost_guards: CostGuards,
+) -> Option<Reparsed> {
+    let mut fragment_options = Cow::Borrowed(options);
+    if options.refdef_labels.is_none() {
+        let labels = if options.extensions.reference_links && text.contains("]:") {
+            definition_labels(SyntaxNode::new_root(previous.clone())).collect()
+        } else {
+            HashSet::new()
+        };
+        fragment_options.to_mut().refdef_labels = Some(Arc::new(labels));
+    }
+    let result = reparse_attempt(previous, errors, edit, text, &fragment_options, cost_guards)?;
+    // A distant edit can expose or hide a definition by changing its block
+    // (for example, closing a code fence). Compare recognized definitions on
+    // either side of the splice before retaining inlines with the old labels.
+    let (start, new_end) = result.reparse_range;
+    if options.extensions.reference_links
+        && !matches!(result.strategy, ReparseStrategy::Token)
+        && (text.get(start..new_end)?.contains("]:")
+            || fragment_options
+                .refdef_labels
+                .as_ref()
+                .is_some_and(|set| !set.is_empty()))
+    {
+        let old_end = new_end.checked_add_signed(-edit.delta())?;
+        if labels_in_range(previous, start..old_end)
+            != labels_in_range(&result.green, start..new_end)
+        {
+            return None;
         }
-        .parse_with_errors(),
-    )
+    }
+    assert_matches_full_parse(&result, text, options);
+    Some(result)
 }
 
-pub(super) fn reparse_using(
-    prev_green: &rowan::GreenNode,
-    prev_errors: &[SyntaxError],
-    edit: &Edit,
-    new_text: &str,
-    options: &ParserOptions,
-    cost_guards: CostGuards,
-    parse: &impl BlockParse,
-) -> Option<Reparsed> {
-    let mut options = options.clone();
-    populate_refdef_labels(new_text, &mut options);
-    let result = reparse_attempt(
-        prev_green,
-        prev_errors,
-        edit,
-        new_text,
-        &options,
-        cost_guards,
-        parse,
-    )?;
-    assert_matches_full_parse(&result, new_text, &options, parse);
-    Some(result)
+fn labels_in_range(green: &GreenNode, range: Range<usize>) -> HashSet<String> {
+    if range.is_empty() {
+        return HashSet::new();
+    }
+    let root = SyntaxNode::new_root(green.clone());
+    let start = rowan::TextSize::new(range.start as u32);
+    root.child_or_token_at_range(rowan::TextRange::at(start, 1.into()))
+        .into_iter()
+        .flat_map(|first| std::iter::successors(Some(first), |child| child.next_sibling_or_token()))
+        .take_while(|child| usize::from(child.text_range().start()) < range.end)
+        .filter_map(rowan::NodeOrToken::into_node)
+        .flat_map(definition_labels)
+        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -329,14 +323,13 @@ struct EditRanges {
     new: (usize, usize),
 }
 
-pub(super) fn reparse_attempt(
+fn reparse_attempt(
     prev_green: &rowan::GreenNode,
     prev_errors: &[SyntaxError],
     edit: &Edit,
     new_text: &str,
     options: &ParserOptions,
     cost_guards: CostGuards,
-    parse: &impl BlockParse,
 ) -> Option<Reparsed> {
     let prev_tree = SyntaxNode::new_root(prev_green.clone());
 
@@ -396,7 +389,6 @@ pub(super) fn reparse_attempt(
             new: new_edit,
         },
         cost_guards,
-        parse,
     ) {
         return Some(result);
     }
@@ -411,7 +403,6 @@ pub(super) fn reparse_attempt(
             new: new_edit,
         },
         cost_guards,
-        parse,
     )
 }
 
@@ -898,7 +889,6 @@ fn reparse_ranges(
     old_errors: &[SyntaxError],
     edit: EditRanges,
     cost_guards: CostGuards,
-    parse: &impl BlockParse,
 ) -> Option<Reparsed> {
     let input_len = input.len();
 
@@ -943,7 +933,7 @@ fn reparse_ranges(
         find_top_level_heading_section_window(old_tree, old_edit, new_edit, input_len)
         && !window_is_too_wide(cost_guards, section_window.new_start, input_len)
         && let Some(result) =
-            reparse_section_window(input, config, old_tree, old_errors, section_window, parse)
+            reparse_section_window(input, config, old_tree, old_errors, section_window)
     {
         return Some(result);
     }
@@ -1050,8 +1040,7 @@ fn reparse_ranges(
         return None;
     }
 
-    let (suffix_tree, suffix_errors) =
-        parse(suffix_text, config, super::core::ParseOrigin::Document)?;
+    let (suffix_tree, suffix_errors) = parse_fragment(suffix_text, config, ParseOrigin::Document);
     let errors = merge_incremental_errors(old_errors, new_restart, suffix_errors)?;
 
     // Splice on the green tree directly: retain the prefix children verbatim
@@ -1421,8 +1410,8 @@ fn first_nonblank_line_is_container_marker(text: &str) -> bool {
 /// `|| ctx.has_blank_before` escape, and each would therefore be manufactured
 /// where a full parse refuses:
 ///
-/// - a pandoc `%` title block (`PandocTitleBlockParser::detect_prepared`),
-/// - a MultiMarkdown title block (`MmdTitleBlockParser::detect_prepared`),
+/// - a pandoc `%` title block,
+/// - a MultiMarkdown title block,
 /// - under the CommonMark dialect, a YAML metadata block: those readers
 ///   recognize YAML only as frontmatter, and read a body `---` as a thematic
 ///   break. This one also manufactures *syntax errors*, malformed YAML being
@@ -1610,7 +1599,6 @@ fn reparse_section_window(
     old_tree: &SyntaxNode,
     old_errors: &[SyntaxError],
     section_window: SectionWindow,
-    parse: &impl BlockParse,
 ) -> Option<Reparsed> {
     if !input.is_char_boundary(section_window.new_start)
         || !input.is_char_boundary(section_window.new_end)
@@ -1652,11 +1640,11 @@ fn reparse_section_window(
         return None;
     }
 
-    let (tail_tree, tail_errors) = parse(
+    let (tail_tree, tail_errors) = parse_fragment(
         &input[section_window.new_start..],
         config,
         super::core::ParseOrigin::Document,
-    )?;
+    );
     let errors = merge_incremental_errors(old_errors, section_window.new_start, tail_errors)?;
     let tail_green = tail_tree.green();
     let window_len = section_window.new_end - section_window.new_start;
@@ -1844,14 +1832,27 @@ fn green_children(tree: &SyntaxNode) -> Vec<GreenChild> {
         .collect()
 }
 
+#[cfg(test)]
+thread_local! {
+    static PARSED_FRAGMENT_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn parse_fragment(
+    text: &str,
+    options: &ParserOptions,
+    origin: ParseOrigin,
+) -> (SyntaxNode, Vec<SyntaxError>) {
+    #[cfg(test)]
+    PARSED_FRAGMENT_BYTES.with(|bytes| bytes.set(bytes.get() + text.len()));
+    parse_with_origin(text, options, origin)
+}
+
 fn parse_fragment_at(
     text: &str,
     offset: usize,
     config: &ParserOptions,
-    parse: &impl BlockParse,
-) -> Option<(SyntaxNode, Vec<SyntaxError>)> {
-    use super::core::ParseOrigin;
-    parse(
+) -> (SyntaxNode, Vec<SyntaxError>) {
+    parse_fragment(
         text,
         config,
         if offset == 0 {
@@ -2037,7 +2038,6 @@ fn reparse_region(
         new: new_edit,
     }: EditRanges,
     cost_guards: CostGuards,
-    parse: &impl BlockParse,
 ) -> Option<Reparsed> {
     if old_tree.kind() != SyntaxKind::DOCUMENT {
         return None;
@@ -2113,7 +2113,7 @@ fn reparse_region(
         return None;
     }
 
-    let (frag_tree, frag_errors) = parse_fragment_at(fragment, region.start, config, parse)?;
+    let (frag_tree, frag_errors) = parse_fragment_at(fragment, region.start, config);
     let frag_children = green_children(&frag_tree);
     let old_children = green_children(old_tree);
 
@@ -2121,7 +2121,7 @@ fn reparse_region(
         // These bytes precede the edit, so the old and new offsets agree.
         let guard = input.get(prev_start..new_region_end)?;
         let seam = region.start - prev_start;
-        let (parsed, _) = parse_fragment_at(guard, prev_start, config, parse)?;
+        let (parsed, _) = parse_fragment_at(guard, prev_start, config);
         let (before, after) = split_children_at(&parsed, seam)?;
         if after != frag_children {
             return None;
@@ -2138,7 +2138,7 @@ fn reparse_region(
         let new_tail_end = new_region_end + (tail_end - region.end);
         let guard = input.get(region.start..new_tail_end)?;
         let seam = fragment.len();
-        let (parsed, _) = parse_fragment_at(guard, region.start, config, parse)?;
+        let (parsed, _) = parse_fragment_at(guard, region.start, config);
         let (before, after) = split_children_at(&parsed, seam)?;
         if before != frag_children {
             return None;
@@ -2326,7 +2326,6 @@ mod tests {
                     new: (at, at + 4),
                 },
                 CostGuards::Enforced,
-                &parse_current,
             )
             .map(|reparsed| {
                 let full = super::super::parse(&updated, Some(options.clone()));
@@ -2402,7 +2401,9 @@ mod tests {
 
     fn full_parse(input: &str, options: &ParserOptions) -> Spliced {
         let mut options = options.clone();
-        populate_refdef_labels(input, &mut options);
+        options.refdef_labels = Some(crate::parser::core::collect_document_labels(
+            input, &options,
+        ));
         let (tree, errors) = Parser::new(input, &options).parse_with_errors();
         let len: usize = tree.text_range().end().into();
         Spliced {
@@ -2485,7 +2486,9 @@ mod tests {
         options: ParserOptions,
     ) -> Spliced {
         let mut options = options;
-        populate_refdef_labels(input, &mut options);
+        options.refdef_labels = Some(crate::parser::core::collect_document_labels(
+            input, &options,
+        ));
         let (old_tree, old_errors) = Parser::new(input, &options).parse_with_errors();
         let updated = apply_edit(input, (at, at), insert);
         match reparse_ranges(
@@ -2498,7 +2501,6 @@ mod tests {
                 new: (at, at + insert.len()),
             },
             CostGuards::Enforced,
-            &parse_current,
         ) {
             Some(reparsed) => Spliced {
                 tree: SyntaxNode::new_root(reparsed.green),
@@ -3821,5 +3823,97 @@ mod tests {
             input.push_str(&format!("Filler paragraph number {index}.\n\n"));
         }
         input
+    }
+
+    fn reparse_and_measure_fragment_bytes(
+        previous: &rowan::GreenNode,
+        edit: &Edit,
+        text: &str,
+        options: &ParserOptions,
+    ) -> (Option<Reparsed>, usize) {
+        PARSED_FRAGMENT_BYTES.with(|bytes| bytes.set(0));
+        let result = reparse(previous, &[], edit, text, options);
+        (result, PARSED_FRAGMENT_BYTES.with(|bytes| bytes.get()))
+    }
+
+    #[test]
+    fn window_strategies_parse_less_than_a_full_document() {
+        let options = ParserOptions::for_flavor(crate::Flavor::Quarto);
+        for (text, needle, expected) in [
+            (
+                "para one\n\npara two\n\npara three\n\npara four\n\npara five\n",
+                "five",
+                ReparseStrategy::SuffixWindow,
+            ),
+            (
+                "# Intro\n\nalpha\n\n# Middle\n\nbeta section\n\n# End\n\nomega\n",
+                "section",
+                ReparseStrategy::SectionWindow,
+            ),
+        ] {
+            let base = Parser::new(text, &options).parse();
+            let offset = text.find(needle).unwrap();
+            let edit = Edit {
+                range: offset..offset + needle.len(),
+                insert: needle.to_ascii_uppercase(),
+            };
+            let updated = edit.apply(text);
+            let (parsed, scanned) = reparse_and_measure_fragment_bytes(
+                &base.green().to_owned(),
+                &edit,
+                &updated,
+                &options,
+            );
+            let parsed = parsed.unwrap();
+            assert_eq!(parsed.strategy, expected);
+            assert!((1..updated.len()).contains(&scanned));
+            assert_eq!(
+                &*parsed.green,
+                Parser::new(&updated, &options).parse().green()
+            );
+        }
+    }
+
+    #[test]
+    fn local_splices_bound_fragment_work_and_global_edits_decline_before_parsing() {
+        let options = ParserOptions::for_flavor(crate::Flavor::Quarto);
+        let text = format!(
+            "# Title\n\nOriginal local prose.\n\n{}[label]: /old\n",
+            "Unaffected prose.\n\n".repeat(100),
+        );
+        let base = Parser::new(&text, &options).parse();
+        let previous = base.green().to_owned();
+        for (needle, replacement, expected) in [
+            ("local", "nearby", Some(ReparseStrategy::Token)),
+            (
+                "Original local prose.",
+                "Revised *prose*.",
+                Some(ReparseStrategy::Region),
+            ),
+            ("/old", "/new", None),
+        ] {
+            let start = text.find(needle).unwrap();
+            let edit = Edit {
+                range: start..start + needle.len(),
+                insert: replacement.into(),
+            };
+            let updated = edit.apply(&text);
+            let (result, bytes) =
+                reparse_and_measure_fragment_bytes(&previous, &edit, &updated, &options);
+            assert_eq!(result.as_ref().map(|result| result.strategy), expected);
+            if let Some(result) = result {
+                assert_eq!(
+                    &*result.green,
+                    Parser::new(&updated, &options).parse().green()
+                );
+                match result.strategy {
+                    ReparseStrategy::Token => assert_eq!(bytes, 0),
+                    ReparseStrategy::Region => assert!((1..updated.len() / 4).contains(&bytes)),
+                    strategy => panic!("unexpected strategy {strategy:?}"),
+                }
+            } else {
+                assert_eq!(bytes, 0);
+            }
+        }
     }
 }

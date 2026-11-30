@@ -71,13 +71,11 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --verbose
 
-      - name: Gate replacement parser incremental correctness
+      - name: Run extended incremental parser fuzz tests
         if: matrix.os == 'ubuntu-latest'
         env:
           PANACHE_FUZZ_ITERS: "10"
-        run: >-
-          cargo test -p panache-parser --features experimental-block-parser
-          --test incremental_fuzz --test experimental_block
+        run: cargo test -p panache-parser --test incremental_fuzz
 
       - name: Test smoke-test scanner
         if: matrix.os == 'ubuntu-latest'

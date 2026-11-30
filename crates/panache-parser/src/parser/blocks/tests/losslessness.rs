@@ -478,10 +478,6 @@ fn test_losslessness_capped_blockquote_inside_open_quote() {
 /// Parse under the Pandoc dialect and assert byte-identity plus "no HEADING
 /// anywhere in the tree".
 ///
-/// Shared by the setext-after-setext cases below: the underline lookback in
-/// `SetextHeadingParser::detect_prepared` is purely textual, so it used to fire
-/// on lines the parser had actually absorbed as paragraph text, emitting the
-/// HEADING *before* those still-buffered bytes and reordering the CST.
 fn assert_pandoc_lossless_without_heading(input: &str) {
     let config = ParserOptions::default();
     let tree = Parser::new(input, &config).parse();

@@ -14,20 +14,6 @@ pub fn try_parse_line_block_start(line: &str) -> Option<()> {
     parse_line_block_line_marker(line).map(|_| ())
 }
 
-/// Parse a complete line block starting at current position.
-/// Returns the new position after the line block.
-///
-pub(crate) fn parse_line_block(
-    window: &StrippedLines<'_, '_>,
-    builder: &mut GreenNodeBuilder<'static>,
-    config: &ParserOptions,
-) -> usize {
-    let block = PreparedLineBlock::new(window);
-    let end = block.end(window.pos());
-    block.emit(window, builder, config);
-    end
-}
-
 pub(crate) struct PreparedLineBlock {
     continuation_markers: Vec<Option<usize>>,
 }
@@ -173,7 +159,7 @@ fn parse_line_block_line_marker(line: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::container_prefix::ContainerPrefix;
+
     use super::*;
 
     #[test]
@@ -200,46 +186,6 @@ mod tests {
     }
 
     #[test]
-    fn test_simple_line_block() {
-        let input = vec!["| Line one", "| Line two", "| Line three"];
-
-        let mut builder = GreenNodeBuilder::new();
-        let prefix = ContainerPrefix::default();
-        let window = StrippedLines::new(&input, 0, &prefix);
-        let new_pos = parse_line_block(&window, &mut builder, &ParserOptions::default());
-
-        assert_eq!(new_pos, 3);
-    }
-
-    #[test]
-    fn test_line_block_with_continuation() {
-        let input = vec![
-            "| This is a long line",
-            "  that continues here",
-            "| Second line",
-        ];
-
-        let mut builder = GreenNodeBuilder::new();
-        let prefix = ContainerPrefix::default();
-        let window = StrippedLines::new(&input, 0, &prefix);
-        let new_pos = parse_line_block(&window, &mut builder, &ParserOptions::default());
-
-        assert_eq!(new_pos, 3);
-    }
-
-    #[test]
-    fn test_line_block_with_indentation() {
-        let input = vec!["| First line", "|    Indented line", "| Back to normal"];
-
-        let mut builder = GreenNodeBuilder::new();
-        let prefix = ContainerPrefix::default();
-        let window = StrippedLines::new(&input, 0, &prefix);
-        let new_pos = parse_line_block(&window, &mut builder, &ParserOptions::default());
-
-        assert_eq!(new_pos, 3);
-    }
-
-    #[test]
     fn continuation_needs_leading_space_at_top_level() {
         assert!(continues_previous_line("  b", "  b", 0));
         assert!(!continues_previous_line("b", "b", 0));
@@ -257,40 +203,10 @@ mod tests {
     }
 
     #[test]
-    fn indented_marker_folds_in_at_top_level() {
-        let input = vec!["| a", "  | b", "| c"];
-
-        let mut builder = GreenNodeBuilder::new();
-        let prefix = ContainerPrefix::default();
-        let window = StrippedLines::new(&input, 0, &prefix);
-        let new_pos = parse_line_block(&window, &mut builder, &ParserOptions::default());
-
-        assert_eq!(new_pos, 3);
-        let node = crate::syntax::SyntaxNode::new_root(builder.finish());
-        let markers = node
-            .descendants_with_tokens()
-            .filter(|e| e.kind() == SyntaxKind::LINE_BLOCK_MARKER)
-            .count();
-        assert_eq!(markers, 2);
-    }
-
-    #[test]
     fn under_indented_lazy_line_continues_inside_a_list_item() {
         assert!(continues_previous_line("b |", " b |", 2));
         assert!(continues_previous_line(" b |", "   b |", 2));
         assert!(!continues_previous_line("b |", "  b |", 2));
         assert!(!continues_previous_line("b |", "b |", 2));
-    }
-
-    #[test]
-    fn test_line_block_stops_at_non_line_block() {
-        let input = vec!["| Line one", "| Line two", "Regular paragraph"];
-
-        let mut builder = GreenNodeBuilder::new();
-        let prefix = ContainerPrefix::default();
-        let window = StrippedLines::new(&input, 0, &prefix);
-        let new_pos = parse_line_block(&window, &mut builder, &ParserOptions::default());
-
-        assert_eq!(new_pos, 2); // Should stop before "Regular paragraph"
     }
 }

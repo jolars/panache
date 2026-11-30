@@ -49,7 +49,7 @@ the parser.
 
 - Target is HTML-block + raw-HTML parsing under `Flavor::Pandoc`.
   Block-level: `crates/panache-parser/src/parser/blocks/html_blocks.rs`
-  + `block_dispatcher.rs`. Inline-level:
+  + `core.rs`. Inline-level:
   `crates/panache-parser/src/parser/inlines/inline_html.rs`. Projection:
   `crates/panache-parser/src/pandoc_ast.rs`. Salsa indexer:
   `src/salsa.rs`.
@@ -85,7 +85,7 @@ repository's root `AGENTS.md`.
 ## Phased plan
 
 The HTML lift is bounded by 5 phases. Pick one (or part of one) per
-session. Latest phase status lives in `RECAP.md`.
+session. See `RECAP.md` for parser and projector invariants.
 
 **Phase 1** — Block-level `<div>` lift (Pandoc dialect). Parser emits
 `HTML_BLOCK_DIV` for matched `<div ...>...</div>`; projector consumes
@@ -123,12 +123,10 @@ expect parser-side fixes to support pandoc's recursive parse.
 - `crates/panache-parser/src/parser/blocks/html_blocks.rs` — block
   HTML state machine. `try_parse_html_block_start` recognizes the 7
   CommonMark types; `parse_html_block` walks lines and emits the
-  CST. Phase 1 adds a `use_div_kind: bool` parameter that retags
-  the wrapper from `HTML_BLOCK` to `HTML_BLOCK_DIV` when a
-  matched `<div>...</div>` is recognized under Pandoc.
-- `crates/panache-parser/src/parser/block_dispatcher.rs` — calls
-  `try_parse_html_block_start` and `parse_html_block`. Phase 1 adds
-  the matched-`</div>` pre-scan and passes the result down.
+  CST. Matched native divs use the `HTML_BLOCK_DIV` wrapper.
+- `crates/panache-parser/src/parser/core.rs` and `core/containers.rs` plan
+  block boundaries. `core/html.rs` prepares lifted Markdown and restores
+  container prefixes.
 - `crates/panache-parser/src/parser/inlines/inline_html.rs` —
   inline raw HTML. Phase 2's `<span>` lift adds an
   `INLINE_HTML_SPAN` shape gated on Pandoc dialect.
@@ -233,7 +231,7 @@ Every failing HTML conformance case is one of:
 
 ## Workflow (per session)
 
-1. **Read `RECAP.md`** for current phase, deferred targets, traps.
+1. **Read `RECAP.md`** for invariants and known divergences.
    If the user named a target, prefer it.
 
 2. **Establish the test baseline**:
@@ -309,9 +307,7 @@ Every failing HTML conformance case is one of:
    The CommonMark allowlist must stay green; CST losslessness
    (parser-crate's tree-text-equals-input check) must stay green.
 
-10. **Update `RECAP.md`** with the session outcome: phase touched,
-    pass-rate before/after for the html-block / html-inline
-    slices, files changed, new traps, ranked next targets.
+10. **Update `RECAP.md`** when you find a durable invariant or resolve a known divergence.
 
 ## Quick reproduce: issue #263 baseline
 
@@ -409,67 +405,6 @@ byte-identical to `pandoc -f markdown -t native`.
   process → fresh cache, so CLI calls are usually fine; just
   don't rely on a single test execution to exercise both code
   paths.
-
-## Session recap (`RECAP.md`)
-
-This skill keeps a rolling recap at
-`.agents/skills/html-conformance/RECAP.md`. Layout (top → bottom):
-
-1. **Persistent traps & invariants** — cross-session knowledge.
-   Read first.
-2. **Phase progress** — terse status table. Read second.
-3. **Latest session** — detailed entry for the most recent session.
-4. **Earlier sessions (compact log)** — one-line entries, newest
-   first.
-
-### At session start
-
-Read in this order: Persistent traps → Phase progress → Latest
-session's "Suggested next sub-targets". Skim the Earlier sessions
-log only if you need to find the session that introduced a specific
-behavior; the persistent traps section already holds the still-
-relevant knowledge.
-
-### At session end (compaction discipline)
-
-The recap is a **rolling**, not append-only, document. Each session:
-
-1. **Demote the previous "Latest session" entry** to a one-line
-   summary at the TOP of the Earlier sessions log: `date —
-   phase/sub-target — pass count delta — root cause / lever`.
-   Discard the section's prose, file lists, and trap lists.
-2. **Fold any still-relevant trap from the demoted session into
-   Persistent traps**, deduplicated. A trap is still-relevant if you
-   would warn a future session about it; if it was specific to
-   that session's pivot or has been superseded, drop it. Persistent
-   traps must stay tight — favor merging into existing bullets over
-   adding new ones; aim for ≤ ~20 bullets total. Group by sub-heading
-   (Disk + tooling, Parser shape & losslessness, Pandoc tag
-   categorization, Projector tag splitting, Refs / footnotes /
-   heading-id resolution, Out of scope).
-3. **Update Phase progress** if a phase status changed.
-4. **Write the new Latest session entry** in the format used by the
-   current Latest session: pass count line, "What landed" (≤ ~10
-   bullets, no full file lists), "Files in committable diff" (≤ ~6
-   bullets at directory granularity, not per-file), "Suggested
-   next sub-targets" (ranked, ≤ 5), "New trap" (note that they're
-   folded into Persistent traps). Keep it terse — judgment calls
-   only, not a rerun of the test report.
-
-### Length budget
-
-Target: **RECAP.md ≤ 400 lines.** If your session-end edit pushes
-it past 400, take another compaction pass on the Earlier sessions
-log (collapse adjacent entries, drop dates older than the current
-phase if all session-specific traps have been folded into
-Persistent). Don't compact the current session's entry — that's
-for the next session to demote.
-
-### If the session ends with regressions
-
-(uncommitted partial diff): the recap MUST say so explicitly and
-rank the next sub-target. Do NOT mark the session done if any test
-that was green at start is red at end.
 
 ## Report-back format
 

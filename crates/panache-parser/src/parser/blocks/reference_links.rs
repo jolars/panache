@@ -15,6 +15,8 @@
 //!     as long as they're indented.
 //! ```
 
+use rowan::GreenNodeBuilder;
+
 /// Try to parse a reference definition starting at the current position.
 /// Returns Some((bytes_consumed, label, url, title)) on success.
 ///
@@ -51,18 +53,6 @@ pub fn try_parse_reference_definition_lax(
     dialect: crate::options::Dialect,
 ) -> Option<(usize, String, String, Option<String>)> {
     try_parse_reference_definition_with_mode(text, false, dialect, false)
-}
-
-pub(crate) fn try_parse_reference_definition_with_options(
-    text: &str,
-    config: &crate::options::ParserOptions,
-) -> Option<(usize, String, String, Option<String>)> {
-    try_parse_reference_definition_with_mode(
-        text,
-        !config.extensions.mmd_link_attributes,
-        config.dialect,
-        config.extensions.hugo_shortcodes,
-    )
 }
 
 fn try_parse_reference_definition_with_mode(
@@ -548,8 +538,147 @@ pub(crate) fn emit_footnote_marker(
     }
 }
 
+pub(in crate::parser) fn emit_reference_definition_lines(
+    builder: &mut GreenNodeBuilder<'static>,
+    lines: &[&str],
+    spans: Option<ReferenceSpans>,
+) {
+    use crate::parser::utils::helpers::emit_line_tokens;
+
+    if lines.is_empty() {
+        return;
+    }
+
+    let Some(spans) = spans else {
+        for line in lines {
+            emit_line_tokens(builder, line);
+        }
+        return;
+    };
+
+    emit_reference_definition_spans(builder, &lines.concat(), spans);
+}
+
+pub(in crate::parser) fn emit_reference_definition_spans(
+    builder: &mut impl crate::parser::inlines::sink::InlineSink,
+    s: &str,
+    spans: ReferenceSpans,
+) {
+    use crate::syntax::SyntaxKind;
+
+    fn emit_separator(builder: &mut impl crate::parser::inlines::sink::InlineSink, seg: &str) {
+        let bytes = seg.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' => {
+                    builder.token(SyntaxKind::NEWLINE.into(), "\n");
+                    i += 1;
+                }
+                b'\r' => {
+                    let n = if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                        2
+                    } else {
+                        1
+                    };
+                    builder.token(SyntaxKind::NEWLINE.into(), &seg[i..i + n]);
+                    i += n;
+                }
+                _ => {
+                    let start = i;
+                    while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                        i += 1;
+                    }
+                    builder.token(SyntaxKind::WHITESPACE.into(), &seg[start..i]);
+                }
+            }
+        }
+    }
+
+    fn emit_text_lines(builder: &mut impl crate::parser::inlines::sink::InlineSink, seg: &str) {
+        let bytes = seg.as_bytes();
+        let mut i = 0;
+        let mut start = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' => {
+                    if i > start {
+                        builder.token(SyntaxKind::TEXT.into(), &seg[start..i]);
+                    }
+                    builder.token(SyntaxKind::NEWLINE.into(), "\n");
+                    i += 1;
+                    start = i;
+                }
+                b'\r' => {
+                    if i > start {
+                        builder.token(SyntaxKind::TEXT.into(), &seg[start..i]);
+                    }
+                    let n = if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                        2
+                    } else {
+                        1
+                    };
+                    builder.token(SyntaxKind::NEWLINE.into(), &seg[i..i + n]);
+                    i += n;
+                    start = i;
+                }
+                _ => i += 1,
+            }
+        }
+        if start < bytes.len() {
+            builder.token(SyntaxKind::TEXT.into(), &seg[start..]);
+        }
+    }
+
+    if spans.indent > 0 {
+        builder.token(SyntaxKind::WHITESPACE.into(), &s[..spans.indent]);
+    }
+
+    builder.start_node(SyntaxKind::LINK.into());
+
+    builder.start_node(SyntaxKind::LINK_START.into());
+    builder.token(SyntaxKind::LINK_START.into(), "[");
+    builder.finish_node();
+
+    builder.start_node(SyntaxKind::LINK_TEXT.into());
+    emit_text_lines(builder, &s[spans.indent + 1..spans.label_close]);
+    builder.finish_node();
+
+    builder.token(SyntaxKind::TEXT.into(), "]");
+    builder.finish_node(); // LINK
+
+    builder.token(SyntaxKind::TEXT.into(), ":");
+    emit_separator(builder, &s[spans.colon + 1..spans.url.start]);
+
+    builder.start_node(SyntaxKind::REFERENCE_URL.into());
+    if spans.url_is_angle {
+        builder.token(SyntaxKind::LINK_DEST_START.into(), "<");
+        let inner = &s[spans.url.start + 1..spans.url.end - 1];
+        if !inner.is_empty() {
+            builder.token(SyntaxKind::TEXT.into(), inner);
+        }
+        builder.token(SyntaxKind::LINK_DEST_END.into(), ">");
+    } else {
+        builder.token(SyntaxKind::TEXT.into(), &s[spans.url.clone()]);
+    }
+    builder.finish_node(); // REFERENCE_URL
+
+    let last_end = if let Some(title) = spans.title.clone() {
+        emit_separator(builder, &s[spans.url.end..title.start]);
+        builder.start_node(SyntaxKind::REFERENCE_TITLE.into());
+        builder.token(SyntaxKind::TEXT.into(), &s[title.clone()]);
+        builder.finish_node(); // REFERENCE_TITLE
+        title.end
+    } else {
+        spans.url.end
+    };
+
+    emit_text_lines(builder, &s[last_end..]);
+}
+
 #[cfg(test)]
 mod tests {
+
     use super::{line_is_mmd_link_attribute_continuation, try_parse_reference_definition};
     use crate::syntax::SyntaxKind;
 

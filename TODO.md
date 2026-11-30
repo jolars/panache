@@ -242,138 +242,20 @@ analogue; do not re-audit them: call hierarchy, type hierarchy,
 
 ## Parser
 
-### Block parser replacement
-
-Develop the replacement on the `block-parser` branch behind
-`experimental-block-parser`. Switch all production entry points in one cutover
-once the replacement meets the gates below. See the [prototype
-measurements](benches/PERFORMANCE.md#experimental-block-planner) for the
-starting point.
-
-Before the cutover, rerun `compare_block_parsers` in release mode after each
-major parser change or completed roadmap item. Use the same machine, documents,
-and parser options. Record the median and p95 for full parses and incremental
-edits for both engines, along with any files that did not reach timing. Compare
-the results with the previous checkpoint to spot regressions.
-
-- [x] Build a block-planning prototype and measure full parses and chained edits
-  on real CommonMark and Quarto documents with identical CSTs and
-  diagnostics.
-- [x] Thread resolved project options through both engines. Start with Quarto
-  project configs that override extension defaults. Test enabled and
-  disabled constructs, dialect selection, and Pandoc compatibility settings.
-  Add an extension-heavy Quarto document from the existing benchmark corpus.
-- [x] Port the first mixed list and block quote slice for CommonMark and Quarto.
-  Plan continuation, interruption, and finalization before CST emission.
-  Check source, CST, and diagnostic parity for the covered cases.
-- [x] Finish CommonMark list and block quote planning. Cover blank-line
-  ownership, marker and indentation edge cases, lazy continuation, and
-  interruption by core blocks. Pin newly supported spec examples.
-- [x] Finish Pandoc list and block quote planning. Cover fancy and example
-  markers, blank-line and indentation extensions, and
-  compatibility-dependent sublists. Move simple lists onto the shared
-  planner once both dialects preserve their existing CSTs.
-- [x] Port definition lists and footnote bodies. Cover nested blocks and the
-  lines that end each body, and pin the CST with Pandoc fixtures.
-- [x] Port grid tables, including nested content and compatibility-dependent
-  cell compacting. Recheck the default Quarto benchmark documents.
-- [x] Port Pandoc simple and multiline tables. Check caption placement and table
-  boundaries inside containers against Pandoc-native fixtures.
-- [x] Port Pandoc HTML blocks. Check raw HTML, Markdown inside HTML, and open
-  and close tag boundaries inside lists and block quotes.
-- [x] Port Pandoc line blocks, title blocks, and raw TeX blocks. Check each
-  construct with its extension enabled and disabled.
-- [x] Port display math and fenced math. Check block boundaries, lossless
-  emission, and diagnostics across the dialects that support them.
-- [x] Enable the Pandoc, R Markdown, and MultiMarkdown flavors in the
-  replacement. Check their flavor defaults and port any remaining
-  flavor-specific metadata or block rules.
-- [x] Enable GFM and Jupyter. Cover alerts, task items, and notebook-specific
-  block handling with focused parity fixtures.
-- [x] Enable Hugo and mdsvex. Cover block shortcodes and Svelte blocks with
-  their respective flavor fixtures.
-- [x] Port MyST directives, targets, and other MyST block rules. Check directive
-  body and closing-fence behavior against the MyST fixtures.
-- [x] Port VitePress containers and alert handling. Check nested containers,
-  code fences, and unclosed containers.
-- [x] Finalize the block-to-inline handoff. Have the planner resolve block
-  boundaries and pass finalized content ranges to inline parsing. Remove
-  redundant boundary checks and scans, and preserve source prefixes during
-  CST emission. Pin the Pandoc case where a backtick line closes an inline
-  code span rather than opening a fenced block.
-- [x] Sweep the golden suites and CommonMark and Pandoc conformance for lossless
-  source, CST, and diagnostic parity. Check resolved extension overrides and
-  compatibility targets. Verify intentional differences against the upstream
-  reference and pin them with fixtures.
-- [x] Run full-parse parity on representative projects for each flavor. Record
-  unsupported constructs and divergences by file and source offset, then
-  close them in focused slices before the cutover. See the [project parity
-  checkpoint](benches/PERFORMANCE.md#project-full-parse-parity-checkpoint).
-- [x] Gate incremental correctness with chained edits and seeded fuzzing on the
-  shared reparser. Check full-parse equivalence, diagnostics, subtree
-  identity, fallback behavior, and fragment work.
-- [x] Run the release throughput, incremental latency, and LSP gates using the
-  same documents and resolved options for both engines. Review the completed
-  container rules and record whether the planner simplifies them. See the
-  [pre-cutover
-  checkpoint](benches/PERFORMANCE.md#pre-cutover-performance-checkpoint) for
-  the incremental gate failures.
-- [x] Preserve source in nested containers. The unfinished Quarto fence that
-  starts with `- > -` followed by a space and three backticks stays plain
-  text until a closing fence appears. The Hugo definition
-  `Term\n: <div>\n- item\n</div>\n` emits the marker once. A chained edit
-  regression checks incremental parsing as the fence opens and closes.
-- [x] Preserve the public `ParserOptions` contract when callers set flavor and
-  dialect independently. Cover those options through the document and
-  fragment APIs, including parses with cached reference definitions.
-- [x] Move the remaining Pandoc HTML subparses onto the planner. Cover lifted
-  Markdown bodies, content after a closing tag, and the bounded probe for
-  trailing lines. Preserve reference labels, source prefixes, and container
-  boundaries. Trace these paths to verify they use the planner throughout.
-- [x] Run the workspace suite in a temporary checkout with the planner behind
-  the normal document and fragment APIs and the incremental reparser.
-  Resolve the remaining regressions in table and quote boundaries, list-item
-  metadata, and the Setext heading that changes the empty-list-item lint
-  diagnostic. Review CST and formatter changes against the existing behavior
-  and the upstream dialect reference.
-- [x] Investigate the planner's incremental timing misses before cutover. Find
-  why the Pandoc manual's late edit takes longer and why the scattered
-  four-change edit costs more than a full parse. Use absolute edit latency
-  alongside speedup ratios when setting the thresholds. Preserve the
-  correctness, reuse, and fallback checks. See the [incremental timing
-  follow-up](benches/PERFORMANCE.md#incremental-timing-follow-up).
-- [x] Return a lossless tree for unfinished or unclaimed nested content. The
-  planner now handles a GFM footnote with an unclosed code fence, the Hugo
-  definition `Term\n: ---\n`, and the Quarto quoted div
-  `> ::: note\n>   \t> x\n> :::\n`. An edit test checks container boundaries
-  and full-parse equivalence as the footnote fence opens and closes.
-- [x] Build the planner's reference label set from recognized definition blocks,
-  including definitions in containers and lifted Pandoc HTML. Full parses
-  return their labels to Salsa for reuse by incremental fragments. Decline a
-  splice when it changes the recognized labels in its window. Keep explicit
-  caller-supplied sets authoritative.
-- [ ] In one cutover, route the parser API, CLI, formatter, linter, LSP, and
-  WASM through the replacement, including the formatter's direct fragment
-  parses. Remove the old engine, comparison feature, and dual-engine
-  dispatch. Promote the reviewed planner snapshots and formatter
-  expectations to the standard golden suites. Keep focused regressions and
-  rerun workspace checks, the WASM target check, conformance, and release
-  benchmarks after the switch.
-
-#### Follow-up cleanup
+### Block parsing
 
 - [ ] Share fence termination and literal fallback rules between document and
   container dispatch where the dialect semantics agree. Keep container
   ownership in the frame stack and preserve deferred CST emission.
 - [ ] Use the inline lexer's escape and opaque-span rules when deciding whether
   a bare Pandoc backtick line closes a code span. An escaped backtick run in
-  prose can currently cause both engines to absorb a fenced code block into
+  prose can currently cause the parser to absorb a fenced code block into
   the paragraph. Check the block boundary against Pandoc and retain coverage
   for genuine multiline code spans.
 - [ ] Preserve diagnostics from lifted Pandoc HTML bodies and map their ranges
   back to the original document, including container prefixes. For example,
   malformed YAML with `title: [bad` reports an error at document root, but
-  both engines drop that error when the YAML block is inside a lifted
+  the parser drops that error when the YAML block is inside a lifted
   `<div>`.
 - [ ] Pass the parsed MyST directive opener from document dispatch to the
   container planner so it can reuse the opening-line decision.
@@ -386,9 +268,9 @@ the results with the previous checkpoint to spot regressions.
 Note any known parser issues here.
 
 - [ ] Honor `lists-without-preceding-blankline` when a list interrupts prose.
-  With the extension enabled, both Panache engines keep `Intro` followed by
-  `- Item` in one paragraph, including when both lines have quote markers.
-  Pandoc 3.14 opens a list in both cases with
+  With the extension enabled, Panache keeps `Intro` followed by `- Item` in
+  one paragraph, including when both lines have quote markers. Pandoc 3.14
+  opens a list in both cases with
   `pandoc -f markdown+lists_without_preceding_blankline -t native`.
 
 - [ ] Stop letting `pandoc_ast.rs` drift into a second-stage parser. Load-
@@ -403,14 +285,6 @@ Note any known parser issues here.
   projector to recompute it. Each bucket below is its own bounded step,
   verified against pandoc-native + CommonMark (both must stay byte-identical
   or improve).
-
-- [ ] `prepare_yaml_content` is still worth a second look now that the indent
-  gate landed: the dispatcher reaches `detect_prepared` for the same line
-  2-3 times per parse (via `continuation.rs`'s re-detection), so the gate is
-  recomputed for content it has already seen. A per-parse memo would
-  collapse that, but it needs parse-scoped storage (a thread-local cache
-  would retain green trees across parses and would also flatter the
-  benchmark, which reuses one process).
 
 - [x] Fix the CST placement of a restricted ordered marker after an outdented
   mixed-style list. Reproducer (with `\n` denoting newlines):
@@ -445,23 +319,12 @@ no reason.
 
 #### Cost ceilings
 
-- [x] **Defer `refdef_set`'s whole-document scan until reparse fallback.** A
-  successful reparse proves its edit cannot change a reference definition,
-  so it retains the previous set; only a declined attempt scans before the
-  full parse.
+- [x] **Reuse reference labels across safe splices.** A full parse collects
+  labels from recognized definitions.
 
 - [x] **`diff_edit` re-derives an edit the LSP already knows.** Carry the
   coalesced edit through the reparse side channel instead of walking both
   whole texts before every attempt.
-
-- [x] **Share `BlockParserRegistry` across parses.** `Parser` now borrows one
-  lazily initialized process-wide registry instead of allocating and
-  populating a vector of 27 boxed parser trait objects on every parse. The
-  expected small-region exemption still does not pay: with a 4 KiB
-  always-try floor, `multi_change_utf16_4` measured 8.27 us against a 3.85
-  us full parse, and `multi_change_small_4` measured 97.38 us against 44.28
-  us. The fractional guard therefore remains in force for small documents
-  too.
 
 - [ ] **The write-phase medium row is only break-even.** `large_authoring.qmd`
   measures 1.05x end to end (`benches/lsp_write_phase.rs`) where
@@ -582,14 +445,8 @@ the spec files in `assets/pandoc-spec/`.
 - [x] Nested fenced divs
 - [x] Colon count normalization based on nesting
 - [x] Proper formatting with attribute preservation
-- [x] Top-level indented lone `:::` diverges from pandoc. Panache accepted up to
-  3 leading spaces on a closing fence, so `::: outer\ntext\n  :::` closed
-  the div; pandoc instead treats the indented `:::` as paragraph text and
-  leaves the div implicitly closed at EOF (`Str ":::"`). Fixed by tracking
-  the opener's indent on `Container::FencedDiv` and rejecting a closer more
-  indented than its opener in `FencedDivCloseParser` (scoped to the no-list
-  frame so the #439 in-list handling is untouched). Surfaced 2026-07-28
-  while fixing #439.
+- [x] Treat a top-level closing fence indented past its opener as literal text,
+  matching Pandoc.
 - [ ] Nested fenced divs inside a list item are mis-parsed: the outer div is
   left unclosed and its trailing `:::` becomes stray text, which surfaces as
   a `stray-fenced-div-markers` lint false positive (e.g.

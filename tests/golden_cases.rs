@@ -120,8 +120,19 @@ fn run_golden_case(case_name: &str) {
     let output_twice = format(&output, config.clone(), None);
     similar_asserts::assert_eq!(output, output_twice, "idempotency: {}", case_name);
 
-    #[cfg(feature = "experimental-block-parser")]
-    assert_block_planner_parity(case_name, &input, &output, config.as_ref().unwrap());
+    for (source, native_name) in [(&input, "input.native"), (&output, "expected.native")] {
+        if let Ok(expected) = fs::read_to_string(dir.join(native_name)) {
+            use panache_parser::{pandoc_ast::normalize_native, to_pandoc_ast_with_options};
+            let options = config.as_ref().unwrap().parser_options();
+            let tree = panache_parser::parser::Parser::new(source, &options).parse();
+            let actual = to_pandoc_ast_with_options(&tree, &options);
+            assert_eq!(
+                normalize_native(&actual),
+                normalize_native(&expected),
+                "{case_name}"
+            );
+        }
+    }
 
     if update_expected {
         fs::write(&expected_path, &output).unwrap();
@@ -133,83 +144,10 @@ fn run_golden_case(case_name: &str) {
     similar_asserts::assert_eq!(expected, output, "case: {}", case_name);
 }
 
-#[cfg(feature = "experimental-block-parser")]
-fn assert_block_planner_parity(case_name: &str, input: &str, output: &str, config: &Config) {
-    use panache::format_with_tree;
-    use panache_parser::parser::experimental_block;
-
-    use panache_parser::{pandoc_ast::normalize_native, to_pandoc_ast};
-
-    let expected_native = match case_name {
-        "quoted_para_in_list_item_stops_at_html_closer" => Some(include_str!(
-            "../crates/panache-parser/tests/fixtures/cases/quoted_para_in_list_item_stops_at_html_closer/planner.native"
-        )),
-        "pipe_table_marker_line_in_blockquote" => Some(include_str!(
-            "../crates/panache-parser/tests/fixtures/cases/list_item_pipe_table_marker_line_blockquote_pandoc/planner.native"
-        )),
-        "issue_246_nested_list_idempotency" => Some(include_str!(
-            "fixtures/cases/issue_246_nested_list_idempotency/planner.native"
-        )),
-        _ => None,
-    };
-    let output = if case_name == "issue_246_nested_list_idempotency" {
-        include_str!("fixtures/cases/issue_246_nested_list_idempotency/planner.expected.md")
-    } else {
-        output
-    };
-
-    let options = config.parser_options();
-    for (source, expected_native) in [
-        (input, expected_native),
-        (
-            output,
-            if case_name == "issue_246_nested_list_idempotency" {
-                Some(include_str!(
-                    "fixtures/cases/issue_246_nested_list_idempotency/planner.expected.native"
-                ))
-            } else {
-                expected_native
-            },
-        ),
-    ] {
-        let (planned, planned_errors, labels) =
-            experimental_block::try_parse_and_collect_refdefs(source, &options)
-                .unwrap_or_else(|gap| panic!("{case_name}: {gap:?}"));
-        let (legacy, legacy_errors) =
-            panache::parser::parse_with_refdefs_and_errors(source, Some(config.clone()), labels);
-
-        assert_eq!(
-            planned.to_string(),
-            source,
-            "{case_name}: source round-trip"
-        );
-        assert_eq!(planned_errors, legacy_errors, "{case_name}: diagnostics");
-        if let Some(expected_native) = expected_native {
-            assert_eq!(
-                normalize_native(&to_pandoc_ast(&planned)),
-                normalize_native(expected_native),
-                "{case_name}: Pandoc-native output"
-            );
-        } else {
-            assert_eq!(
-                planned.green(),
-                legacy.green(),
-                "{case_name}: CST for {source:?}\nplanner {planned:#?}\nincumbent {legacy:#?}"
-            );
-        }
-        similar_asserts::assert_eq!(
-            format_with_tree(source, &planned, config, None),
-            output,
-            "{case_name}: planner formatting"
-        );
-    }
-}
-
 #[test]
-#[cfg(feature = "experimental-block-parser")]
-fn planner_preserves_html_closers_at_list_item_table_and_quote_boundaries() {
+fn formatter_preserves_html_closers_at_list_item_table_and_quote_boundaries() {
     use panache::format_with_tree;
-    use panache_parser::parser::experimental_block::try_parse_with_errors;
+    use panache_parser::parser::Parser;
 
     let config = Config::default();
     for input in [
@@ -219,7 +157,7 @@ fn planner_preserves_html_closers_at_list_item_table_and_quote_boundaries() {
         "- <div>\n\n  - sub\n\n    A    B\n    --- ---\n    x    y\n  </div>\n",
         "- <div>\n\n  > a\n   </div>\n",
     ] {
-        let (tree, errors) = try_parse_with_errors(input, &config.parser_options()).unwrap();
+        let (tree, errors) = Parser::new(input, &config.parser_options()).parse_with_errors();
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(format_with_tree(input, &tree, &config, None), input);
     }

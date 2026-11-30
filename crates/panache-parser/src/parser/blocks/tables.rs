@@ -245,44 +245,6 @@ impl<'s, 'a, 'p> LineView for UniformStripView<'s, 'a, 'p> {
     }
 }
 
-/// A [`LineView`] that strips `content_col` columns of leading whitespace
-/// from every line of an inner view, on top of whatever the inner view
-/// strips. The first-content-line term lookahead reads captions through
-/// this: a footnote or definition body's content column is 4, so its
-/// `    : cap` line fails [`try_parse_caption_prefix`]'s <= 3 indent gate
-/// when probed raw, and a caption-led table in the body would wrongly
-/// promote the body's first line to a definition term.
-///
-/// `frame_verdict` composes: a line must reach the inner view's frame
-/// *and* the content column to count as inside. Blank lines fall out as
-/// `Dedented`, which the caption probe already exempts.
-pub(crate) struct ContentColStripView<'v, V: LineView + ?Sized> {
-    pub inner: &'v V,
-    pub content_col: usize,
-}
-
-impl<V: LineView + ?Sized> LineView for ContentColStripView<'_, V> {
-    fn line(&self, i: usize) -> &str {
-        super::container_prefix::strip_list_indent(self.inner.line(i), self.content_col)
-    }
-    fn line_count(&self) -> usize {
-        self.inner.line_count()
-    }
-    fn frame_verdict(&self, i: usize) -> FrameVerdict<'_> {
-        let inner_verdict = self.inner.frame_verdict(i);
-        if !inner_verdict.reaches_frame() {
-            return inner_verdict;
-        }
-        super::container_prefix::resolve_content_indent(self.inner.line(i), self.content_col)
-    }
-    fn ends_container_lines(&self, i: usize) -> bool {
-        self.inner.ends_container_lines(i)
-    }
-    fn run_end_supplies_blank(&self, i: usize) -> bool {
-        self.inner.run_end_supplies_blank(i)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Alignment {
     Left,
@@ -980,7 +942,6 @@ impl PreparedDashTable {
         self.caption_before.is_some() || self.caption_after.is_some()
     }
 
-    #[cfg(feature = "experimental-block-parser")]
     pub(crate) fn with_html_closer_row(mut self, closer: Option<usize>) -> Self {
         self.html_closer_row = closer;
         self
@@ -1087,6 +1048,7 @@ fn emit_dash_separator(
 }
 
 /// Try to parse a simple table starting at the given position.
+#[cfg(test)]
 pub(crate) fn try_parse_simple_table(
     window: &StrippedLines<'_, '_>,
     builder: &mut GreenNodeBuilder<'static>,
@@ -1629,27 +1591,9 @@ fn emit_pipe_table_row_content(
     }
 }
 
-/// Probe for a pipe table opening at the window's first line whose header
-/// row and delimiter row agree on their column count, returning the lines
-/// it would consume.
-///
-/// A table of two lines or more is one whose delimiter row is the line after
-/// the dispatch line, which is what makes the caller's claim safe: the
-/// delimiter row owns the column count, so a header with surplus cells
-/// re-parses to the same shape after formatting (the formatter leaves such a
-/// table byte-for-byte as written rather than writing a column count of its
-/// own).
-pub(crate) fn opens_multiline_pipe_table(
-    window: &StrippedLines<'_, '_>,
-    config: &ParserOptions,
-) -> Option<usize> {
-    let mut probe = GreenNodeBuilder::new();
-    let consumed = try_parse_pipe_table(window, &mut probe, config)?;
-    (consumed >= 2).then_some(consumed)
-}
-
 /// Try to parse a pipe table starting at the given position.
 /// Returns the number of lines consumed if successful.
+#[cfg(test)]
 pub(crate) fn try_parse_pipe_table(
     window: &StrippedLines<'_, '_>,
     builder: &mut GreenNodeBuilder<'static>,
@@ -2798,6 +2742,7 @@ fn emit_grid_table_row(
     builder.finish_node();
 }
 
+#[cfg(test)]
 pub(crate) fn try_parse_grid_table(
     window: &StrippedLines<'_, '_>,
     builder: &mut GreenNodeBuilder<'static>,
@@ -2931,7 +2876,6 @@ pub(crate) fn prepare_grid_table(window: &StrippedLines<'_, '_>) -> Option<Prepa
 }
 
 impl PreparedGridTable {
-    #[cfg(feature = "experimental-block-parser")]
     pub(crate) fn can_open_on_list_marker(&self, window: &StrippedLines<'_, '_>) -> bool {
         self.caption_before.is_some()
             || self.caption_after.is_some()
@@ -3401,6 +3345,7 @@ fn multiline_table_shape(window: &StrippedLines<'_, '_>) -> Option<MultilineShap
 }
 
 /// Try to parse a multiline table starting at the given position.
+#[cfg(test)]
 pub(crate) fn try_parse_multiline_table(
     window: &StrippedLines<'_, '_>,
     builder: &mut GreenNodeBuilder<'static>,

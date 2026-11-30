@@ -34,8 +34,7 @@ pub(crate) fn parse_and_collect_refdefs(
     panache_parser::parser::parse_and_collect_refdefs(input, Some(config.parser_options()))
 }
 
-/// Parse with a caller-supplied refdef set, skipping the
-/// `collect_refdef_labels` scan. See
+/// Parse with a caller-supplied reference label set. See
 /// [`panache_parser::parse_with_refdefs`].
 pub fn parse_with_refdefs(input: &str, config: Option<Config>, refdefs: RefdefMap) -> SyntaxNode {
     let parser_config = config.map(|c| c.parser_options());

@@ -1,10 +1,7 @@
 //! Hugo's opaque syntax must be claimed before Markdown block interruption.
 
-use std::any::Any;
-
 use rowan::GreenNodeBuilder;
 
-use crate::parser::block_dispatcher::{BlockContext, BlockDetectionResult, BlockParser};
 use crate::parser::inlines::hugo::{self, HugoIndex, HugoSpan};
 use crate::parser::inlines::sink::{InjectedMarker, MarkerInjectingSink};
 use crate::syntax::SyntaxKind;
@@ -78,7 +75,6 @@ impl PreparedShortcode {
             && self.text[self.start + self.span.end..].trim().is_empty()
     }
 
-    #[cfg(feature = "experimental-block-parser")]
     pub(crate) fn join_dispatch_indent(&mut self) {
         if self.markers.get(1).is_some_and(|(offset, _)| *offset == 0) {
             let (_, second) = self.markers.remove(1);
@@ -249,46 +245,6 @@ fn prepare_from_lookahead(
     None
 }
 
-pub(crate) struct HugoShortcodeParser;
-
-impl BlockParser for HugoShortcodeParser {
-    fn detect_prepared(
-        &self,
-        ctx: &BlockContext,
-        lines: &StrippedLines<'_, '_>,
-    ) -> Option<(BlockDetectionResult, Option<Box<dyn Any>>)> {
-        if !ctx.config.extensions.hugo_shortcodes {
-            return None;
-        }
-        let prepared = prepare(lines, false, None)?;
-        if prepared.start > 3 || !prepared.is_standalone() {
-            return None;
-        }
-        Some((
-            BlockDetectionResult::YesCanInterrupt,
-            Some(Box::new(prepared)),
-        ))
-    }
-
-    fn parse_prepared(
-        &self,
-        _ctx: &BlockContext,
-        builder: &mut GreenNodeBuilder<'static>,
-        _lines: &StrippedLines<'_, '_>,
-        payload: Option<&dyn Any>,
-    ) -> usize {
-        let prepared = payload
-            .and_then(|p| p.downcast_ref::<PreparedShortcode>())
-            .expect("Hugo detection carries its prepared span");
-        emit_prepared(builder, prepared);
-        prepared.line_count
-    }
-
-    fn name(&self) -> &'static str {
-        "hugo_shortcode"
-    }
-}
-
 pub(crate) fn emit_prepared(builder: &mut GreenNodeBuilder<'static>, prepared: &PreparedShortcode) {
     emit_prepared_block(builder, prepared, false);
 }
@@ -328,44 +284,6 @@ fn emit_prepared_block(
     }
     sink.finish();
     builder.finish_node();
-}
-
-pub(crate) struct TomlMetadataParser;
-
-impl BlockParser for TomlMetadataParser {
-    fn detect_prepared(
-        &self,
-        ctx: &BlockContext,
-        lines: &StrippedLines<'_, '_>,
-    ) -> Option<(BlockDetectionResult, Option<Box<dyn Any>>)> {
-        if !ctx.config.extensions.toml_metadata_block
-            || !ctx.at_document_start
-            || ctx.in_list
-            || ctx.blockquote_depth > 0
-        {
-            return None;
-        }
-        let count = prepare_toml_metadata(lines)?;
-        Some((BlockDetectionResult::Yes, Some(Box::new(count))))
-    }
-
-    fn parse_prepared(
-        &self,
-        _ctx: &BlockContext,
-        builder: &mut GreenNodeBuilder<'static>,
-        lines: &StrippedLines<'_, '_>,
-        payload: Option<&dyn Any>,
-    ) -> usize {
-        let count = *payload
-            .and_then(|p| p.downcast_ref::<usize>())
-            .expect("TOML detection carries its closing position");
-        emit_toml_metadata(builder, &lines.raw()[lines.pos()..lines.pos() + count]);
-        count
-    }
-
-    fn name(&self) -> &'static str {
-        "toml_metadata"
-    }
 }
 
 pub(crate) fn prepare_toml_metadata(lines: &StrippedLines<'_, '_>) -> Option<usize> {

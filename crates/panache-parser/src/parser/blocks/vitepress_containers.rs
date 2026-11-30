@@ -3,18 +3,12 @@
 use rowan::GreenNodeBuilder;
 
 use super::container_prefix::StrippedLines;
-use crate::parser::block_dispatcher::{
-    BlockContext, BlockDetectionResult, BlockEffect, BlockParser,
-};
 use crate::parser::utils::{
     attributes::{emit_attribute_node, try_parse_trailing_attributes_allow_after_bracket},
     container_stack::{leading_indent, leading_indent_from},
     helpers::{is_blank_line, strip_newline},
 };
 use crate::syntax::SyntaxKind;
-use std::any::Any;
-
-pub(crate) struct VitePressContainerParser;
 
 pub(crate) struct OpenContainer {
     pub(in crate::parser) list_prefix_bytes: usize,
@@ -172,45 +166,6 @@ impl OpenContainer {
     }
 }
 
-impl BlockParser for VitePressContainerParser {
-    fn effect(&self) -> BlockEffect {
-        BlockEffect::OpenVitePressContainer
-    }
-
-    fn detect_prepared(
-        &self,
-        ctx: &BlockContext,
-        lines: &StrippedLines<'_, '_>,
-    ) -> Option<(BlockDetectionResult, Option<Box<dyn Any>>)> {
-        if !ctx.config.extensions.vitepress_containers {
-            return None;
-        }
-        let line = lines.first_unconditional();
-        let raw = lines.raw_at(0);
-        let mut open = OpenContainer::parse_in_frame(line, &raw[..raw.len() - line.len()])?;
-        open.list_prefix_bytes = lines.first().strip_suffix(line)?.len();
-        Some((BlockDetectionResult::YesCanInterrupt, Some(Box::new(open))))
-    }
-
-    fn parse_prepared(
-        &self,
-        ctx: &BlockContext,
-        builder: &mut GreenNodeBuilder<'static>,
-        lines: &StrippedLines<'_, '_>,
-        payload: Option<&dyn Any>,
-    ) -> usize {
-        let open = payload
-            .and_then(|payload| payload.downcast_ref::<OpenContainer>())
-            .expect("VitePress container opener was prepared");
-        open.emit(builder, lines.first(), ctx.config.flavor);
-        1
-    }
-
-    fn name(&self) -> &'static str {
-        "vitepress_container"
-    }
-}
-
 pub(crate) fn emit_close(builder: &mut GreenNodeBuilder<'static>, line: &str) {
     let (content, newline) = strip_newline(line);
     let (_, indent) = leading_indent(content);
@@ -271,8 +226,6 @@ fn token(builder: &mut GreenNodeBuilder<'static>, kind: SyntaxKind, text: &str) 
 
 /// A VitePress code import is one physical line, including its path, options,
 /// and tab label. Those fields are interpreted by VitePress.
-pub(crate) struct VitePressSnippetParser;
-
 pub(crate) fn snippet_marker_offset(line: &str, prefix: &str) -> Option<usize> {
     let (columns, offset) = frame_indent(line, prefix);
     (columns < 4 && line[offset..].starts_with("<<<")).then_some(offset)
@@ -311,49 +264,6 @@ pub(crate) fn emit_snippet(
     builder.finish_node();
 }
 
-impl BlockParser for VitePressSnippetParser {
-    fn detect_prepared(
-        &self,
-        ctx: &BlockContext,
-        lines: &StrippedLines<'_, '_>,
-    ) -> Option<(BlockDetectionResult, Option<Box<dyn Any>>)> {
-        if ctx.config.flavor != crate::options::Flavor::VitePress
-            || ctx.paragraph_open
-            || ctx.list_item_content_open
-        {
-            return None;
-        }
-        let line = lines.first_unconditional();
-        let raw = lines.raw_at(0);
-        let prefix_bytes = lines.first().strip_suffix(line)?.len();
-        let marker = snippet_marker_offset(line, &raw[..raw.len() - line.len()])?;
-        Some((
-            BlockDetectionResult::Yes,
-            Some(Box::new((prefix_bytes, marker))),
-        ))
-    }
-
-    fn parse_prepared(
-        &self,
-        _ctx: &BlockContext,
-        builder: &mut GreenNodeBuilder<'static>,
-        lines: &StrippedLines<'_, '_>,
-        payload: Option<&dyn Any>,
-    ) -> usize {
-        let &(prefix_bytes, marker) = payload
-            .and_then(|payload| payload.downcast_ref::<(usize, usize)>())
-            .expect("VitePress snippet was prepared");
-        emit_snippet(builder, lines.first(), prefix_bytes, marker);
-        1
-    }
-
-    fn name(&self) -> &'static str {
-        "vitepress_snippet"
-    }
-}
-
-pub(crate) struct VitePressTocParser;
-
 pub(crate) fn toc_marker_offset(line: &str, prefix: &str) -> Option<usize> {
     let (columns, offset) = frame_indent(line, prefix);
     let marker = strip_newline(&line[offset..]).0.split(' ').next()?;
@@ -386,52 +296,12 @@ pub(crate) fn emit_toc(
     builder.finish_node();
 }
 
-impl BlockParser for VitePressTocParser {
-    fn detect_prepared(
-        &self,
-        ctx: &BlockContext,
-        lines: &StrippedLines<'_, '_>,
-    ) -> Option<(BlockDetectionResult, Option<Box<dyn Any>>)> {
-        if ctx.config.flavor != crate::options::Flavor::VitePress {
-            return None;
-        }
-        let line = lines.first_unconditional();
-        let raw = lines.raw_at(0);
-        let prefix_bytes = lines.first().strip_suffix(line)?.len();
-        let marker = toc_marker_offset(line, &raw[..raw.len() - line.len()])?;
-        Some((
-            BlockDetectionResult::YesCanInterrupt,
-            Some(Box::new((prefix_bytes, marker))),
-        ))
-    }
-
-    fn parse_prepared(
-        &self,
-        _ctx: &BlockContext,
-        builder: &mut GreenNodeBuilder<'static>,
-        lines: &StrippedLines<'_, '_>,
-        payload: Option<&dyn Any>,
-    ) -> usize {
-        let &(prefix, marker) = payload
-            .and_then(|payload| payload.downcast_ref::<(usize, usize)>())
-            .expect("VitePress table of contents was prepared");
-        emit_toc(builder, lines.first(), prefix, marker);
-        1
-    }
-
-    fn name(&self) -> &'static str {
-        "vitepress_toc"
-    }
-}
-
 /// The standalone VitePress markers use the same frame columns as containers.
-#[cfg(feature = "experimental-block-parser")]
 pub(in crate::parser) enum Leaf {
     Snippet(usize),
     Toc(usize),
 }
 
-#[cfg(feature = "experimental-block-parser")]
 impl Leaf {
     pub fn detect(line: &str, prefix: &str, allow_snippet: bool) -> Option<Self> {
         let marker = line.trim_start_matches([' ', '\t']).as_bytes().first()?;

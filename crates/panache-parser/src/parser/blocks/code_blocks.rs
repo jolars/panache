@@ -8,10 +8,10 @@ use rowan::{GreenNodeBuilder, TextRange};
 
 use super::blockquotes::{count_blockquote_markers, strip_n_blockquote_markers};
 use super::container_prefix::{
-    ContainerPrefix, StrippedLines, advance_emitted_marker_columns, content_line_prefix_tail,
+    StrippedLines, advance_emitted_marker_columns, content_line_prefix_tail,
 };
 use super::myst_directives::DirectiveCloser;
-use crate::options::{Dialect, Flavor, ParserOptions};
+use crate::options::{Flavor, ParserOptions};
 use crate::parser::utils::container_stack::{byte_index_at_column, leading_indent};
 use crate::parser::utils::tree_copy::copy_green_children;
 use crate::parser::yaml::{
@@ -1069,62 +1069,6 @@ fn emit_code_info_node(
     builder.finish_node(); // CodeInfo
 }
 
-/// Parse a fenced code block, consuming lines from the parser.
-/// Parse a fenced code block, consuming lines from the parser.
-/// Returns the new position after the code block.
-///
-/// All container geometry (blockquote depth, list-item indent,
-/// footnote/definition base indent, and the bq-vs-list strip order) is
-/// derived from `window.prefix()`; detection scans and the open-fence
-/// emitter read those derived scalars, and content/closing-fence lines
-/// re-emit their container prefix via [`StrippedLines::emit_prefix_at`].
-pub(crate) fn parse_fenced_code_block(
-    builder: &mut GreenNodeBuilder<'static>,
-    window: &StrippedLines<'_, '_>,
-    fence: FenceInfo,
-    first_line_override: Option<&str>,
-    diags: &Diagnostics,
-    options: &ParserOptions,
-    myst_directive_closer: Option<&DirectiveCloser>,
-) -> usize {
-    emit_fenced_code_block(
-        builder,
-        window,
-        fence,
-        first_line_override,
-        diags,
-        options,
-        FenceBoundary::Scan(myst_directive_closer),
-    )
-}
-
-#[cfg(feature = "experimental-block-parser")]
-pub(crate) fn emit_planned_fenced_code_block(
-    builder: &mut GreenNodeBuilder<'static>,
-    window: &StrippedLines<'_, '_>,
-    fence: FenceInfo,
-    first_line: Option<&str>,
-    diags: &Diagnostics,
-    options: &ParserOptions,
-    closed: bool,
-) {
-    emit_fenced_code_block(
-        builder,
-        window,
-        fence,
-        first_line,
-        diags,
-        options,
-        FenceBoundary::Planned(closed),
-    );
-}
-
-enum FenceBoundary<'a> {
-    Scan(Option<&'a DirectiveCloser>),
-    #[cfg(feature = "experimental-block-parser")]
-    Planned(bool),
-}
-
 /// Resolve the code span within the active block window.
 pub(crate) fn fenced_code_end(
     window: &StrippedLines<'_, '_>,
@@ -1161,15 +1105,15 @@ pub(crate) fn fenced_code_end(
     (end, false)
 }
 
-fn emit_fenced_code_block(
+pub(crate) fn emit_planned_fenced_code_block(
     builder: &mut GreenNodeBuilder<'static>,
     window: &StrippedLines<'_, '_>,
     fence: FenceInfo,
     first_line_override: Option<&str>,
     diags: &Diagnostics,
     options: &ParserOptions,
-    boundary: FenceBoundary<'_>,
-) -> usize {
+    found_closing: bool,
+) {
     let lines = window.raw();
     let start_pos = window.pos();
     let prefix = window.prefix();
@@ -1217,11 +1161,7 @@ fn emit_fenced_code_block(
     }
     builder.finish_node(); // CodeFenceOpen
 
-    let (current_pos, found_closing) = match boundary {
-        FenceBoundary::Scan(closer) => fenced_code_end(window, &fence, options.dialect, closer),
-        #[cfg(feature = "experimental-block-parser")]
-        FenceBoundary::Planned(closed) => (lines.len(), closed),
-    };
+    let current_pos = lines.len();
     let content_lines = &lines[start_pos + 1..current_pos - usize::from(found_closing)];
 
     if !content_lines.is_empty() {
@@ -1342,67 +1282,6 @@ fn emit_fenced_code_block(
     }
 
     builder.finish_node(); // CodeBlock
-
-    current_pos
-}
-
-/// Parse a GFM math fence (``` math ... ```) as DISPLAY_MATH while preserving bytes.
-///
-/// Container geometry is derived from `window.prefix()`, mirroring
-/// [`parse_fenced_code_block`].
-pub(crate) fn parse_fenced_math_block(
-    builder: &mut GreenNodeBuilder<'static>,
-    window: &StrippedLines<'_, '_>,
-    fence: FenceInfo,
-    first_line_override: Option<&str>,
-    dialect: Dialect,
-) -> usize {
-    let lines = window.raw();
-    let start_pos = window.pos();
-    let prefix = window.prefix();
-    let bq_depth = prefix.bq_depth();
-    let list_content_col = prefix.list_content_col();
-    let bq_outer = bq_outer_of_list(prefix);
-
-    let mut current_pos = start_pos + 1;
-    let mut found_closing = false;
-
-    while current_pos < lines.len() {
-        let line = lines[current_pos];
-
-        if dialect == Dialect::CommonMark {
-            if ContainerPrefix::strip_required_ops(line, prefix.ops()).is_none() {
-                break;
-            }
-        } else {
-            let probe = if bq_outer {
-                line
-            } else {
-                strip_list_indent(line, list_content_col)
-            };
-            let (line_bq_depth, _) = count_blockquote_markers(probe);
-            if line_bq_depth < bq_depth && line.trim().is_empty() {
-                break;
-            }
-        }
-
-        let inner_stripped = window.peek_prefix_at(current_pos);
-        current_pos += 1;
-        if is_closing_fence(inner_stripped, &fence) {
-            found_closing = true;
-            break;
-        }
-    }
-
-    emit_planned_fenced_math_block(
-        builder,
-        window,
-        &fence,
-        first_line_override,
-        current_pos,
-        found_closing,
-    );
-    current_pos
 }
 
 /// Emit a math fence whose continuation and closing lines have been planned.
@@ -1482,6 +1361,34 @@ pub(crate) fn emit_planned_fenced_math_block(
     }
 
     builder.finish_node(); // DisplayMath
+}
+
+pub(in crate::parser) fn fence_enabled(fence: &FenceInfo, options: &ParserOptions) -> bool {
+    let extensions = &options.extensions;
+    if (fence.fence_char == '`' && !extensions.backtick_code_blocks)
+        || (fence.fence_char == '~' && !extensions.fenced_code_blocks)
+    {
+        return false;
+    }
+    if options.dialect != crate::Dialect::Pandoc {
+        return true;
+    }
+    let info = fence.info_string.trim();
+    if info.starts_with('{') && info.ends_with('}') {
+        let enabled = if info.starts_with("{=") {
+            extensions.raw_attribute
+        } else {
+            extensions.fenced_code_attributes
+        };
+        if !enabled {
+            return false;
+        }
+    }
+    extensions.executable_code
+        || !matches!(
+            InfoString::parse(&fence.info_string).block_type,
+            CodeBlockType::Executable { .. }
+        )
 }
 
 #[cfg(test)]

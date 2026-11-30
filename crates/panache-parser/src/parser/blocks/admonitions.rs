@@ -24,6 +24,7 @@
 
 use crate::options::Extensions;
 use crate::parser::utils::helpers::strip_newline;
+use rowan::GreenNodeBuilder;
 
 /// Which marker opened the admonition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +139,49 @@ pub(crate) fn try_parse_admonition_open(content: &str, ext: &Extensions) -> Opti
         type_range,
         title_range,
     })
+}
+
+pub(crate) fn emit_admonition_marker_line(
+    builder: &mut GreenNodeBuilder<'static>,
+    first: &str,
+    adm: &AdmonitionOpen,
+) {
+    use crate::syntax::SyntaxKind;
+
+    let (line, newline) = strip_newline(first);
+
+    if adm.indent_len > 0 {
+        builder.token(SyntaxKind::WHITESPACE.into(), &line[..adm.indent_len]);
+    }
+    let marker_end = adm.indent_len + adm.marker_len;
+    builder.token(
+        SyntaxKind::ADMONITION_MARKER.into(),
+        &line[adm.indent_len..marker_end],
+    );
+    let mut cur = marker_end;
+
+    if let Some((start, end)) = adm.type_range {
+        if start > cur {
+            builder.token(SyntaxKind::WHITESPACE.into(), &line[cur..start]);
+        }
+        builder.token(SyntaxKind::ADMONITION_TYPE.into(), &line[start..end]);
+        cur = end;
+    }
+
+    if let Some((start, end)) = adm.title_range {
+        if start > cur {
+            builder.token(SyntaxKind::WHITESPACE.into(), &line[cur..start]);
+        }
+        builder.token(SyntaxKind::ADMONITION_TITLE.into(), &line[start..end]);
+        cur = end;
+    }
+
+    if cur < line.len() {
+        builder.token(SyntaxKind::WHITESPACE.into(), &line[cur..]);
+    }
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
+    }
 }
 
 #[cfg(test)]

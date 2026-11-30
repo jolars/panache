@@ -96,7 +96,6 @@ impl<'a, 'b> MarkerInjectingSink<'a, 'b> {
 
     /// Match the list buffer's grafting order by inserting each prefix before
     /// the first source token on its line, inside any nodes already opened.
-    #[cfg(feature = "experimental-block-parser")]
     pub(crate) fn with_markers_at_tokens(mut self) -> Self {
         self.markers_before_node = false;
         self

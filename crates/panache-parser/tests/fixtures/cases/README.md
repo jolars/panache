@@ -15,7 +15,5 @@ When adding or changing parser-specific coverage, update this corpus directly.
 
 Parser corpus does not keep formatter `expected.*` files, `cst.txt`, or app-level `panache.toml` files.
 
-During the block planner comparison, a fixture with an intentional CST
-difference has a separate `planner_cst_*` snapshot. Its `planner.native` file
-comes from Pandoc 3.12 with `pandoc -f markdown -t native input.md`. The
-comparison still checks byte-for-byte source preservation and diagnostic parity.
+A case can include `expected.native` to assert its projected Pandoc AST.
+Generate it with Pandoc 3.12 using `pandoc -f markdown -t native input.md`.

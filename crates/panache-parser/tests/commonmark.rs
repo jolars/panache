@@ -436,48 +436,8 @@ fn commonmark_full_report() {
     eprintln!("(json written to {})", json_path.display());
 }
 
-#[cfg(feature = "experimental-block-parser")]
 #[test]
-fn experimental_block_coverage() {
-    use panache_parser::parser::{experimental_block, parse_with_refdefs_and_errors};
-    let options = commonmark_options();
-    let examples = read_spec(&manifest_path(SPEC_FIXTURE_REL));
-    let mut failures = Vec::new();
-    for example in &examples {
-        let (tree, errors, labels) =
-            match experimental_block::try_parse_and_collect_refdefs(&example.markdown, &options) {
-                Ok(result) => result,
-                Err(gap) => {
-                    failures.push(format!(
-                        "{}: unsupported {} at byte {}",
-                        example.number, gap.construct, gap.offset
-                    ));
-                    continue;
-                }
-            };
-        let (expected, expected_errors) =
-            parse_with_refdefs_and_errors(&example.markdown, Some(options.clone()), labels);
-        if tree.to_string() != example.markdown
-            || errors != expected_errors
-            || tree.green() != expected.green()
-        {
-            failures.push(format!(
-                "{}: parser parity failed\nactual {tree:#?}\nexpected {expected:#?}",
-                example.number
-            ));
-        }
-        if !matches_expected(example, &html_renderer::render(&tree)) {
-            failures.push(format!("{}: rendered HTML differs", example.number));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[cfg(feature = "experimental-block-parser")]
-#[test]
-fn experimental_sibling_markers_close_list_item_quotes() {
-    use panache_parser::parser::experimental_block;
-
+fn sibling_markers_close_list_item_quotes() {
     for (input, expected) in [
         (
             "- > first\r\n  > continued\r\n- next",
@@ -489,7 +449,7 @@ fn experimental_sibling_markers_close_list_item_quotes() {
         ),
     ] {
         let (tree, errors) =
-            experimental_block::try_parse_with_errors(input, &commonmark_options()).unwrap();
+            panache_parser::parser::Parser::new(input, &commonmark_options()).parse_with_errors();
         assert_eq!(tree.to_string(), input);
         assert!(errors.is_empty());
         assert_eq!(
@@ -499,11 +459,8 @@ fn experimental_sibling_markers_close_list_item_quotes() {
     }
 }
 
-#[cfg(feature = "experimental-block-parser")]
 #[test]
-fn experimental_indented_code_continues_after_the_item_marker_line() {
-    use panache_parser::parser::experimental_block;
-
+fn indented_code_continues_after_the_item_marker_line() {
     for (input, expected) in [
         (
             "- >     code\n  >       second\n",
@@ -523,7 +480,7 @@ fn experimental_indented_code_continues_after_the_item_marker_line() {
         ),
     ] {
         let (tree, errors) =
-            experimental_block::try_parse_with_errors(input, &commonmark_options()).unwrap();
+            panache_parser::parser::Parser::new(input, &commonmark_options()).parse_with_errors();
         assert_eq!(tree.to_string(), input);
         assert!(errors.is_empty());
         assert_eq!(
@@ -533,15 +490,12 @@ fn experimental_indented_code_continues_after_the_item_marker_line() {
     }
 }
 
-#[cfg(feature = "experimental-block-parser")]
 #[test]
-fn experimental_reference_title_can_continue_after_a_list_marker() {
-    use panache_parser::parser::experimental_block;
-
+fn reference_title_can_continue_after_a_list_marker() {
     let input = "- [ref]: /url\n  \"title\"\n\n[ref]\n";
     let expected = "<ul>\n<li></li>\n</ul>\n<p><a href=\"/url\" title=\"title\">ref</a></p>\n";
     let (tree, errors) =
-        experimental_block::try_parse_with_errors(input, &commonmark_options()).unwrap();
+        panache_parser::parser::Parser::new(input, &commonmark_options()).parse_with_errors();
     assert_eq!(tree.to_string(), input);
     assert!(errors.is_empty());
     assert_eq!(
@@ -550,11 +504,8 @@ fn experimental_reference_title_can_continue_after_a_list_marker() {
     );
 }
 
-#[cfg(feature = "experimental-block-parser")]
 #[test]
-fn experimental_reference_definitions_continue_inside_containers() {
-    use panache_parser::parser::experimental_block;
-
+fn reference_definitions_continue_inside_containers() {
     for (input, expected) in [
         (
             "> [ref]:\n>   /url\n\n[ref]\n",
@@ -578,7 +529,7 @@ fn experimental_reference_definitions_continue_inside_containers() {
         ),
     ] {
         let (tree, errors) =
-            experimental_block::try_parse_with_errors(input, &commonmark_options()).unwrap();
+            panache_parser::parser::Parser::new(input, &commonmark_options()).parse_with_errors();
         assert_eq!(tree.to_string(), input);
         assert!(errors.is_empty());
         assert_eq!(

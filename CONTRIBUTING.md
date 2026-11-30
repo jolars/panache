@@ -155,11 +155,9 @@ This touches more places than it first appears. In order:
    `crates/panache-parser/src/options.rs`. Syntax that is unconditionally live
    changes behavior for `commonmark` and breaks that conformance suite.
 4. Add a parser module under `parser/blocks/` or `parser/inlines/`. Block
-   parsers must also be registered in `BlockParserRegistry::new()` in
-   `parser/block_dispatcher.rs`, where **list order is precedence** and mirrors
-   pandoc's reader order. Put a comment next to your entry explaining why it
-   sits where it does; a wrong slot is the most common source of subtly wrong
-   output.
+   constructs also need a planning branch in `parser/core.rs` or
+   `parser/core/containers.rs`. Place it according to the dialect's block
+   precedence, and pass the recognized structure to the CST emitter.
 5. Add a typed AST wrapper under `crates/panache-parser/src/syntax/` if the
    linter or LSP needs to inspect the node.
 6. Teach the formatter: block dispatch is the `match` in

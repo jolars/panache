@@ -419,8 +419,7 @@ test report.
 ## Dos and don'ts
 
 - **Do** read `RECAP.md` before picking a sub-target.
-- **Do** verify against pandoc-native, not the legacy parser, when a
-  fixture and the new IR disagree.
+- **Do** verify against pandoc-native when a fixture and the IR disagree.
 - **Do** keep the CommonMark conformance allowlist green every
   session. If a Pandoc-side change requires touching `inline_ir.rs`,
   re-run the allowlist test before declaring done.

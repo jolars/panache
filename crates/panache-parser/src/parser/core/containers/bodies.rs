@@ -9,7 +9,7 @@ use crate::parser::blocks::definition_lists::next_line_is_definition_marker;
 use crate::parser::blocks::reference_links::try_parse_footnote_marker;
 use crate::parser::blocks::tables::is_caption_followed_by_table;
 
-pub(in crate::parser::experimental_block) fn footnote_marker(
+pub(in crate::parser::core) fn footnote_marker(
     line: &str,
     options: &ParserOptions,
 ) -> Option<(usize, String, usize)> {
@@ -24,7 +24,7 @@ pub(in crate::parser::experimental_block) fn footnote_marker(
     Some((indent, id, indent + end))
 }
 
-pub(in crate::parser::experimental_block) fn root_definition_term(
+pub(in crate::parser::core) fn root_definition_term(
     lines: &[&str],
     pos: usize,
     options: &ParserOptions,

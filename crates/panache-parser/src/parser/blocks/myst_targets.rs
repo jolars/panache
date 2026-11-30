@@ -14,7 +14,6 @@
 
 use rowan::GreenNodeBuilder;
 
-#[cfg(feature = "experimental-block-parser")]
 use crate::options::Extensions;
 use crate::parser::utils::helpers::strip_newline;
 use crate::syntax::SyntaxKind;
@@ -141,14 +140,12 @@ pub(crate) fn try_parse_block_break(content: &str) -> Option<BlockBreak> {
     })
 }
 
-#[cfg(feature = "experimental-block-parser")]
 pub(crate) enum Leaf {
     Target(Target),
     Comment,
     BlockBreak(BlockBreak),
 }
 
-#[cfg(feature = "experimental-block-parser")]
 impl Leaf {
     pub(crate) fn detect(line: &str, extensions: &Extensions) -> Option<Self> {
         match line.trim_start_matches(' ').as_bytes().first()? {

@@ -35,15 +35,11 @@ use smallvec::SmallVec;
 use crate::options::{Dialect, ParserOptions};
 use crate::syntax::SyntaxKind;
 
-use super::super::block_dispatcher::BlockContext;
-use super::super::utils::container_stack::{
-    Container, byte_index_at_column, content_container_indent, leading_indent,
-};
+use super::super::utils::container_stack::{byte_index_at_column, leading_indent};
 use super::blockquotes::{strip_blockquote_markers_counted, strip_n_blockquote_markers};
 use super::lists::ListMarkerDetect;
 
-/// A single strip operation applied during the dispatcher's
-/// container-stack walk. Ops are applied in order; each consumes some
+/// A single strip operation for an open container. Ops are applied in order; each consumes some
 /// leading bytes of the line and the next op operates on what remains.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StripOp {
@@ -237,206 +233,8 @@ pub(crate) struct ContainerPrefix {
 }
 
 impl ContainerPrefix {
-    /// Build a strip recipe by walking the container stack from bottom
-    /// (outermost) to top (innermost).
-    ///
-    /// Each strip-contributing container pushes one op in stack order:
-    /// `BlockQuote` → `BlockQuoteMarker`, `FootnoteDefinition` /
-    /// `Definition` → `ContentIndent(content_col)`. Nested `ListItem`s
-    /// are collapsed *per section* — for each run of adjacent
-    /// `ListItem`s with no intervening strip-contributing container,
-    /// only the innermost contributes a `ListAdvance`. This matches
-    /// today's `paragraphs::current_content_col` semantics for nested
-    /// same-section lists (inner.content_col is cumulative) while still
-    /// applying outer-section list strips before an intervening
-    /// blockquote or content-indent container.
-    pub fn from_stack(
-        stack: &[Container],
-        list_marker_consumed_on_line_0: bool,
-        config: &ParserOptions,
-    ) -> Self {
-        Self::from_stack_with_appended(stack, None, list_marker_consumed_on_line_0, config)
-    }
-
-    pub(crate) fn from_stack_with_appended(
-        stack: &[Container],
-        appended_item: Option<&Container>,
-        list_marker_consumed_on_line_0: bool,
-        config: &ParserOptions,
-    ) -> Self {
-        struct PendingListAdvance {
-            content_col: u32,
-            html_open: Option<(String, u32)>,
-        }
-        let mut ops: SmallVec<[StripOp; INLINE_STRIP_OPS]> = SmallVec::new();
-        let mut pending_list_advance: Option<PendingListAdvance> = None;
-        let mut saw_list_advance = false;
-        let mut div_closer_indent = None;
-        let mut html_open: Option<(String, u32)> = None;
-        let mut html_closer_tag: Option<(String, u32)> = None;
-        let mut note_marker_op_bound = None;
-        let mut div_chain_collects = false;
-        let mut div_chain_appends = false;
-        let mut list_start_supplies_blank = false;
-        let mut html_closer_supplies_blank = false;
-        let mut list_item_ladder: SmallVec<[u32; 4]> = SmallVec::new();
-        for c in stack.iter().chain(appended_item) {
-            match c {
-                Container::BlockQuote { .. } => {
-                    if let Some(p) = pending_list_advance.take() {
-                        ops.push(StripOp::ListAdvance(p.content_col));
-                        saw_list_advance = true;
-                        html_closer_tag = p.html_open.or(html_closer_tag);
-                    }
-                    list_item_ladder.clear();
-                    ops.push(StripOp::BlockQuoteMarker);
-
-                    html_closer_tag = html_open.clone().or(html_closer_tag);
-                    div_chain_collects = true;
-                    div_chain_appends = true;
-                    list_start_supplies_blank = true;
-                    html_closer_supplies_blank = true;
-                }
-                Container::FootnoteDefinition { content_col } => {
-                    if let Some(p) = pending_list_advance.take() {
-                        ops.push(StripOp::ListAdvance(p.content_col));
-                        saw_list_advance = true;
-                        html_closer_tag = p.html_open.or(html_closer_tag);
-                    }
-                    list_item_ladder.clear();
-                    note_marker_op_bound.get_or_insert(ops.len());
-                    ops.push(StripOp::ContentIndent(*content_col as u32));
-
-                    html_closer_tag = html_open.clone().or(html_closer_tag);
-                    div_chain_collects = true;
-                    div_chain_appends = true;
-                    list_start_supplies_blank = true;
-                    html_closer_supplies_blank = true;
-                }
-                Container::Definition { content_col, .. }
-                | Container::Admonition { content_col } => {
-                    if let Some(p) = pending_list_advance.take() {
-                        if matches!(c, Container::Admonition { .. }) {
-                            ops.push(StripOp::ListAdvance(p.content_col));
-                        }
-                        saw_list_advance = true;
-                        html_closer_tag = p.html_open.or(html_closer_tag);
-                    }
-                    list_item_ladder.clear();
-                    ops.push(StripOp::ContentIndent(*content_col as u32));
-
-                    html_closer_tag = html_open.clone().or(html_closer_tag);
-                    div_chain_collects = true;
-                }
-                Container::ListItem {
-                    content_col,
-                    buffer,
-                    ..
-                } => {
-                    pending_list_advance = Some(PendingListAdvance {
-                        content_col: *content_col as u32,
-                        html_open: html_open.clone(),
-                    });
-                    list_item_ladder.push(*content_col as u32);
-                    div_chain_collects = true;
-                    list_start_supplies_blank = false;
-                    if let Some(tag) = buffer.open_matched_pair_tag(config) {
-                        html_open = Some((tag, *content_col as u32));
-                        html_closer_supplies_blank = false;
-                    }
-                }
-                Container::FencedDiv { open_indent_cols } => {
-                    div_closer_indent = Some(*open_indent_cols);
-                    div_chain_collects = false;
-                    div_chain_appends = false;
-                }
-                _ => {}
-            }
-        }
-        if let Some(p) = pending_list_advance {
-            ops.push(StripOp::ListAdvance(p.content_col));
-            saw_list_advance = true;
-            html_closer_tag = p.html_open.or(html_closer_tag);
-        }
-
-        debug_assert_eq!(
-            ops.iter()
-                .map(|op| match op {
-                    StripOp::ContentIndent(n) => *n as usize,
-                    _ => 0,
-                })
-                .sum::<usize>(),
-            content_container_indent(stack),
-            "from_stack's ContentIndent ops must mirror the stack's content-container sum"
-        );
-        let list_start_detect = saw_list_advance.then(|| ListMarkerDetect::from_options(config));
-        Self {
-            ops,
-            list_marker_consumed_on_line_0,
-            lazy_blockquote_gobble: config.dialect == Dialect::Pandoc,
-            div_closer_indent,
-            note_marker_op_bound,
-            list_start_detect,
-            list_item_ladder,
-            html_closer_tag,
-            div_closer_supplies_blank: !div_chain_collects || div_chain_appends,
-            list_start_supplies_blank,
-            html_closer_supplies_blank,
-        }
-    }
-
-    /// Build from a `BlockContext`. Equivalent to a stack with at most
-    /// one ListAdvance + one BlockQuote run + one ContentIndent, in
-    /// the order `[ListAdvance?, BlockQuote*, ContentIndent?]`. Use
-    /// this only when the caller doesn't have stack access; it is
-    /// correct for the common container shapes but may diverge from
-    /// [`Self::from_stack`] for exotic orderings (Definition above
-    /// List, FootnoteDef interleaved with BlockQuote, etc.).
-    ///
-    /// `list_marker_consumed_on_line_0` is hard-wired to `false`. The
-    /// dispatcher in `parse_inner_content` is the only path that needs
-    /// the flag set true (the marker-line-after-`add_list_item` strip),
-    /// and it always builds the prefix via [`Self::from_stack`] with the
-    /// flag threaded explicitly from `dispatch_list_marker_consumed`.
-    /// Every `from_ctx` call site runs in a continuation or detection
-    /// context where the flag would be false anyway.
-    pub fn from_ctx(ctx: &BlockContext) -> Self {
-        let list_content_col = ctx
-            .list_indent_info
-            .as_ref()
-            .map(|i| i.content_col)
-            .unwrap_or(0);
-        let bq_depth = ctx.blockquote_depth;
-        let content_indent = ctx.content_indent;
-
-        let mut ops: SmallVec<[StripOp; INLINE_STRIP_OPS]> = SmallVec::new();
-        if list_content_col > 0 {
-            ops.push(StripOp::ListAdvance(list_content_col as u32));
-        }
-        for _ in 0..bq_depth {
-            ops.push(StripOp::BlockQuoteMarker);
-        }
-        if content_indent > 0 {
-            ops.push(StripOp::ContentIndent(content_indent as u32));
-        }
-        Self {
-            ops,
-            list_marker_consumed_on_line_0: false,
-            lazy_blockquote_gobble: ctx.config.dialect == Dialect::Pandoc,
-            div_closer_indent: None,
-            note_marker_op_bound: None,
-            list_start_detect: None,
-            list_item_ladder: SmallVec::new(),
-            html_closer_tag: None,
-            div_closer_supplies_blank: true,
-            list_start_supplies_blank: true,
-            html_closer_supplies_blank: true,
-        }
-    }
-
-    /// Bq-only convenience for callers that don't have a `BlockContext`.
-    /// The Pandoc lazy gobble is off; callers needing it build from a stack
-    /// or a `BlockContext`.
+    /// Build a prefix from a blockquote depth.
+    /// The resulting prefix has no lazy gobbling.
     #[allow(dead_code)]
     pub fn bq_only(bq_depth: usize) -> Self {
         let mut ops: SmallVec<[StripOp; INLINE_STRIP_OPS]> = SmallVec::new();
@@ -456,28 +254,6 @@ impl ContainerPrefix {
             list_start_supplies_blank: true,
             html_closer_supplies_blank: true,
         }
-    }
-
-    /// Clone this prefix with `n` additional `BlockQuoteMarker` ops
-    /// appended — the prefix the stack *would* produce if `n` more
-    /// blockquotes were opened on top of it.
-    ///
-    /// Appending is faithful to [`Self::from_stack`] because a newly
-    /// opened blockquote always enters at the top of the container
-    /// stack, so it strips last: a stack ending in `ListItem` flushes
-    /// its pending `ListAdvance` before the `BlockQuoteMarker` either
-    /// way. Used by the blockquote depth-cap probe in `core.rs`, which
-    /// asks the block registry what it would match at a hypothetical
-    /// depth before committing to opening that many levels.
-    pub fn with_extra_blockquotes(&self, n: usize) -> Self {
-        let mut next = self.clone();
-        for _ in 0..n {
-            next.ops.push(StripOp::BlockQuoteMarker);
-        }
-        if n > 0 {
-            next.list_item_ladder.clear();
-        }
-        next
     }
 
     /// Build a prefix that reproduces an explicit set of container scalars
@@ -538,13 +314,6 @@ impl ContainerPrefix {
 
     pub fn ops(&self) -> &[StripOp] {
         &self.ops
-    }
-
-    /// See the field of the same name: whether a bare `:::` ends the
-    /// line run of the container this prefix strips.
-    #[cfg(test)]
-    pub fn div_closer_ends_lines(&self) -> bool {
-        self.div_closer_indent.is_some()
     }
 
     pub fn div_closer_indent(&self) -> Option<usize> {
@@ -650,7 +419,6 @@ impl ContainerPrefix {
     }
 
     /// Build a `ContainerPrefix` directly from a sequence of strip ops.
-    #[cfg(any(test, feature = "experimental-block-parser"))]
     pub fn from_ops(ops_slice: &[StripOp], list_marker_consumed_on_line_0: bool) -> Self {
         Self {
             ops: SmallVec::from_slice(ops_slice),
@@ -667,20 +435,17 @@ impl ContainerPrefix {
         }
     }
 
-    #[cfg(feature = "experimental-block-parser")]
     pub fn with_div_closer_boundary(mut self, indent: Option<usize>, supplies_blank: bool) -> Self {
         self.div_closer_indent = indent;
         self.div_closer_supplies_blank = supplies_blank;
         self
     }
 
-    #[cfg(feature = "experimental-block-parser")]
     pub fn with_note_boundary(mut self, op_index: Option<usize>) -> Self {
         self.note_marker_op_bound = op_index;
         self
     }
 
-    #[cfg(feature = "experimental-block-parser")]
     pub fn with_list_start_boundary(
         mut self,
         options: &ParserOptions,
@@ -1227,31 +992,6 @@ impl ContainerPrefix {
     }
 }
 
-/// Resolve a bare content-indent column: the typed twin of
-/// [`strip_content_indent`], for callers that hold a pre-stripped line
-/// and an absolute column (the `parse_inner_content` family) rather
-/// than a [`ContainerPrefix`].
-pub(crate) fn resolve_content_indent(line: &str, content_indent: usize) -> FrameVerdict<'_> {
-    if content_indent == 0 {
-        return FrameVerdict::Inside { rest: line };
-    }
-    match advance_ws_columns(line, content_indent as u32) {
-        ColumnAdvance::Reached(rest) => FrameVerdict::Inside { rest },
-        ColumnAdvance::Straddled {
-            rest,
-            cols_before_tab,
-        } => FrameVerdict::StraddlingTab {
-            rest,
-            cols_before_tab,
-        },
-        ColumnAdvance::Short { cols_have } => FrameVerdict::Dedented {
-            rest: strip_content_indent(line, content_indent).0,
-            op_index: 0,
-            cols_short: content_indent as u32 - cols_have,
-        },
-    }
-}
-
 fn apply_op(line: &str, op: StripOp) -> &str {
     match op {
         StripOp::ListAdvance(n) => strip_list_indent(line, n as usize),
@@ -1340,7 +1080,7 @@ pub(crate) fn strip_content_indent(line: &str, content_indent: usize) -> (&str, 
 /// * [`Self::first`] — emission-safe line-0 strip via
 ///   [`ContainerPrefix::strip_line_0_for_emission`]. For common stack
 ///   shapes (no nested footnote-inside-list-inside-definition) this
-///   matches the byte boundary of `BlockContext::content` exactly;
+///   matches the content boundary;
 ///   parsers that need a guaranteed match should keep reading
 ///   `ctx.content` directly.
 /// * [`Self::get`] — line `i` from `base`; emission-safe for `i == 0`,
@@ -1424,7 +1164,6 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
     }
 
     /// Use the planned body slice and its literal indent on the dispatch line.
-    #[cfg(feature = "experimental-block-parser")]
     pub(crate) fn with_dispatch_override(mut self, tail: &'a str, indent: &'a str) -> Self {
         self.strict_continuation = true;
         self.with_dispatch_tail(tail, indent)
@@ -1440,7 +1179,6 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
     }
 
     /// Bound a scan at a line owned by the enclosing block.
-    #[cfg(feature = "experimental-block-parser")]
     pub(crate) fn with_run_end(mut self, run_end: Option<(usize, bool)>) -> Self {
         self.run_end = run_end;
         self
@@ -2047,15 +1785,6 @@ impl ContainerPrefixLine {
         line
     }
 
-    /// A line inside a quoted list item: the quote's markers, then the
-    /// item's own indent.
-    pub fn bq_then_list(bq_prefix: String, list_indent: String) -> Self {
-        let mut line = Self::default();
-        line.push_bq(&bq_prefix);
-        line.push_indent(&list_indent);
-        line
-    }
-
     /// Prefix token text in emission order: indents stay together, while
     /// blockquote runs split into individual characters.
     pub(crate) fn token_texts(&self) -> impl Iterator<Item = &str> {
@@ -2134,19 +1863,6 @@ pub(crate) fn emit_grafted_token(
 mod tests {
     use super::*;
 
-    fn opts(dialect: Dialect) -> ParserOptions {
-        let flavor = match dialect {
-            Dialect::Pandoc => crate::options::Flavor::Pandoc,
-            Dialect::CommonMark => crate::options::Flavor::CommonMark,
-        };
-        ParserOptions {
-            flavor,
-            dialect,
-            extensions: crate::options::Extensions::for_flavor(flavor),
-            ..Default::default()
-        }
-    }
-
     #[test]
     fn strip_bq_only_matches_legacy() {
         let p = ContainerPrefix::bq_only(1);
@@ -2154,31 +1870,6 @@ mod tests {
         assert_eq!(p.strip(">> foo"), "> foo");
         assert_eq!(p.strip("> "), "");
         assert_eq!(p.strip("plain"), "plain");
-    }
-
-    #[test]
-    fn with_extra_blockquotes_matches_a_deeper_stack() {
-        let base = ContainerPrefix::from_stack(
-            &[Container::BlockQuote { start_line: None }],
-            false,
-            &opts(Dialect::CommonMark),
-        );
-        let deeper = base.with_extra_blockquotes(1);
-        assert_eq!(deeper.bq_depth(), 2);
-        assert_eq!(deeper.strip("> > a"), "a");
-        assert_eq!(base.strip_line_0_for_emission("> > a"), "> a");
-        assert_eq!(deeper.strip_line_0_for_emission("> > a"), "a");
-        let from_stack = ContainerPrefix::from_stack(
-            &[
-                Container::BlockQuote { start_line: None },
-                Container::BlockQuote { start_line: None },
-            ],
-            false,
-            &opts(Dialect::CommonMark),
-        );
-        assert_eq!(deeper.ops().len(), from_stack.ops().len());
-        assert_eq!(deeper.bq_depth(), from_stack.bq_depth());
-        assert_eq!(base.with_extra_blockquotes(0).bq_depth(), 1);
     }
 
     #[test]
@@ -2390,31 +2081,6 @@ mod tests {
     }
 
     #[test]
-    fn container_prefix_line_emits_pieces_in_capture_order() {
-        let line = ContainerPrefixLine::bq_then_list("> ".to_string(), "  ".to_string());
-        assert_eq!(
-            emitted_tokens(&line),
-            vec![
-                (SyntaxKind::LINE_PREFIX, ">".to_string()),
-                (SyntaxKind::LINE_PREFIX, " ".to_string()),
-                (SyntaxKind::LINE_PREFIX, "  ".to_string()),
-            ]
-        );
-
-        let mut line = ContainerPrefixLine::default();
-        line.push_indent("  ");
-        line.push_bq("> ");
-        assert_eq!(
-            emitted_tokens(&line),
-            vec![
-                (SyntaxKind::LINE_PREFIX, "  ".to_string()),
-                (SyntaxKind::LINE_PREFIX, ">".to_string()),
-                (SyntaxKind::LINE_PREFIX, " ".to_string()),
-            ]
-        );
-    }
-
-    #[test]
     fn container_prefix_line_expresses_three_pieces() {
         let mut line = ContainerPrefixLine::default();
         line.push_indent("  ");
@@ -2553,39 +2219,6 @@ mod tests {
     }
 
     #[test]
-    fn from_stack_picks_only_innermost_list_item() {
-        use crate::parser::blocks::lists::ListMarker;
-        use crate::parser::utils::list_item_buffer::ListItemBuffer;
-        let stack = vec![
-            Container::List {
-                marker: ListMarker::Bullet('-'),
-                base_indent_cols: 0,
-                has_blank_between_items: false,
-            },
-            Container::ListItem {
-                content_col: 2,
-                buffer: ListItemBuffer::new(),
-                marker_only: false,
-                virtual_marker_space: false,
-            },
-            Container::List {
-                marker: ListMarker::Bullet('-'),
-                base_indent_cols: 2,
-                has_blank_between_items: false,
-            },
-            Container::ListItem {
-                content_col: 4,
-                buffer: ListItemBuffer::new(),
-                marker_only: false,
-                virtual_marker_space: false,
-            },
-        ];
-        let p = ContainerPrefix::from_stack(&stack, true, &opts(Dialect::CommonMark));
-        assert_eq!(p.strip_dispatch_line("- - foo"), "foo");
-        assert_eq!(p.strip("    foo"), "foo");
-    }
-
-    #[test]
     fn resolve_agrees_with_strip_when_indent_is_real() {
         let p = ContainerPrefix::from_ops(
             &[
@@ -2643,39 +2276,6 @@ mod tests {
                 op_index: 0,
                 cols_short: 2
             }
-        );
-    }
-
-    #[test]
-    fn resolve_content_indent_matches_the_leading_indent_gate() {
-        for (line, col) in [
-            ("    x", 4),
-            ("   x", 4),
-            ("\tx", 4),
-            ("\t: def", 2),
-            ("  \t x", 8),
-            ("x", 4),
-            ("", 4),
-            ("  x", 0),
-        ] {
-            let verdict = resolve_content_indent(line, col);
-            assert_eq!(
-                verdict.reaches_frame(),
-                leading_indent(line).0 >= col,
-                "reaches_frame vs leading_indent gate on ({line:?}, {col})"
-            );
-        }
-        assert_eq!(
-            resolve_content_indent("\t: def", 2),
-            FrameVerdict::StraddlingTab {
-                rest: "\t: def",
-                cols_before_tab: 0
-            }
-        );
-        assert_eq!(resolve_content_indent("    x", 4).rest(), "x");
-        assert_eq!(
-            resolve_content_indent("  x", 4).rest(),
-            strip_content_indent("  x", 4).0
         );
     }
 

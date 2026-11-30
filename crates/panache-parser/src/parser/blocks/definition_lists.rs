@@ -2,10 +2,8 @@ use crate::options::ParserOptions;
 use crate::syntax::SyntaxKind;
 use rowan::GreenNodeBuilder;
 
-use crate::parser::blocks::container_prefix::{FrameVerdict, resolve_content_indent};
-use crate::parser::utils::container_stack::{
-    byte_index_at_column, leading_indent, leading_indent_from,
-};
+use crate::parser::blocks::container_prefix::FrameVerdict;
+use crate::parser::utils::container_stack::{leading_indent, leading_indent_from};
 use crate::parser::utils::helpers::strip_newline;
 use crate::parser::utils::inline_emission;
 
@@ -60,34 +58,6 @@ fn try_parse_definition_marker_at(
     let (spaces_after_cols, spaces_after_bytes) = leading_indent_from(after_marker, marker_col + 1);
 
     Some((marker, marker_col, spaces_after_cols, spaces_after_bytes))
-}
-
-/// [`try_parse_definition_marker`] in the frame pandoc reads item contents in.
-///
-/// Pandoc reparses a list item's contents as a fresh block sequence starting
-/// at the item's content column, so the marker's 0-3 space allowance is
-/// measured from there rather than from column 0. Without this a `:` at a
-/// content column of 4 or more is read as indented code, and the term above it
-/// is left with no definition body at all.
-///
-/// Falls back to the column-0 frame, which is what a marker-line dispatch and
-/// every top-level marker need. The returned `indent_cols` is absolute in both
-/// frames, so callers keep using `byte_index_at_column` on the full line.
-pub(in crate::parser) fn definition_marker_in_list_frame(
-    line: &str,
-    list_content_col: Option<usize>,
-) -> Option<(char, usize, usize, usize)> {
-    if let Some(content_col) = list_content_col
-        && content_col > 0
-        && resolve_content_indent(line, content_col).reaches_frame()
-    {
-        let base = byte_index_at_column(line, content_col);
-        let base_col = leading_indent(&line[..base]).0;
-        if let Some(found) = try_parse_definition_marker_at(&line[base..], base_col) {
-            return Some(found);
-        }
-    }
-    try_parse_definition_marker(line)
 }
 
 /// Emit a term line into the syntax tree.
@@ -146,20 +116,11 @@ pub(crate) fn emit_definition_marker(
 }
 
 use crate::parser::blocks::tables::{LineView, is_caption_followed_by_table};
-use crate::parser::utils::container_stack::{Container, ContainerStack};
 
 /// Blank lines a term may keep between itself and its first definition
 /// marker. Pandoc's `definitionListItem` reads the term, then `option False $
 /// blankline` — a single blank line — before the first `:`.
 pub(in crate::parser) const MAX_BLANKS_BEFORE_DEFINITION: usize = 1;
-
-/// Check if we're in a definition list.
-pub(in crate::parser) fn in_definition_list(containers: &ContainerStack) -> bool {
-    containers
-        .stack
-        .iter()
-        .any(|c| matches!(c, Container::DefinitionList { .. }))
-}
 
 /// Look ahead past at most one blank line to find a definition marker.
 /// Returns Some(blank_line_count) if found, None otherwise.

@@ -1,6 +1,7 @@
 //! HTML block parsing utilities.
 
-use std::{borrow::Cow, convert::Infallible};
+use crate::parser::utils::attributes::parse_html_tag_attributes;
+use std::borrow::Cow;
 
 use crate::options::ParserOptions;
 use crate::parser::inlines::inline_html::{parse_close_tag, parse_open_tag};
@@ -302,11 +303,7 @@ pub(crate) fn is_pandoc_lift_eligible_block_tag(name: &str) -> bool {
 /// `</tag>` would be recognized by the dispatcher as a separate block
 /// start. Covers strict-block tags (incl. `<div>`), inline-block tags,
 /// and verbatim tags (`<pre>`, `<style>`, `<script>`, `<textarea>`).
-/// Void tags are excluded — they have no close form.
-///
-/// Used by `ListItemBuffer::unclosed_pandoc_matched_pair_tag` to detect
-/// an open inside the buffer whose close would otherwise interrupt the
-/// list item mid-construct.
+/// Void tags have no close form.
 pub(crate) fn is_pandoc_matched_pair_tag(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     if PANDOC_VOID_BLOCK_TAGS.contains(&lower.as_str())
@@ -609,11 +606,8 @@ pub(in crate::parser) fn is_closing_marker(line: &str, block_type: &HtmlBlockTyp
 /// nesting depth despite the slash. Other self-closing forms and tags
 /// inside quoted attribute values are not counted.
 ///
-/// Used by [`parse_html_block_with_wrapper`] to balance nested same-name
-/// tags under Pandoc dialect (mirrors pandoc's `htmlInBalanced`), and by
-/// `ListItemBuffer::unclosed_pandoc_matched_pair_tag` to suppress the
-/// close-form dispatch that would otherwise break the list-item buffer
-/// mid-`<div>...</div>`.
+/// Used by [`parse_html_block`] to balance nested same-name
+/// tags under Pandoc dialect (mirrors Pandoc's `htmlInBalanced`).
 pub(crate) fn count_tag_balance(line: &str, tag_name: &str) -> (usize, usize) {
     let bytes = line.as_bytes();
     let lower_line = line.to_ascii_lowercase();
@@ -775,7 +769,6 @@ pub(crate) struct HtmlBlockContext<'a> {
     pub config: &'a ParserOptions,
 }
 
-#[cfg(feature = "experimental-block-parser")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ListItemHtmlCloser {
     pub line: usize,
@@ -785,56 +778,35 @@ pub(crate) struct ListItemHtmlCloser {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum HtmlSubparse {
     LiftedBody,
-    #[cfg(feature = "experimental-block-parser")]
     LiftedListItemBody(ListItemHtmlCloser),
     ClosingTagTail,
     TrailingProbe,
 }
 
-pub(crate) struct HtmlSubparser<E> {
-    pub parse: fn(&str, &ParserOptions, HtmlSubparse) -> Result<SyntaxNode, E>,
-    #[cfg(feature = "experimental-block-parser")]
-    pub list_item_closer_supplies_blank: Option<bool>,
-}
-
-struct HtmlBlockParse<'a, E> {
+struct HtmlBlockParse<'a> {
     block: &'a HtmlBlockContext<'a>,
-    subparse: HtmlSubparser<E>,
+    list_item_closer_supplies_blank: Option<bool>,
 }
 
-impl<E> HtmlBlockParse<'_, E> {
-    fn parse(&self, source: &str, kind: HtmlSubparse) -> Result<SyntaxNode, E> {
+impl HtmlBlockParse<'_> {
+    fn parse(&self, source: &str, kind: HtmlSubparse) -> SyntaxNode {
         let mut options = Cow::Borrowed(self.block.config);
-        // A fragment inherits its enclosing label set, even when it is empty.
+        // The subparse inherits its enclosing labels, including an empty set.
         if options.refdef_labels.is_none() {
             options.to_mut().refdef_labels = Some(Default::default());
         }
-        (self.subparse.parse)(source, &options, kind)
+        super::super::core::html::parse_markdown(source, &options, kind)
     }
 }
 
-fn parse_incumbent_html(
-    source: &str,
-    options: &ParserOptions,
-    kind: HtmlSubparse,
-) -> Result<SyntaxNode, Infallible> {
-    let parser = super::super::core::Parser::new(source, options);
-    Ok(match kind {
-        HtmlSubparse::TrailingProbe => parser.parse_html_trailing_probe(),
-        HtmlSubparse::LiftedBody | HtmlSubparse::ClosingTagTail => parser.parse(),
-        #[cfg(feature = "experimental-block-parser")]
-        HtmlSubparse::LiftedListItemBody(_) => parser.parse(),
-    })
-}
-
-fn try_parse_comment_pi_with_trailing_split<E>(
+fn try_parse_comment_pi_with_trailing_split(
     builder: &mut GreenNodeBuilder<'static>,
     lines: &[&str],
     start_pos: usize,
     block_type: &HtmlBlockType,
-    context: &HtmlBlockParse<'_, E>,
+    context: &HtmlBlockParse<'_>,
     first_line_content: Option<&str>,
-) -> Result<Option<usize>, E> {
+) -> Option<usize> {
     let HtmlBlockContext {
         prefix,
         wrapper_kind,
@@ -847,7 +819,7 @@ fn try_parse_comment_pi_with_trailing_split<E>(
     let marker: &str = match block_type {
         HtmlBlockType::Comment => "-->",
         HtmlBlockType::ProcessingInstruction => "?>",
-        _ => return Ok(None),
+        _ => return None,
     };
 
     let mut close_line_idx: Option<usize> = None;
@@ -869,9 +841,7 @@ fn try_parse_comment_pi_with_trailing_split<E>(
             break;
         }
     }
-    let Some(close_line_idx) = close_line_idx else {
-        return Ok(None);
-    };
+    let close_line_idx = close_line_idx?;
     let close_inner = if close_line_idx == start_pos {
         first_inner
     } else if bq_depth > 0 {
@@ -883,10 +853,10 @@ fn try_parse_comment_pi_with_trailing_split<E>(
         .bytes()
         .any(|b| !b.is_ascii_whitespace())
     {
-        return Ok(None);
+        return None;
     }
 
-    parse_raw_html_block_with_trailing(
+    Some(parse_raw_html_block_with_trailing(
         builder,
         lines,
         start_pos,
@@ -894,8 +864,7 @@ fn try_parse_comment_pi_with_trailing_split<E>(
         (close_line_idx, marker_end_in_inner),
         html_block_node_kind(wrapper_kind, block_type, config.dialect),
         context,
-    )
-    .map(Some)
+    ))
 }
 
 /// Locate the Markdown after any additional comment/PI tags on this line.
@@ -994,7 +963,7 @@ impl TrailingBlock {
 
     fn code_fence(line: &str, config: &ParserOptions) -> Option<super::code_blocks::FenceInfo> {
         super::code_blocks::try_parse_fence_open(line, config.dialect)
-            .filter(|fence| super::super::block_dispatcher::fence_enabled(fence, config))
+            .filter(|fence| super::code_blocks::fence_enabled(fence, config))
     }
 
     fn closes_on(&mut self, line: &str, config: &ParserOptions) -> bool {
@@ -1028,15 +997,15 @@ impl TrailingBlock {
     }
 }
 
-fn parse_raw_html_block_with_trailing<E>(
+fn parse_raw_html_block_with_trailing(
     builder: &mut GreenNodeBuilder<'static>,
     lines: &[&str],
     start_pos: usize,
     first_inner: &str,
     (close_line_idx, marker_end_in_inner): (usize, usize),
     node_kind: SyntaxKind,
-    context: &HtmlBlockParse<'_, E>,
-) -> Result<usize, E> {
+    context: &HtmlBlockParse<'_>,
+) -> usize {
     let HtmlBlockContext {
         prefix,
         config,
@@ -1102,7 +1071,7 @@ fn parse_raw_html_block_with_trailing<E>(
 
     let next = close_line_idx + 1;
     if trailing.is_empty() {
-        return Ok(next);
+        return next;
     }
 
     // Trailing prose can continue up to the first blank line in its frame.
@@ -1146,7 +1115,7 @@ fn parse_raw_html_block_with_trailing<E>(
     }
 
     if line_ends.len() > 1 {
-        let root = context.parse(&fragment, HtmlSubparse::TrailingProbe)?;
+        let root = context.parse(&fragment, HtmlSubparse::TrailingProbe);
         // A second tag can share the close line with the first. Graft all
         // complete children through that line before advancing the caller.
         let mut first_blocks = Vec::new();
@@ -1162,14 +1131,14 @@ fn parse_raw_html_block_with_trailing<E>(
                 for block in first_blocks {
                     graft_subtree(builder, &block, &mut prefix_state);
                 }
-                return Ok(next + extra_lines);
+                return next + extra_lines;
             }
         }
     }
 
-    let root = context.parse(trailing, HtmlSubparse::ClosingTagTail)?;
+    let root = context.parse(trailing, HtmlSubparse::ClosingTagTail);
     graft_document_children(builder, &root, LastParaDemote::Never, &mut None);
-    Ok(next)
+    next
 }
 
 enum RejectedDivBoundary {
@@ -1387,6 +1356,7 @@ fn try_parse_standalone_block_tags_split(
 /// `first_line_content` supplies post-marker content when the caller has
 /// already emitted that line's prefixes. Continuation lines remain raw so
 /// container boundaries still terminate the block.
+#[cfg(test)]
 pub(crate) fn parse_html_block_with_wrapper(
     builder: &mut GreenNodeBuilder<'static>,
     lines: &[&str],
@@ -1396,34 +1366,32 @@ pub(crate) fn parse_html_block_with_wrapper(
     first_line_content: Option<&str>,
     myst_directive_closer: Option<&super::myst_directives::DirectiveCloser>,
 ) -> usize {
-    parse_html_block_with_subparser(
+    parse_html_block(
         builder,
         StrippedLines::new(lines, start_pos, context.prefix),
         block_type,
         context,
         first_line_content,
         myst_directive_closer,
-        HtmlSubparser {
-            parse: parse_incumbent_html,
-            #[cfg(feature = "experimental-block-parser")]
-            list_item_closer_supplies_blank: None,
-        },
+        None,
     )
-    .unwrap_or_else(|never| match never {})
 }
 
-pub(crate) fn parse_html_block_with_subparser<E>(
+pub(crate) fn parse_html_block(
     builder: &mut GreenNodeBuilder<'static>,
     window: StrippedLines<'_, '_>,
     block_type: HtmlBlockType,
     block: &HtmlBlockContext<'_>,
     first_line_content: Option<&str>,
     myst_directive_closer: Option<&super::myst_directives::DirectiveCloser>,
-    subparse: HtmlSubparser<E>,
-) -> Result<usize, E> {
+    list_item_closer_supplies_blank: Option<bool>,
+) -> usize {
     let lines = window.raw();
     let start_pos = window.pos();
-    let context = &HtmlBlockParse { block, subparse };
+    let context = &HtmlBlockParse {
+        block,
+        list_item_closer_supplies_blank,
+    };
     let HtmlBlockContext {
         prefix,
         wrapper_kind,
@@ -1441,7 +1409,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
         );
         let end = block.end;
         block.emit(builder);
-        return Ok(end);
+        return end;
     }
     let bq_depth = prefix.bq_depth();
     if config.dialect == crate::options::Dialect::Pandoc
@@ -1451,7 +1419,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
         && let Some(boundary) = rejected_div_boundary(lines, start_pos, prefix)
     {
         match boundary {
-            RejectedDivBoundary::Markdown => return Ok(start_pos),
+            RejectedDivBoundary::Markdown => return start_pos,
             RejectedDivBoundary::Raw { line, end }
                 if wrapper_kind == SyntaxKind::HTML_BLOCK_DIV =>
             {
@@ -1480,9 +1448,9 @@ pub(crate) fn parse_html_block_with_subparser<E>(
             &block_type,
             context,
             first_line_content,
-        )?
+        )
     {
-        return Ok(consumed);
+        return consumed;
     }
 
     if try_parse_standalone_block_tags_split(
@@ -1494,7 +1462,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
     )
     .is_some()
     {
-        return Ok(start_pos + 1);
+        return start_pos + 1;
     }
 
     builder.start_node(html_block_node_kind(wrapper_kind, &block_type, config.dialect).into());
@@ -1803,7 +1771,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
             end_line_idx + 1
         );
         builder.finish_node(); // HtmlBlock
-        return Ok(end_line_idx + 1);
+        return end_line_idx + 1;
     }
     if let Some(end_line_idx) = multiline_open_end
         && !blank_terminated
@@ -1836,7 +1804,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                 } else {
                     LastParaDemote::OnlyIfLast
                 };
-                emit_html_block_body_lifted(builder, "", &[], leading, policy, context)?;
+                emit_html_block_body_lifted(builder, "", &[], leading, policy, context);
                 builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
                 if same_line_trailing.is_empty() {
                     let mut close_line = String::with_capacity(close_marker.len() + post_nl.len());
@@ -1854,11 +1822,11 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                         String::with_capacity(same_line_trailing.len() + post_nl.len());
                     trailing_text.push_str(same_line_trailing);
                     trailing_text.push_str(post_nl);
-                    let inner_root = context.parse(&trailing_text, HtmlSubparse::ClosingTagTail)?;
+                    let inner_root = context.parse(&trailing_text, HtmlSubparse::ClosingTagTail);
                     let mut bq = None;
                     graft_document_children(builder, &inner_root, LastParaDemote::Never, &mut bq);
                 }
-                return Ok(end_line_idx + 1);
+                return end_line_idx + 1;
             }
         }
     }
@@ -1901,7 +1869,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                 } else {
                     LastParaDemote::OnlyIfLast
                 };
-                emit_html_block_body_lifted(builder, "", &[], leading, policy, context)?;
+                emit_html_block_body_lifted(builder, "", &[], leading, policy, context);
                 builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
                 if same_line_trailing.is_empty() {
                     let mut close_line = String::with_capacity(close_marker.len() + post_nl.len());
@@ -1920,10 +1888,10 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                     trailing_text.push_str(same_line_trailing);
                     trailing_text.push_str(post_nl);
                     if wrapper_kind == SyntaxKind::HTML_BLOCK_DIV {
-                        graft_same_line_div_peel(builder, &trailing_text, context)?;
+                        graft_same_line_div_peel(builder, &trailing_text, context);
                     } else {
                         let inner_root =
-                            context.parse(&trailing_text, HtmlSubparse::ClosingTagTail)?;
+                            context.parse(&trailing_text, HtmlSubparse::ClosingTagTail);
                         let mut bq = None;
                         graft_document_children(
                             builder,
@@ -1933,11 +1901,11 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                         );
                     }
                 }
-                return Ok(start_pos + 1);
+                return start_pos + 1;
             }
         }
         builder.finish_node(); // HtmlBlock
-        return Ok(start_pos + 1);
+        return start_pos + 1;
     }
 
     let mut current_pos = multiline_open_end
@@ -2050,7 +2018,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                     prefix,
                     demote_policy,
                     context,
-                )?;
+                );
                 builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
                 emit_html_block_line(builder, line, bq_depth);
                 builder.finish_node();
@@ -2084,7 +2052,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                         prefix,
                         policy,
                         context,
-                    )?;
+                    );
                     builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
                     if leading.is_empty() {
                         emit_bq_prefix_tokens(builder, close_prefix);
@@ -2128,9 +2096,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                 let close_marker = &close_part[..close_marker_end];
                 let close_trailing = &close_part[close_marker_end..];
 
-                #[cfg(feature = "experimental-block-parser")]
-                if let Some(closer_supplies_blank) =
-                    context.subparse.list_item_closer_supplies_blank
+                if let Some(closer_supplies_blank) = context.list_item_closer_supplies_blank
                     && prefix.ops().is_empty()
                     && wrapper_kind == SyntaxKind::HTML_BLOCK_DIV
                     && body_leading.is_empty()
@@ -2146,7 +2112,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                         supplies_blank: closer_supplies_blank,
                     };
                     source.extend(lines[current_pos..].iter().copied());
-                    let root = context.parse(&source, HtmlSubparse::LiftedListItemBody(closer))?;
+                    let root = context.parse(&source, HtmlSubparse::LiftedListItemBody(closer));
                     let mut consumed = usize::from(root.text_range().len()) - body_len;
                     graft_document_children(builder, &root, policy, &mut None);
                     while let Some(line) = lines.get(current_pos)
@@ -2166,7 +2132,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                         body_leading,
                         policy,
                         context,
-                    )?;
+                    );
                 } else {
                     emit_html_block_body_lifted_in_containers(
                         builder,
@@ -2176,7 +2142,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                         prefix,
                         policy,
                         context,
-                    )?;
+                    );
                 }
                 builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
                 if leading_is_ws_only {
@@ -2199,10 +2165,10 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                     trailing_text.push_str(close_trailing);
                     trailing_text.push_str(close_post_nl);
                     if wrapper_kind == SyntaxKind::HTML_BLOCK_DIV && bq_depth == 0 {
-                        graft_same_line_div_peel(builder, &trailing_text, context)?;
+                        graft_same_line_div_peel(builder, &trailing_text, context);
                     } else {
                         let inner_root =
-                            context.parse(&trailing_text, HtmlSubparse::ClosingTagTail)?;
+                            context.parse(&trailing_text, HtmlSubparse::ClosingTagTail);
                         let mut bq = None;
                         graft_document_children(
                             builder,
@@ -2212,7 +2178,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                         );
                     }
                     current_pos += 1;
-                    return Ok(current_pos);
+                    return current_pos;
                 }
             } else {
                 emit_html_block_body(
@@ -2222,7 +2188,7 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                     lift_mode,
                     false,
                     context,
-                )?;
+                );
                 builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
                 emit_html_block_line(builder, line, bq_depth);
                 builder.finish_node();
@@ -2245,11 +2211,11 @@ pub(crate) fn parse_html_block_with_subparser<E>(
             lift_mode,
             true,
             context,
-        )?;
+        );
     }
 
     builder.finish_node(); // HtmlBlock
-    Ok(current_pos)
+    current_pos
 }
 
 pub(crate) struct PreparedCommonMarkHtml<'a> {
@@ -2394,14 +2360,14 @@ impl PreparedCommonMarkHtml<'_> {
 /// CST bytes remain byte-identical to source: the recursive parser is
 /// lossless on the same byte slice the legacy path would have captured
 /// as TEXT.
-fn emit_html_block_body<E>(
+fn emit_html_block_body(
     builder: &mut GreenNodeBuilder<'static>,
     pre_content: &str,
     content_lines: &[&str],
     lift_mode: bool,
     open_only: bool,
-    context: &HtmlBlockParse<'_, E>,
-) -> Result<(), E> {
+    context: &HtmlBlockParse<'_>,
+) {
     let HtmlBlockContext {
         prefix,
         wrapper_kind,
@@ -2409,7 +2375,7 @@ fn emit_html_block_body<E>(
     } = *context.block;
     let bq_depth = prefix.bq_depth();
     if pre_content.is_empty() && content_lines.is_empty() {
-        return Ok(());
+        return;
     }
     if lift_mode
         && (wrapper_kind == SyntaxKind::HTML_BLOCK_DIV
@@ -2455,7 +2421,6 @@ fn emit_html_block_body<E>(
         emit_html_block_line(builder, content_line, bq_depth);
     }
     builder.finish_node();
-    Ok(())
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -2482,14 +2447,14 @@ enum LastParaDemote {
 /// graft the resulting top-level blocks into `builder`. `demote_policy`
 /// controls whether the trailing paragraph is retagged as `PLAIN` to
 /// encode pandoc's Plain/Para adjacency rules structurally.
-fn emit_html_block_body_lifted<E>(
+fn emit_html_block_body_lifted(
     builder: &mut GreenNodeBuilder<'static>,
     pre_content: &str,
     content_lines: &[&str],
     post_content: &str,
     demote_policy: LastParaDemote,
-    context: &HtmlBlockParse<'_, E>,
-) -> Result<(), E> {
+    context: &HtmlBlockParse<'_>,
+) {
     emit_html_block_body_lifted_inner(
         builder,
         pre_content,
@@ -2508,13 +2473,13 @@ fn emit_html_block_body_lifted<E>(
 /// source. `pre_content` and `post_content` must be empty (the bq
 /// clean lift only handles the shape where the open and close tags
 /// stand alone on their source lines).
-fn emit_html_block_body_lifted_bq<E>(
+fn emit_html_block_body_lifted_bq(
     builder: &mut GreenNodeBuilder<'static>,
     content_lines: &[&str],
     prefix: &ContainerPrefix,
     demote_policy: LastParaDemote,
-    context: &HtmlBlockParse<'_, E>,
-) -> Result<(), E> {
+    context: &HtmlBlockParse<'_>,
+) {
     let mut prefix_lines: Vec<ContainerPrefixLine> = Vec::with_capacity(content_lines.len());
     let mut stripped_lines: Vec<&str> = Vec::with_capacity(content_lines.len());
     for cl in content_lines {
@@ -2552,15 +2517,15 @@ struct HtmlCloseLine<'a> {
 /// `pre_content` → empty prefix (no source `> ` precedes it); each
 /// content line and the leading text on the close line use their source prefix.
 /// Result CST stays byte-equal to source.
-fn emit_html_block_body_lifted_bq_messy<E>(
+fn emit_html_block_body_lifted_bq_messy(
     builder: &mut GreenNodeBuilder<'static>,
     pre_content: &str,
     content_lines: &[&str],
     close_line: Option<HtmlCloseLine<'_>>,
     prefix: &ContainerPrefix,
     demote_policy: LastParaDemote,
-    context: &HtmlBlockParse<'_, E>,
-) -> Result<(), E> {
+    context: &HtmlBlockParse<'_>,
+) {
     let mut prefix_lines: Vec<ContainerPrefixLine> = Vec::new();
     if !pre_content.is_empty() {
         prefix_lines.push(ContainerPrefixLine::default());
@@ -2601,15 +2566,15 @@ fn emit_html_block_body_lifted_bq_messy<E>(
 /// this the inner parse sees a nested list item's indentation and reads
 /// the body as indented code. `pre_content` (open-tag trailing bytes)
 /// has no prefix of its own.
-fn emit_html_block_body_lifted_in_containers<E>(
+fn emit_html_block_body_lifted_in_containers(
     builder: &mut GreenNodeBuilder<'static>,
     pre_content: &str,
     content_lines: &[&str],
     leading: &str,
     prefix: &ContainerPrefix,
     demote_policy: LastParaDemote,
-    context: &HtmlBlockParse<'_, E>,
-) -> Result<(), E> {
+    context: &HtmlBlockParse<'_>,
+) {
     let mut prefix_lines: Vec<ContainerPrefixLine> = Vec::new();
     if !pre_content.is_empty() {
         prefix_lines.push(ContainerPrefixLine::default());
@@ -2636,17 +2601,17 @@ fn emit_html_block_body_lifted_in_containers<E>(
     )
 }
 
-fn emit_html_block_body_lifted_inner<E>(
+fn emit_html_block_body_lifted_inner(
     builder: &mut GreenNodeBuilder<'static>,
     pre_content: &str,
     content_lines: &[&str],
     post_content: &str,
     demote_policy: LastParaDemote,
-    context: &HtmlBlockParse<'_, E>,
+    context: &HtmlBlockParse<'_>,
     bq: &mut Option<ContainerPrefixState>,
-) -> Result<(), E> {
+) {
     if pre_content.is_empty() && content_lines.is_empty() && post_content.is_empty() {
-        return Ok(());
+        return;
     }
     let mut inner_text = String::with_capacity(
         pre_content.len()
@@ -2659,9 +2624,8 @@ fn emit_html_block_body_lifted_inner<E>(
     }
     inner_text.push_str(post_content);
 
-    let inner_root = context.parse(&inner_text, HtmlSubparse::LiftedBody)?;
+    let inner_root = context.parse(&inner_text, HtmlSubparse::LiftedBody);
     graft_document_children(builder, &inner_root, demote_policy, bq);
-    Ok(())
 }
 
 fn graft_document_children(
@@ -3120,11 +3084,11 @@ fn find_next_matched_pair(s: &str, tag_name: &str) -> Option<(usize, usize)> {
 /// between blocks); trailing text after the last div stays `Para`.
 /// Whitespace-only gaps parse to `BLANK_LINE` (no block emitted, bytes
 /// preserved) and are skipped by the projector.
-fn graft_same_line_div_peel<E>(
+fn graft_same_line_div_peel(
     builder: &mut GreenNodeBuilder<'static>,
     trailing: &str,
-    context: &HtmlBlockParse<'_, E>,
-) -> Result<(), E> {
+    context: &HtmlBlockParse<'_>,
+) {
     let mut rest = trailing;
     loop {
         match find_next_matched_pair(rest, "div") {
@@ -3132,7 +3096,7 @@ fn graft_same_line_div_peel<E>(
                 let interstitial = &rest[..open_start];
                 let div_segment = &rest[open_start..pair_end];
                 if !interstitial.is_empty() {
-                    let root = context.parse(interstitial, HtmlSubparse::ClosingTagTail)?;
+                    let root = context.parse(interstitial, HtmlSubparse::ClosingTagTail);
                     graft_document_children(
                         builder,
                         &root,
@@ -3140,7 +3104,7 @@ fn graft_same_line_div_peel<E>(
                         &mut None,
                     );
                 }
-                let root = context.parse(div_segment, HtmlSubparse::ClosingTagTail)?;
+                let root = context.parse(div_segment, HtmlSubparse::ClosingTagTail);
                 graft_document_children(builder, &root, LastParaDemote::Never, &mut None);
                 rest = &rest[pair_end..];
                 if rest.is_empty() {
@@ -3149,14 +3113,13 @@ fn graft_same_line_div_peel<E>(
             }
             None => {
                 if !rest.is_empty() {
-                    let root = context.parse(rest, HtmlSubparse::ClosingTagTail)?;
+                    let root = context.parse(rest, HtmlSubparse::ClosingTagTail);
                     graft_document_children(builder, &root, LastParaDemote::Never, &mut None);
                 }
                 break;
             }
         }
     }
-    Ok(())
 }
 
 fn emit_open_tag_tokens<'a>(
@@ -3588,6 +3551,41 @@ fn emit_html_block_line(builder: &mut GreenNodeBuilder<'static>, line: &str, bq_
     if !newline_str.is_empty() {
         builder.token(SyntaxKind::NEWLINE.into(), newline_str);
     }
+}
+
+fn is_math_tex_script_open(content: &str) -> bool {
+    let trimmed = content.trim_start();
+    if !trimmed
+        .get(..7)
+        .is_some_and(|s| s.eq_ignore_ascii_case("<script"))
+    {
+        return false;
+    }
+    let Some(attrs) = parse_html_tag_attributes(trimmed) else {
+        return false;
+    };
+    attrs.key_values.iter().any(|(k, v)| {
+        k.eq_ignore_ascii_case("type") && v.to_ascii_lowercase().starts_with("math/tex")
+    })
+}
+
+pub(crate) fn html_block_cannot_interrupt(
+    block_type: &HtmlBlockType,
+    content: &str,
+    is_pandoc: bool,
+) -> bool {
+    matches!(block_type, HtmlBlockType::Type7)
+        || (matches!(block_type, HtmlBlockType::Comment) && is_pandoc)
+        || (matches!(block_type, HtmlBlockType::ProcessingInstruction) && is_pandoc)
+        || (is_pandoc
+            && matches!(block_type, HtmlBlockType::BlockTag { tag_name, is_closing, .. }
+                if is_pandoc_inline_block_tag_name(tag_name)
+                    || is_pandoc_void_block_tag_name(tag_name)
+                    || tag_name.eq_ignore_ascii_case("style")
+                    || (*is_closing && tag_name.eq_ignore_ascii_case("script"))
+                    || (!*is_closing
+                        && tag_name.eq_ignore_ascii_case("script")
+                        && is_math_tex_script_open(content))))
 }
 
 #[cfg(test)]

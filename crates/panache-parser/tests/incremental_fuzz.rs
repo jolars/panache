@@ -25,11 +25,6 @@
 //! `PANACHE_FUZZ_ITERS` environment variable (a multiplier; the default is
 //! sized for `cargo test`).
 //!
-//! The comparison feature runs the same drivers with the replacement parser
-//! for both the full parse and the fragment backend. A panic, unsupported
-//! construct, or lossy full parse fails that run. The default engine still
-//! reports and skips inputs on which its full parse cannot serve as an oracle.
-//!
 //! The hazard snippets are fuzzed with the window-size cutoff *off*
 //! ([`CostGuards::Ignored`]). That cutoff declines any window covering more
 //! than 85% of the document, which on snippets tens of bytes long is almost
@@ -46,31 +41,17 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use panache_parser::parser::{CostGuards, Edit, ReparseStrategy, SyntaxError};
+use panache_parser::parser::{
+    CostGuards, Edit, Parser, ReparseStrategy, SyntaxError, reparse_with_cost_guards,
+};
 use panache_parser::syntax::SyntaxKind;
 use panache_parser::{Dialect, Extensions, Flavor, ParserOptions};
-
-#[cfg(feature = "experimental-block-parser")]
-use panache_parser::parser::experimental_block::reparse_with_cost_guards;
-#[cfg(not(feature = "experimental-block-parser"))]
-use panache_parser::parser::reparse_with_cost_guards;
-
-// CI runs this harness both with and without the comparison feature.
-const EXPERIMENTAL: bool = cfg!(feature = "experimental-block-parser");
 
 fn full_parse(
     text: &str,
     options: &ParserOptions,
 ) -> (panache_parser::SyntaxNode, Vec<SyntaxError>) {
-    #[cfg(feature = "experimental-block-parser")]
-    {
-        panache_parser::parser::experimental_block::try_parse_with_errors(text, options)
-            .unwrap_or_else(|error| panic!("replacement full parse failed: {error:?}\n{text:?}"))
-    }
-    #[cfg(not(feature = "experimental-block-parser"))]
-    {
-        panache_parser::parser::parse_with_errors(text, Some(options.clone()))
-    }
+    Parser::new(text, options).parse_with_errors()
 }
 
 struct Tier {
@@ -302,9 +283,6 @@ fn clamp_to_char_boundary(text: &str, mut pos: usize) -> usize {
 
 #[derive(Default)]
 struct FuzzStats {
-    /// Edits whose *full* parse was lossy or panicked, so the splice could not
-    /// be judged against it.
-    skipped_lossy: usize,
     /// Edits the guard cascade accepted and spliced.
     spliced: usize,
     /// Edits it declined, which cost a full parse and prove nothing.
@@ -343,12 +321,11 @@ impl FuzzStats {
 
     fn assert_exercised_the_splice(&self, what: &str) {
         eprintln!(
-            "{what}: {} spliced, {} declined ({:.1}% spliced), {} skipped with a lossy full \
-             parse, {} corpus documents absent",
+            "{what}: {} spliced, {} declined ({:.1}% spliced), \
+             {} corpus documents absent",
             self.spliced,
             self.declined,
             self.splice_rate() * 100.0,
-            self.skipped_lossy,
             self.skipped_absent
         );
         eprintln!(
@@ -574,14 +551,7 @@ fn fuzz_region_edits(
     };
     for batch in 0..batches {
         let mut current = text.to_string();
-        let Some(mut base) = Base::parse(&current, run.options) else {
-            eprintln!(
-                "base parse is lossy (known-bug class, skipped): snippet {name}, tier {}",
-                tier.name
-            );
-            run.stats.skipped_lossy += 1;
-            break;
-        };
+        let mut base = Base::parse(&current, run.options);
         let chain_len = 3 + rng.below(6);
         for step in 0..chain_len {
             let Some((old_edit, insert)) = region_edit(&mut rng, &base) else {
@@ -609,25 +579,15 @@ struct Base {
 }
 
 impl Base {
-    fn parse(text: &str, options: &ParserOptions) -> Option<Self> {
-        let result = catch_unwind(AssertUnwindSafe(|| full_parse(text, options)));
-        if EXPERIMENTAL {
-            let (tree, errors) = result.expect("replacement full parse panicked for seed input");
-            assert!(
-                tree.text() == text,
-                "lossy replacement seed input: {text:?}"
-            );
-            return Some(Self { tree, errors });
-        }
-        let (tree, errors) = result.ok()?;
-        (tree.text() == text).then_some(Self { tree, errors })
+    fn parse(text: &str, options: &ParserOptions) -> Self {
+        let (tree, errors) = full_parse(text, options);
+        assert_eq!(tree.text(), text, "{text:?}");
+        Self { tree, errors }
     }
 }
 
 /// Apply one edit incrementally against `base` and check the invariants.
 /// Returns the tree and diagnostics for the next edit in the chain.
-/// The default engine can skip an input whose full parse is lossy or panics.
-/// The replacement engine treats any such input as a test failure.
 fn check_edit(
     context: &str,
     before: &str,
@@ -639,33 +599,8 @@ fn check_edit(
     let (old_tree, old_errors) = (&base.tree, &base.errors[..]);
     let updated = apply_edit(before, old_edit, insert);
 
-    let (full, full_errors) =
-        match catch_unwind(AssertUnwindSafe(|| full_parse(&updated, run.options))) {
-            Ok(full) => full,
-            Err(_) => {
-                if EXPERIMENTAL {
-                    panic!("replacement full parse panicked: {context}\n{updated:?}");
-                }
-                eprintln!(
-                    "full parser panicked (known-bug class, skipped): {context}\n  \
-                 before: {before:?}\n  edit {old_edit:?} insert {insert:?}"
-                );
-                run.stats.skipped_lossy += 1;
-                return None;
-            }
-        };
-    let round_tripped = full.text().to_string();
-    if round_tripped != updated {
-        if EXPERIMENTAL {
-            panic!("lossy replacement full parse: {context}\n{updated:?}\n{round_tripped:?}");
-        }
-        eprintln!(
-            "full parse is lossy (known-bug class, skipped): {context}\n  \
-             input:  {updated:?}\n  output: {round_tripped:?}"
-        );
-        run.stats.skipped_lossy += 1;
-        return None;
-    }
+    let (full, full_errors) = full_parse(&updated, run.options);
+    assert_eq!(full.text(), updated.as_str(), "{context}\n{updated:?}");
 
     let edit = Edit {
         range: old_edit.0..old_edit.1,
@@ -749,14 +684,7 @@ fn fuzz_single_edits(
 ) {
     let mut rng = Lcg(seed);
     let options = tier.options();
-    let Some(base) = Base::parse(text, &options) else {
-        eprintln!(
-            "base parse is lossy (known-bug class, skipped): snippet {name}, tier {}",
-            tier.name
-        );
-        stats.skipped_lossy += 1;
-        return;
-    };
+    let base = Base::parse(text, &options);
     let mut run = Run {
         options: &options,
         cost_guards,
@@ -790,14 +718,7 @@ fn fuzz_chained_edits(
     };
     for batch in 0..batches {
         let mut current = text.to_string();
-        let Some(mut base) = Base::parse(&current, run.options) else {
-            eprintln!(
-                "base parse is lossy (known-bug class, skipped): snippet {name}, tier {}",
-                tier.name
-            );
-            run.stats.skipped_lossy += 1;
-            break;
-        };
+        let mut base = Base::parse(&current, run.options);
         let chain_len = 2 + rng.below(3);
         for step in 0..chain_len {
             let (old_edit, insert) = random_edit(&mut rng, &current);
@@ -833,14 +754,7 @@ fn fuzz_prose_edits(
     };
     for batch in 0..batches {
         let mut current = text.to_string();
-        let Some(mut base) = Base::parse(&current, run.options) else {
-            eprintln!(
-                "base parse is lossy (known-bug class, skipped): snippet {name}, tier {}",
-                tier.name
-            );
-            run.stats.skipped_lossy += 1;
-            break;
-        };
+        let mut base = Base::parse(&current, run.options);
         let chain_len = 3 + rng.below(6);
         for step in 0..chain_len {
             let Some((old_edit, insert)) = prose_edit(&mut rng, &base) else {

@@ -96,7 +96,6 @@ pub fn pending_code_span_openers(text: &str) -> Vec<usize> {
     pending_runs(text).collect()
 }
 
-#[cfg(feature = "experimental-block-parser")]
 pub(crate) fn has_pending_code_span_opener(text: &str, length: usize) -> bool {
     pending_runs(text).any(|run| run == length)
 }

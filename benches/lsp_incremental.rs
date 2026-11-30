@@ -3,27 +3,10 @@
 //!
 //! # The model this mirrors
 //!
-//! The harness reproduces [`panache::salsa::parsed_document`] rather than
-//! approximating it, because the approximation is what made the old numbers
-//! wrong:
-//!
-//! * **One combined edit per notification.** The LSP side channel composes
-//!   byte spans against the last parsed text and materializes the replacement
-//!   only when a parse demands it. A notification carrying four changes therefore
-//!   still gets an incremental *attempt*, over the span from the first change
-//!   to the last. The old harness declined outright on `changes.len() != 1`
-//!   and reported the resulting full parse as if it were the incremental
-//!   strategy, so every multi-change case measured full-parse-vs-full-parse.
-//! * **A chained base.** Step *n* splices against the tree step *n-1*
-//!   produced, not against the original parse. That is what makes a typing
-//!   stream a stream and not *n* independent one-shot edits.
-//! * **The parser's refdef guard before the host scan.** A successful reparse
-//!   proves its edit cannot change a definition, so it retains the base's map.
-//!   A decline executes `refdef_set` before the inevitable full parse.
-//! * **`refdef_set` backdates on fallback.** Salsa compares the recomputed set
-//!   against the old one and hands back the same `Arc` when they are equal.
-//!   [`refdef_query`] models that scan and comparison on both the full path and
-//!   incremental fallback; successful incremental steps never call it.
+//! The harness mirrors [`panache::salsa::parsed_document`]. It applies one
+//! combined edit per notification and uses the resulting tree and labels as
+//! the base for the next edit. A successful splice reuses its labels. A
+//! declined splice runs the full parse and collects the labels again.
 //!
 //! Applying the client's changes to the text buffer is *not* timed: it happens
 //! on the LSP main thread and costs both strategies the same, so the step
@@ -36,13 +19,9 @@
 //!
 //! Per step (one `didChange`), for each of two strategies:
 //!
-//! * **full** --- refdef scan + full parse, i.e. what the query cost before
-//!   incremental parsing existed.
-//! * **incremental** --- materialize a supplied span, then call
-//!   [`reparse_with_refdefs`], retaining the cached refdef set when it succeeds;
-//!   a decline adds a refdef scan and full parse.
-//!   A declined step is strictly *more* expensive than a full parse; that
-//!   surcharge is the bail cost.
+//! * **full** runs the document parser and collects the recognized reference labels.
+//! * **incremental** materializes the supplied span and calls
+//!   [`reparse_with_refdefs`]. If the reparser declines, it runs the full parse.
 //!
 //! and three accounting numbers the speedup alone hides:
 //!
@@ -62,132 +41,6 @@
 //!   reported as the spliced token's own length --- a fraction of a percent
 //!   rather than the share left downstream, which measuring it the window way
 //!   would have shown.
-//!
-//! # Results
-//!
-//! `cargo bench --bench lsp_incremental` at the default iteration count, on an
-//! AMD Ryzen 9 7900, rustc 1.94.1, `Config::default()` (pandoc flavor).
-//! Microseconds per step; `full` and `incr` are means. Measured with the
-//! all four tiers live, which is why a case whose region and window are both
-//! over their cost guards reports a 100% fallback rate and no `window %`.
-//!
-//! The `bytes` column used to date this table, and no longer does:
-//! `download.sh` fetched the corpus from upstream `main` with no revision
-//! pinned, so the documents moved under the cases. `pandoc_manual.md` grew from
-//! 300 856 to 304 665 bytes, which slid the two `late_edit` cases from a 7.0%
-//! window to a 7.5% one and their speedup from 5.7x to ~4.8x. The corpus is
-//! pinned to fixed revisions now, so these numbers hold until someone bumps
-//! them deliberately.
-//!
-//! ```text
-//! case                               bytes  steps    full    incr  speedup  fallback   bail%  window%
-//! single_change_small                 1620      1    46.8     0.8    55.7x      0.0%       -     3.7%
-//! multi_change_small_4                1620      1    44.5    43.2     1.0x      0.0%       -    78.5%
-//! multi_change_medium_4              15922      1   435.9   393.2     1.1x      0.0%       -    75.8%
-//! multi_change_medium_clustered_4    15922      1   430.2     3.9   109.9x      0.0%       -     0.4%
-//! multi_change_large_8               76542      1  2015.4  2035.0     1.0x    100.0%    0.0%        -
-//! multi_change_utf16_4                  74      1     3.9     5.1     0.8x    100.0%   31.9%        -
-//! full_replace                        1620      1     2.3     2.7     0.9x    100.0%    4.2%        -
-//! typing_stream_medium               15922     14   432.3     8.4    51.4x      0.0%       -     0.4%
-//! region_width_accepted              22121      1   221.4    33.1     6.7x      0.0%       -     0.3%
-//! region_width_declined              22121      1   221.4   144.2     1.5x      0.0%       -    49.4%
-//! window_cutoff_declined             22121      1   221.3   223.1     1.0x    100.0%    0.5%        -
-//! bail_refdef_edit                    2687      1   101.0   100.6     1.0x    100.0%    1.1%        -
-//! pandoc_manual_early_edit          304665      1 10136.3  3092.5     3.3x      0.0%       -     3.5%
-//! pandoc_manual_refdef_label_edit   304665      1  9677.4  9714.5     1.0x    100.0%    0.0%        -
-//! pandoc_manual_late_edit           304665      1  9652.5  1002.3     9.6x      0.0%       -     0.1%
-//! pandoc_manual_typing_stream       304665     12 10004.7  1012.8     9.9x      0.0%       -     0.1%
-//! pandoc_manual_midline_edit        304665      1  9841.1    39.5   248.9x      0.0%       -     0.0%
-//! pandoc_manual_typing_stream_midline 304665    11  9748.6    39.3   248.3x      0.0%       -     0.0%
-//! large_authoring_single_edit        25477      1   765.7   175.4     4.4x      0.0%       -     6.2%
-//! tables_single_edit                 25179      1   801.2   179.9     4.5x      0.0%       -     2.0%
-//! math_single_edit                   30112      1   556.1   157.6     3.5x      0.0%       -     5.0%
-//! ```
-//!
-//! What the table says:
-//!
-//! * **For the window tiers, the speedup is a function of `window %` and
-//!   nothing else.** Every case below ~25% wins outright; the ones that used to
-//!   sit at or above ~90% no longer appear in that column at all, because the
-//!   cutoff declines them before the window parse. `tables_single_edit` is the
-//!   shape that made the point: it edits line 40 of a 25 KB document, used to
-//!   re-parse 98% of it for 1.0x, and reported a 7.5% *spliced* share --- the
-//!   number the old harness printed, and the reason "7% reparsed, 0.98x
-//!   speedup" used to look like a paradox.
-//!
-//!   **The token tier breaks this relation, which is the point of it.** Its
-//!   cost is the length of one token plus a green root rebuild, so it does not
-//!   scale with the document at all. The way to read that off the table is the
-//!   `pandoc_manual_typing_stream` / `..._midline` pair: same document, same
-//!   line, same keystrokes, one column apart, and only the tier differs.
-//!   Column 0 re-parses 0.1% of a 300 KB file for 9.9x; column 40 re-parses
-//!   0.0% of it for 248.3x, taking a keystroke from 1013 us to 39 us. That is
-//!   the step change --- nearly 10x over the tier it displaces, from a change
-//!   in what is parsed rather than how much.
-//! * **The tier's remaining cost is not the token.** 39 us to splice a ~70-byte
-//!   token is not O(token); it is `rowan`'s `replace_with` rebuilding each
-//!   ancestor's whole child vector, which at the root of a 300 KB document is a
-//!   few thousand `Arc` clones. The window tiers pay that same term through
-//!   `splice_children`, so the tier is strictly cheaper than what it replaces,
-//!   but the floor it leaves is what a future phase would have to attack to go
-//!   further. Compare `typing_stream_medium` (15 KB, 8.4 us) against
-//!   `..._midline` (300 KB, 39 us): the tokens are the same size and the times
-//!   are not.
-//! * **A wide reparse loses to a full parse even when it succeeds**, which is
-//!   what the cutoff is for. Before it, `pandoc_manual_early_edit` accepted,
-//!   re-parsed 97%, and paid 0.9x for the guard cascade and splice on top;
-//!   `full_replace` was the extreme at 0.2x, walking the old 1.6 KB tree to
-//!   splice a 27-byte document. Declining both up front costs a fraction of a
-//!   microsecond (`bail%` 0.0% and 4.0%) and returns them to 1.0x and 0.9x.
-//! * **`window_cutoff_accepted` and `window_cutoff_declined` bracket the
-//!   threshold**: the same document and the same one-word edit, at a 79.9% and
-//!   an 87.8% window. Move `MAX_WINDOW_SHARE_PERCENT` and exactly one of them
-//!   flips its fallback rate between 0% and 100%.
-//! * **Clustering matters; change count does not.** The two medium
-//!   multi-change cases carry the same four changes. Scattering them over 150
-//!   lines takes the coalesced span from one line to most of the document: 16%
-//!   window to 76%, 3.2x to 1.1x.
-//! * **The typing streams are the workload the feature exists for**, and they
-//!   are where it pays: 51.4x on a 16 KB document, 9.9x on the 300 KB pandoc
-//!   manual, with no step declining. Each stream agrees with its equivalent
-//!   single edit (`pandoc_manual_late_edit`) to within noise, which is the
-//!   evidence that chaining the base does not degrade across keystrokes.
-//! * **Bail cost is small, and the fallback rate is what governs it.** A
-//!   cutoff decline is under a microsecond even at 300 KB, because it is
-//!   arithmetic on the edit offset. The correctness guards cost more: the
-//!   parser's `]:`-proximity cascade prices at 1.2% of a full parse
-//!   (`bail_refdef_edit`), and a definition-changing decline
-//!   (`pandoc_manual_refdef_label_edit`, whose edit rewrites a refdef *label*)
-//!   costs one extra refdef scan, inside the noise at 300 KB. Both land under
-//!   the 20%-of-a-full-parse budget the default flip is gated on.
-//!
-//! ## The cases still under 1.0x
-//!
-//! Neither is the wide-window surcharge the cutoff removed, and neither is
-//! reachable by tuning its threshold:
-//!
-//! * `bail_refdef_edit` (0.9x) exists to price a decline. A decline is a full
-//!   parse plus the cascade that reached it, so it is *definitionally* slower;
-//!   the number to read on this case is `bail%`, not the speedup. In absolute
-//!   terms it is under 2 us, well below [`MAX_ABSOLUTE_OVERHEAD_US`].
-//! * `multi_change_utf16_4` (0.7-0.8x) is 74 bytes, and an attempt has a fixed
-//!   cost --- cloning the options, materializing a cursor root over the previous
-//!   green tree, walking it for the window --- that is under 2 us against a
-//!   roughly 4 us whole parse. Sharing the block parser registry removes its
-//!   per-parse allocation but does not change that cost model. A 4 KiB
-//!   always-try floor was measured and rejected: the 74-byte region splice ran
-//!   at 0.47x, while `multi_change_small_4` fell from break-even to 0.45x. The
-//!   fractional region guard therefore remains active on small documents.
-//!
-//! `multi_change_large_8` used to be the third. Before the supplied-span path,
-//! `diff_edit` cost 7.1 us, the config clone 0.1 us, and the declined attempt
-//! 0.2 us. The remaining spread was the
-//! *fallback full parse itself* running ~5% slower on the incremental path ---
-//! 1861 us against 1963 us for the same call on the same text --- with the
-//! previous green tree and the 64 KB edit buffer resident across it. That is
-//! within the run-to-run spread of the same parse, which is why the case
-//! straddles 0.95x instead of failing, and why it declares a 0.90 ceiling
-//! naming the profile rather than being exempted by name.
 //!
 //! # Running
 //!
@@ -238,12 +91,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use panache::incremental::EditSpan;
-use panache::parser::{
-    RefdefMap, ReparseStrategy, SyntaxError, collect_refdef_labels, diff_edit,
-    parse_with_refdefs_and_errors, reparse_with_refdefs,
-};
+use panache::parser::{RefdefMap, ReparseStrategy, SyntaxError, diff_edit, reparse_with_refdefs};
 use panache::{Config, SyntaxNode};
-use panache_parser::Dialect;
 use panache_parser::parser::fingerprint;
 use serde::Serialize;
 
@@ -572,56 +421,22 @@ fn applied_steps(input: &str, steps: &[Step]) -> Vec<AppliedStep> {
         .collect()
 }
 
-/// Mirrors the `refdef_set` salsa query, which *both* strategies call: compute
-/// the set, and backdate to the previous allocation when it is unchanged.
-///
-/// The backdating is what makes `parsed_document`'s own `prev.refdefs !=
-/// refdefs` check a pointer compare rather than a hash-set walk. Modelling the
-/// query as a bare scan instead charged that walk to the incremental path
-/// alone, which is most of what used to look like ~100 us of unattributed
-/// host-side work on `multi_change_large_8`.
-fn refdef_query(prev: Option<&RefdefMap>, text: &str, config: &Config) -> RefdefMap {
-    let refdefs = collect_refdef_labels(text, Dialect::for_flavor(config.flavor));
-    match prev {
-        Some(prev) if *prev == refdefs => prev.clone(),
-        _ => refdefs,
-    }
-}
-
-fn full_parse(
-    text: &str,
-    config: &Config,
-    refdefs: RefdefMap,
-) -> (rowan::GreenNode, Vec<SyntaxError>) {
-    let (tree, errors) = parse_with_refdefs_and_errors(text, Some(config.clone()), refdefs);
-    (tree.green().to_owned(), errors)
-}
-
-/// The baseline step: what `parsed_document` cost before the side channel.
-///
-/// Takes the previous step's refdef set for the same reason the incremental
-/// step chains a base: the query it models is chained in production, and the
-/// set comparison inside it is charged to whoever calls it -- which is both
-/// strategies.
-fn full_step(
-    prev_refdefs: Option<&RefdefMap>,
-    text: &str,
-    config: &Config,
-) -> (Duration, RefdefMap, rowan::GreenNode, Vec<SyntaxError>) {
-    let start = Instant::now();
-    let refdefs = refdef_query(prev_refdefs, text, config);
-    let (green, errors) = full_parse(text, config, refdefs.clone());
-    (start.elapsed(), refdefs, green, errors)
-}
-
-fn fresh_base(text: &str, config: &Config) -> ReparseBase {
-    let refdefs = refdef_query(None, text, config);
-    let (green, errors) = full_parse(text, config, refdefs.clone());
+fn full_parse(text: &str, config: &Config) -> ReparseBase {
+    let (tree, errors, refdefs) =
+        panache_parser::parser::parse_and_collect_refdefs(text, Some(config.parser_options()));
     ReparseBase {
-        green,
+        green: tree.green().to_owned(),
         errors,
         refdefs,
     }
+}
+
+fn full_step(text: &str, config: &Config) -> Duration {
+    let start = Instant::now();
+    let parsed = full_parse(text, config);
+    let elapsed = start.elapsed();
+    black_box(parsed);
+    elapsed
 }
 
 /// One incremental step, advancing `base` the way the side channel advances
@@ -684,15 +499,10 @@ fn incremental_step(
             (elapsed, outcome)
         }
         None => {
-            let refdefs = refdef_query(Some(&base.refdefs), new_text, config);
-            let refdefs_changed = refdefs != base.refdefs;
-            let (green, errors) = full_parse(new_text, config, refdefs.clone());
+            let parsed = full_parse(new_text, config);
+            let refdefs_changed = parsed.refdefs != base.refdefs;
             let elapsed = start.elapsed();
-            *base = ReparseBase {
-                green,
-                errors,
-                refdefs,
-            };
+            *base = parsed;
             (
                 elapsed,
                 StepOutcome::Fallback {
@@ -716,15 +526,18 @@ fn incremental_step(
 /// measuring the wrong thing entirely. (Losing *reuse* is not a failure here
 /// --- that shows up honestly in the fallback rate.)
 fn verify_case(input: &str, steps: &[AppliedStep], config: &Config, id: &str) {
-    let mut base = fresh_base(input, config);
+    let mut base = full_parse(input, config);
     for (index, step) in steps.iter().enumerate() {
         let (_, outcome) = incremental_step(&mut base, &step.text, &step.edit, config);
         let path = match outcome {
             StepOutcome::Reused { strategy, .. } => strategy,
             StepOutcome::Fallback { reason, .. } => reason,
         };
-        let (expected, expected_errors) =
-            full_parse(&step.text, config, refdef_query(None, &step.text, config));
+        let ReparseBase {
+            green: expected,
+            errors: expected_errors,
+            ..
+        } = full_parse(&step.text, config);
         assert_eq!(
             fingerprint(&SyntaxNode::new_root(base.green.clone())),
             fingerprint(&SyntaxNode::new_root(expected)),
@@ -750,13 +563,10 @@ fn run_case(
     // Warm up both streams: the first parse of a document pays page faults and
     // branch-predictor cold start that no `didChange` in a live session does.
     for _ in 0..2 {
-        let mut full_refdefs = refdef_query(None, input, config);
         for step in &applied {
-            let (_, refdefs, green, errors) = full_step(Some(&full_refdefs), &step.text, config);
-            black_box((green, errors));
-            full_refdefs = refdefs;
+            black_box(full_step(&step.text, config));
         }
-        let mut base = fresh_base(input, config);
+        let mut base = full_parse(input, config);
         for step in &applied {
             black_box(incremental_step(&mut base, &step.text, &step.edit, config));
         }
@@ -772,19 +582,11 @@ fn run_case(
     let mut fallback_reasons: BTreeMap<String, usize> = BTreeMap::new();
 
     for _ in 0..iterations {
-        // Seeded from the input, and chained across the stream, exactly as the
-        // incremental side chains its base: a `didChange` always has a previous
-        // revision's refdef set to backdate against.
-        let mut full_refdefs = refdef_query(None, input, config);
         for step in &applied {
-            let (elapsed, refdefs, green, errors) =
-                full_step(Some(&full_refdefs), &step.text, config);
-            black_box((green, errors));
-            full_refdefs = refdefs;
-            full_samples.push(elapsed);
+            full_samples.push(full_step(&step.text, config));
         }
 
-        let mut base = fresh_base(input, config);
+        let mut base = full_parse(input, config);
         for step in &applied {
             let text = &step.text;
             let (elapsed, outcome) = incremental_step(&mut base, text, &step.edit, config);

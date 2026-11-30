@@ -153,49 +153,9 @@ fn pandoc_allowlist() {
     );
 }
 
-#[cfg(feature = "experimental-block-parser")]
 #[test]
-fn experimental_pandoc_corpus_parity() {
-    use panache_parser::parser::{
-        experimental_block, parse_with_errors, parse_with_refdefs_and_errors,
-    };
-
-    let options = pandoc_options();
-    let mut failures = Vec::new();
-    for case in read_corpus(&manifest_path(CORPUS_REL)) {
-        match experimental_block::try_parse_and_collect_refdefs(&case.markdown, &options) {
-            Ok((actual, errors, labels)) => {
-                let (expected, expected_errors) =
-                    parse_with_refdefs_and_errors(&case.markdown, Some(options.clone()), labels);
-                if actual.to_string() != case.markdown {
-                    failures.push(format!("{}: source round-trip failed", case.slug));
-                }
-                if actual.green() != expected.green() {
-                    failures.push(format!(
-                        "{}: CST differs\nplanner {actual:#?}\nincumbent {expected:#?}",
-                        case.slug
-                    ));
-                }
-                if errors != expected_errors {
-                    failures.push(format!("{}: diagnostics differ", case.slug));
-                }
-                let (legacy, _) = parse_with_errors(&case.markdown, Some(options.clone()));
-                let legacy_matches = matches_expected(&case, &to_pandoc_ast(&legacy));
-                let planner_matches = matches_expected(&case, &to_pandoc_ast(&actual));
-                if legacy_matches && !planner_matches {
-                    failures.push(format!("{}: Pandoc-native regression", case.slug));
-                }
-            }
-            Err(gap) => failures.push(format!("{}: {gap:?}", case.slug)),
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[cfg(feature = "experimental-block-parser")]
-#[test]
-fn experimental_pandoc_html_blocks() {
-    use panache_parser::parser::{experimental_block, parse_with_errors};
+fn quarto_html_corpus_preserves_source() {
+    use panache_parser::parser::Parser;
 
     let options = ParserOptions {
         flavor: Flavor::Quarto,
@@ -206,12 +166,8 @@ fn experimental_pandoc_html_blocks() {
         .into_iter()
         .filter(|case| case.slug.starts_with("html-block-") || matches!(case.id, 511 | 525..=527))
     {
-        let (expected, expected_errors) = parse_with_errors(&case.markdown, Some(options.clone()));
-        let (actual, errors) = experimental_block::try_parse_with_errors(&case.markdown, &options)
-            .unwrap_or_else(|unsupported| panic!("{}: {unsupported:?}", case.slug));
-        assert_eq!(actual.to_string(), case.markdown, "{}", case.slug);
-        assert_eq!(actual.green(), expected.green(), "{}", case.slug);
-        assert_eq!(errors, expected_errors, "{}", case.slug);
+        let actual = Parser::new(&case.markdown, &options).parse();
+        assert_eq!(actual.text(), case.markdown.as_str(), "{}", case.slug);
         if allowed.contains(&case.id) {
             let native = to_pandoc_ast(&actual);
             assert_eq!(

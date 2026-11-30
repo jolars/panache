@@ -10,7 +10,7 @@ DOCUMENT@0..14
       PLAIN@2..14
         TEXT@2..3 "a"
         NEWLINE@3..4 "\n"
-        LINK@4..7
+        UNRESOLVED_REFERENCE@4..7
           LINK_START@4..5
             LINK_START@4..5 "["
           LINK_TEXT@5..6

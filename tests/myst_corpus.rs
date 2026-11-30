@@ -284,30 +284,6 @@ fn losslessness_and_idempotency_smoke() {
     );
 }
 
-#[cfg(feature = "experimental-block-parser")]
-#[test]
-fn block_planner_matches_incumbent() {
-    use panache_parser::parser::{experimental_block, parse_with_errors};
-
-    let options = myst_config().parser_options();
-    let mut failures = Vec::new();
-    for case in all_cases() {
-        let (expected, expected_errors) = parse_with_errors(&case.input, Some(options.clone()));
-        match experimental_block::try_parse_with_errors(&case.input, &options) {
-            Ok((actual, errors))
-                if actual.to_string() == case.input
-                    && actual.green() == expected.green()
-                    && errors == expected_errors => {}
-            Ok((actual, errors)) => failures.push(format!(
-                "{}\nactual {actual:#?} {errors:?}\nexpected {expected:#?} {expected_errors:?}",
-                case.id
-            )),
-            Err(error) => failures.push(format!("{}: {error:?}", case.id)),
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
 /// Output-divergence triage. Losslessness + idempotency only prove the formatter
 /// is byte-preserving and stable -- they happily certify *idempotent garbage*
 /// (e.g. a directive's options and code body reflowed onto one line). This tool

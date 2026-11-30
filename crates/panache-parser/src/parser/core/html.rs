@@ -4,18 +4,16 @@ use std::collections::HashSet;
 
 use rowan::GreenNodeBuilder;
 
-use super::super::block_dispatcher::html_block_cannot_interrupt;
 use super::super::blocks::container_prefix::{ContainerPrefixLine, ContainerPrefixState};
+use super::super::blocks::html_blocks::html_block_cannot_interrupt;
 pub(super) use super::super::blocks::html_blocks::pandoc_html_block_start_is_valid as valid_start;
-use super::super::blocks::html_blocks::{
-    HtmlSubparse, HtmlSubparser, parse_html_block_with_subparser,
-};
+use super::super::blocks::html_blocks::{HtmlSubparse, parse_html_block};
 use super::super::blocks::tables::LineView;
+use super::super::utils::graft::graft_html_block_lift;
 use super::super::utils::helpers::is_blank_line;
-use super::super::utils::list_item_buffer::graft_html_block_lift;
 use super::{
     ContainerPrefix, HtmlBlockContext, HtmlBlockType, K, ParserOptions, SoftbreakFusion,
-    StrippedLines, SyntaxNode, Unsupported, try_parse_html_block_start,
+    StrippedLines, SyntaxNode, try_parse_html_block_start,
 };
 
 #[derive(Clone, Copy)]
@@ -42,11 +40,11 @@ impl ContinuationProbe {
     }
 }
 
-fn parse_markdown(
+pub(in crate::parser) fn parse_markdown(
     source: &str,
     options: &ParserOptions,
     kind: HtmlSubparse,
-) -> Result<SyntaxNode, Unsupported> {
+) -> SyntaxNode {
     let probe = match kind {
         HtmlSubparse::TrailingProbe => ContinuationProbe::FirstLine,
         HtmlSubparse::LiftedBody
@@ -64,11 +62,10 @@ fn parse_markdown(
         probe,
         list_item_html_closer,
     )
-    .map(|(root, _, _)| root)
+    .0
 }
 
-type ResolveLabels<'a> =
-    Box<dyn FnOnce(&ParserOptions) -> Result<Option<PreparedHtml<'a>>, Unsupported> + 'a>;
+type ResolveLabels<'a> = Box<dyn FnOnce(&ParserOptions) -> Option<PreparedHtml<'a>> + 'a>;
 
 pub(super) struct PreparedHtml<'a> {
     pub(super) end: usize,
@@ -78,16 +75,12 @@ pub(super) struct PreparedHtml<'a> {
 
 impl PreparedHtml<'_> {
     pub(super) fn collect_labels(&self, labels: &mut HashSet<String>) {
-        labels.extend(super::definition_labels(SyntaxNode::new_root(
-            self.fragment.clone(),
-        )));
+        labels.extend(super::super::inlines::refdef_map::definition_labels(
+            SyntaxNode::new_root(self.fragment.clone()),
+        ));
     }
 
-    pub(super) fn emit(
-        mut self,
-        builder: &mut GreenNodeBuilder<'static>,
-        options: &ParserOptions,
-    ) -> Result<(), Unsupported> {
+    pub(super) fn emit(mut self, builder: &mut GreenNodeBuilder<'static>, options: &ParserOptions) {
         // Pandoc HTML needs the shape of lifted Markdown during planning.
         // Resolve references in that fragment once the document's labels are known.
         if let Some(resolve) = self.resolve_labels.take()
@@ -95,7 +88,7 @@ impl PreparedHtml<'_> {
                 .refdef_labels
                 .as_ref()
                 .is_some_and(|labels| !labels.is_empty())
-            && let Some(resolved) = resolve(options)?
+            && let Some(resolved) = resolve(options)
             && resolved.end == self.end
         {
             self.fragment = resolved.fragment;
@@ -117,7 +110,6 @@ impl PreparedHtml<'_> {
                 _ => {}
             }
         }
-        Ok(())
     }
 }
 
@@ -143,7 +135,7 @@ pub(super) fn prepare<'a>(
     options: &ParserOptions,
     fusion: SoftbreakFusion,
     first_line_content: Option<&'a str>,
-) -> Result<Option<PreparedHtml<'a>>, Unsupported> {
+) -> Option<PreparedHtml<'a>> {
     let mut prepared = prepare_with_closer(
         window,
         kind.clone(),
@@ -151,7 +143,7 @@ pub(super) fn prepare<'a>(
         fusion,
         first_line_content,
         None,
-    )?;
+    );
     if options.refdef_labels.is_none()
         && let Some(block) = &mut prepared
     {
@@ -167,7 +159,7 @@ pub(super) fn prepare<'a>(
             )
         }));
     }
-    Ok(prepared)
+    prepared
 }
 
 fn prepare_with_closer<'a>(
@@ -177,12 +169,12 @@ fn prepare_with_closer<'a>(
     fusion: SoftbreakFusion,
     first_line_content: Option<&str>,
     list_item_closer_supplies_blank: Option<bool>,
-) -> Result<Option<PreparedHtml<'a>>, Unsupported> {
+) -> Option<PreparedHtml<'a>> {
     let pos = window.pos();
     let lines = window.raw();
     let prefix = window.prefix();
     if !valid_start(lines, pos, prefix, &kind) {
-        return Ok(None);
+        return None;
     }
     let wrapper_kind = if matches!(
         &kind,
@@ -195,7 +187,7 @@ fn prepare_with_closer<'a>(
     };
     let mut builder = GreenNodeBuilder::new();
     builder.start_node(K::DOCUMENT.into());
-    let end = parse_html_block_with_subparser(
+    let end = parse_html_block(
         &mut builder,
         window,
         kind,
@@ -207,17 +199,14 @@ fn prepare_with_closer<'a>(
         },
         first_line_content,
         None,
-        HtmlSubparser {
-            parse: parse_markdown,
-            list_item_closer_supplies_blank,
-        },
-    )?;
+        list_item_closer_supplies_blank,
+    );
     builder.finish_node();
-    Ok((end > pos).then(|| PreparedHtml {
+    (end > pos).then(|| PreparedHtml {
         end,
         fragment: builder.finish(),
         resolve_labels: None,
-    }))
+    })
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -238,10 +227,8 @@ pub(super) fn prepare_body<'a>(
     use_paragraph: bool,
     options: &ParserOptions,
     probe: ContinuationProbe,
-) -> Result<Option<PreparedHtml<'a>>, Unsupported> {
-    let Some(kind) = try_parse_html_block_start(first, false) else {
-        return Ok(None);
-    };
+) -> Option<PreparedHtml<'a>> {
+    let kind = try_parse_html_block_start(first, false)?;
     let raw_close_on_first = matches!(
         kind,
         HtmlBlockType::Comment | HtmlBlockType::ProcessingInstruction
@@ -265,7 +252,7 @@ pub(super) fn prepare_body<'a>(
         );
     let single_line = !may_fuse && closes_on_first_line(first, &kind);
     if mode == BodyHtml::FootnoteStart && !single_line {
-        return Ok(None);
+        return None;
     }
     for (index, &line) in window.raw().iter().enumerate().skip(pos + 1) {
         if single_line || (!verbatim_definition && window.ends_container_lines(index)) {
@@ -290,7 +277,7 @@ pub(super) fn prepare_body<'a>(
     if let Some(blank_start) = blank_start {
         content.truncate(blank_start);
     }
-    let Some(inner) = prepare_with_closer(
+    let inner = prepare_with_closer(
         StrippedLines::new(&content, 0, &ContainerPrefix::default()),
         kind,
         options,
@@ -306,17 +293,14 @@ pub(super) fn prepare_body<'a>(
         },
         None,
         (mode == BodyHtml::ListItem).then_some(!ended_at_boundary),
-    )?
-    else {
-        return Ok(None);
-    };
+    )?;
     if mode == BodyHtml::FootnoteStart && inner.end != 1 {
-        return Ok(None);
+        return None;
     }
     let root = SyntaxNode::new_root(inner.fragment);
     let normalized_source = content[..inner.end].concat();
     if root.text() != normalized_source.as_str() {
-        return Ok(None);
+        return None;
     }
     if mode == BodyHtml::ListItem
         && root.children().nth(1).is_some()
@@ -325,7 +309,7 @@ pub(super) fn prepare_body<'a>(
             .get(inner.end)
             .is_some_and(|line| !is_blank_line(line) && detect(line, false).is_none())
     {
-        return Ok(None);
+        return None;
     }
     let mut builder = GreenNodeBuilder::new();
     builder.start_node(K::DOCUMENT.into());
@@ -368,7 +352,7 @@ pub(super) fn prepare_body<'a>(
     );
     builder.finish_node();
     if !ok {
-        return Ok(None);
+        return None;
     }
     let end = pos + inner.end;
     let fragment = builder.finish();
@@ -378,7 +362,7 @@ pub(super) fn prepare_body<'a>(
         source.push_str(line);
     }
     if SyntaxNode::new_root(fragment.clone()).text() != source.as_str() {
-        return Ok(None);
+        return None;
     }
     let resolve_labels = if options.refdef_labels.is_none() {
         let (lines, pos, prefix) = (window.raw(), window.pos(), window.prefix().clone());
@@ -397,11 +381,11 @@ pub(super) fn prepare_body<'a>(
     } else {
         None
     };
-    Ok(Some(PreparedHtml {
+    Some(PreparedHtml {
         end,
         fragment,
         resolve_labels,
-    }))
+    })
 }
 
 fn closes_on_first_line(first: &str, kind: &HtmlBlockType) -> bool {

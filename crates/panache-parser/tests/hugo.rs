@@ -6,19 +6,6 @@ mod common;
 fn parse_hugo(input: &str) -> panache_parser::SyntaxNode {
     let tree = parse(input, Some(ParserOptions::for_flavor(Flavor::Hugo)));
     assert_eq!(tree.text().to_string(), input);
-    #[cfg(feature = "experimental-block-parser")]
-    {
-        let (actual, _) = panache_parser::parser::experimental_block::try_parse_with_errors(
-            input,
-            &ParserOptions::for_flavor(Flavor::Hugo),
-        )
-        .unwrap();
-        assert_eq!(actual.to_string(), input);
-        assert!(
-            actual.green() == tree.green(),
-            "{input:?}\nactual {actual:#?}\nexpected {tree:#?}"
-        );
-    }
     tree
 }
 

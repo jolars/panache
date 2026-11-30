@@ -1,62 +1,13 @@
-//! Document-level link reference definition map for CommonMark inline
-//! parsing.
-//!
-//! CommonMark §6.3 says reference links are valid only when the label
-//! matches a definition that appears anywhere in the document, including
-//! after the use site. The block-level parser already recognises
-//! `[label]: dest` lines and emits them as separate blocks, but inline
-//! parsing has historically treated every `[bracket pair]` as opaque on
-//! shape alone — without checking whether the label resolves.
-//!
-//! The fix is a single forward scan over the input *before* inline
-//! parsing runs, collecting every refdef label into a [`RefdefMap`].
-//! The IR's bracket resolution pass consults this map to decide whether
-//! a `[...]` (or `[...][...]`) opens a link or falls through to literal
-//! text.
-//!
-//! ## Scope
-//!
-//! - The set is computed once per `Parser::parse` call from the original
-//!   input string and shared (via `Arc`) with every inline parsing
-//!   invocation that needs it. Inline fragments (e.g. heading text,
-//!   paragraph text, table cell text) do not contain refdef definitions
-//!   themselves, so a *fragment-level* scan is insufficient.
-//!
-//! - Labels are normalised per CommonMark §4.7: case-folded, leading and
-//!   trailing whitespace stripped, internal whitespace runs collapsed to
-//!   a single space. The same normalisation applies on the lookup side
-//!   in the bracket resolution pass.
-//!
-//! - The scan does not attempt to detect refdefs inside code fences or
-//!   raw HTML blocks; it accepts a small over-approximation in exchange
-//!   for being a context-free linear walk. A bracket label that happens
-//!   to *spell* a defined refdef inside a fenced code block would still
-//!   resolve correctly under emission because emission walks the CST,
-//!   which already excludes the fenced region. The over-approximation
-//!   only matters if a bogus refdef-shaped line *outside* a code block
-//!   would shadow real text — that case is also wrong under CommonMark
-//!   semantics, so the approximation is fine.
+//! Reference label normalization and collection for inline link resolution.
 
 use crate::options::{Dialect, ParserOptions};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::parser::blocks::reference_links::reference_definition_spans;
-
 /// Set of normalised refdef labels collected from the document. Wrapped
 /// in `Arc` so the (immutable) set can be cheaply cloned into every
 /// inline parsing call.
 pub type RefdefMap = Arc<HashSet<String>>;
-
-/// Secondary O(K) cap on the number of continuation lines the
-/// blockquote refdef strip walks. A blank `>` line terminates any
-/// refdef (the primary stop, since a refdef cannot contain a blank
-/// line); this cap only bounds a contrived all-`>`-with-content
-/// blockquote that has no blank lines, keeping per-line work O(K) so
-/// the whole scan stays O(N). A well-formed wrapped refdef spans only a
-/// handful of lines (label, destination, title-open, title-close), so
-/// 32 leaves generous headroom.
-const MAX_BLOCKQUOTE_REFDEF_LINES: usize = 32;
 
 /// Normalise a refdef label per CommonMark §4.7.
 ///
@@ -91,16 +42,7 @@ pub fn normalize_label(label: &str) -> String {
     out.replace('ß', "ss")
 }
 
-/// Walk the input string once and collect all reference definitions into
-/// a [`RefdefMap`]. Only used for `Dialect::CommonMark`; callers should
-/// pass an empty (or `None`) map for other dialects.
-///
-/// The scanner is line-based: at each line-start, it strips any
-/// blockquote markers (`> ` / `>` runs) — refdefs are valid inside a
-/// blockquote per CommonMark §4.7 (spec example #218) — and tries
-/// [`try_parse_reference_definition`] on the surviving bytes. When the
-/// parser reports a multi-line consumption the cursor advances past the
-/// whole refdef in one step.
+/// Collect recognized definitions using the given dialect and default extensions.
 pub fn collect_refdef_labels(input: &str, dialect: Dialect) -> RefdefMap {
     collect_refdef_labels_with_options(
         input,
@@ -111,116 +53,18 @@ pub fn collect_refdef_labels(input: &str, dialect: Dialect) -> RefdefMap {
     )
 }
 
-/// Collect reference labels using the document's extensions, including opaque
-/// Hugo shortcode destinations.
+/// Collect labels from reference definitions recognized under the given options.
 pub fn collect_refdef_labels_with_options(input: &str, config: &ParserOptions) -> RefdefMap {
-    let mut set: HashSet<String> = HashSet::new();
-    let bytes = input.as_bytes();
-    let mut pos = 0;
-
-    while pos < bytes.len() {
-        let mut gate = pos;
-        while gate < bytes.len() && gate - pos < 3 && bytes[gate] == b' ' {
-            gate += 1;
-        }
-        let gate_byte = bytes.get(gate).copied();
-        if gate_byte == Some(b'[') {
-            if let Some(spans) = reference_definition_spans(
-                &input[pos..],
-                true,
-                config.dialect,
-                config.extensions.hugo_shortcodes,
-            ) {
-                set.insert(normalize_label(
-                    &input[pos + spans.indent + 1..pos + spans.label_close],
-                ));
-                pos += spans.consumed.max(1);
-                continue;
-            }
-        } else if gate_byte == Some(b'>')
-            && let Some(stripped) =
-                strip_blockquote_line(&input[pos..], MAX_BLOCKQUOTE_REFDEF_LINES)
-            && let Some(spans) = reference_definition_spans(
-                &stripped,
-                true,
-                config.dialect,
-                config.extensions.hugo_shortcodes,
-            )
-        {
-            set.insert(normalize_label(
-                &stripped[spans.indent + 1..spans.label_close],
-            ));
-        }
-
-        match memchr_newline(&bytes[pos..]) {
-            Some(off) => {
-                pos += off + 1;
-            }
-            None => break,
-        }
-    }
-
-    Arc::new(set)
+    crate::parser::core::collect_document_labels(input, config)
 }
 
-fn memchr_newline(bytes: &[u8]) -> Option<usize> {
-    memchr::memchr(b'\n', bytes)
-}
-
-fn line_starts_with_blockquote(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && i < 3 && bytes[i] == b' ' {
-        i += 1;
-    }
-    bytes.get(i) == Some(&b'>')
-}
-
-/// Strip leading blockquote markers from a single line plus its possible
-/// continuation lines, producing the inner text suitable for refdef
-/// parsing. Returns `None` if no blockquote prefix is present.
-///
-/// Refdefs can span multiple lines (e.g. the title can wrap), so we
-/// strip blockquote markers from each continuation line too. We stop at:
-///
-/// - a line that doesn't continue with a blockquote marker;
-/// - a continuation line that is blank after marker-stripping (a `>`
-///   separator) — a blank line terminates any refdef per CommonMark
-///   §4.7, so we must not slurp past it into the next blockquote
-///   paragraph; and
-/// - after `max_lines` continuation lines, as a hard O(K) cap so a
-///   blockquote with no blank lines can't make this O(N) per call.
-///
-/// Without these bounds the walk copies the entire remaining blockquote
-/// body on every `>`-line, which is O(N²) over a large blockquote.
-fn strip_blockquote_line(text: &str, max_lines: usize) -> Option<String> {
-    if !line_starts_with_blockquote(text) {
-        return None;
-    }
-    let mut out = String::with_capacity(text.len());
-    for (idx, line) in text.split_inclusive('\n').enumerate() {
-        if idx > max_lines {
-            break;
-        }
-        let bytes = line.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() && i < 3 && bytes[i] == b' ' {
-            i += 1;
-        }
-        if bytes.get(i) != Some(&b'>') {
-            break;
-        }
-        i += 1;
-        if bytes.get(i) == Some(&b' ') {
-            i += 1;
-        }
-        let rest = &line[i..];
-        if idx > 0 && rest.trim().is_empty() {
-            break;
-        }
-        out.push_str(rest);
-    }
-    Some(out)
+pub(in crate::parser) fn definition_labels(
+    root: crate::syntax::SyntaxNode,
+) -> impl Iterator<Item = String> {
+    use crate::syntax::{AstNode, ReferenceDefinition};
+    root.descendants()
+        .filter_map(ReferenceDefinition::cast)
+        .map(|definition| normalize_label(&definition.label()))
 }
 
 #[cfg(test)]

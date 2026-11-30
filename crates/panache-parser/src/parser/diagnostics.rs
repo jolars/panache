@@ -36,12 +36,7 @@ pub struct SyntaxError {
     pub source: SyntaxErrorSource,
 }
 
-/// Interior-mutable sink the single-pass parser pushes into while building.
-///
-/// Cloning shares the same backing store (it is an `Rc`), so it threads through
-/// the block dispatcher (on `BlockContext`) as an owned value — sidestepping any
-/// `&self` borrow that would clash with the `&mut GreenNodeBuilder` held during
-/// emission. The handful of clones per parse are cheap pointer bumps.
+/// Collect host-aligned diagnostics during CST emission.
 #[derive(Debug, Clone, Default)]
 pub struct Diagnostics {
     errors: Rc<RefCell<Vec<SyntaxError>>>,

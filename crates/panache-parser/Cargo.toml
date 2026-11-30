@@ -35,7 +35,6 @@ unicode-width = "0.2.2"
 
 [features]
 default = []
-experimental-block-parser = []
 serde = ["dep:serde"]
 schema = ["serde", "dep:schemars"]
 

@@ -127,7 +127,7 @@ fn run_golden_case(case_name: &str) {
 
     let input = fs::read_to_string(&input_path).unwrap();
 
-    let tree = parse(&input, parser_options);
+    let tree = parse(&input, parser_options.clone());
     let tree_text = tree.text().to_string();
 
     assert_eq!(
@@ -138,112 +138,52 @@ fn run_golden_case(case_name: &str) {
         tree_text.len() as i64 - input.len() as i64
     );
 
+    if let Ok(expected) = fs::read_to_string(dir.join("expected.native")) {
+        use panache_parser::{pandoc_ast::normalize_native, to_pandoc_ast_with_options};
+        let actual = to_pandoc_ast_with_options(&tree, &parser_options.unwrap_or_default());
+        assert_eq!(
+            normalize_native(&actual),
+            normalize_native(&expected),
+            "{case_name}"
+        );
+    }
+
     let cst_output = format!("{:#?}\n", tree);
     insta::assert_snapshot!(format!("parser_cst_{}", case_name), cst_output);
 }
 
-#[cfg(feature = "experimental-block-parser")]
-#[test]
-fn block_planner_golden_parity() {
-    use panache_parser::parser::{experimental_block, parse_with_refdefs_and_errors};
-
-    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cases");
-    let mut failures = Vec::new();
-    let mut dirs: Vec<_> = fs::read_dir(cases)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    dirs.sort();
-    for dir in dirs {
-        if !dir.is_dir() {
-            continue;
-        }
-        let options = load_test_parser_options(&dir).unwrap_or_default();
-        let input = fs::read_to_string(find_file_with_extension(&dir, "input").unwrap()).unwrap();
-        let (actual, actual_errors, labels) =
-            match experimental_block::try_parse_and_collect_refdefs(&input, &options) {
-                Ok(parsed) => parsed,
-                Err(error) => {
-                    eprintln!("{dir:?}: {error:?}");
-                    failures.push(dir);
-                    continue;
-                }
-            };
-        let (expected, errors) = parse_with_refdefs_and_errors(&input, Some(options), labels);
-        let planner_native = dir.join("planner.native");
-        if actual.to_string() == input && actual_errors == errors && planner_native.is_file() {
-            use panache_parser::{pandoc_ast::normalize_native, to_pandoc_ast};
-            let native = fs::read_to_string(planner_native).unwrap();
-            assert_eq!(
-                normalize_native(&to_pandoc_ast(&actual)),
-                normalize_native(&native),
-                "{dir:?}"
-            );
-            insta::assert_snapshot!(
-                format!("planner_cst_{}", dir.file_name().unwrap().to_str().unwrap()),
-                format!("{actual:#?}\n")
-            );
-        } else if actual.to_string() != input
-            || actual.green() != expected.green()
-            || actual_errors != errors
-        {
-            eprintln!(
-                "{dir:?}\nactual {actual:#?} {actual_errors:?}\nexpected {expected:#?} {errors:?}"
-            );
-            failures.push(dir);
-        }
-    }
-    assert!(
-        failures.is_empty(),
-        "block planner differences in {failures:?}"
-    );
+fn assert_lossless(flavor: Flavor, input: &str) {
+    let (tree, errors) =
+        panache_parser::parser::parse_with_errors(input, Some(ParserOptions::for_flavor(flavor)));
+    assert_eq!(tree.text(), input);
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
-#[cfg(feature = "experimental-block-parser")]
-fn assert_project_parse_parity(flavor: Flavor, input: &str) {
-    use panache_parser::parser::{experimental_block, parse_with_errors};
-
-    let options = ParserOptions::for_flavor(flavor);
-    let (expected, errors) = parse_with_errors(input, Some(options.clone()));
-    let (actual, actual_errors) =
-        experimental_block::try_parse_with_errors(input, &options).unwrap();
-    assert_eq!(actual.text().to_string(), input);
-    assert_eq!(actual_errors, errors);
-    assert!(
-        actual.green() == expected.green(),
-        "CST mismatch for {flavor:?} and {input:?}\nIncumbent:\n{expected:#?}\nPlanner:\n{actual:#?}"
-    );
-}
-
-#[cfg(feature = "experimental-block-parser")]
 #[test]
 fn multimarkdown_lists_with_tab_padding() {
     for input in ["* First\n\n*\t\tIndented code\n", "1.\t\tIndented code\n"] {
-        assert_project_parse_parity(Flavor::MultiMarkdown, input);
+        assert_lossless(Flavor::MultiMarkdown, input);
     }
 }
 
-#[cfg(feature = "experimental-block-parser")]
 #[test]
 fn multimarkdown_tab_indented_sublists() {
-    assert_project_parse_parity(
+    assert_lossless(
         Flavor::MultiMarkdown,
         "* Outer\n\t* Inner\n\t* Sibling\n* Next\n\n* Outer\n\n\t* Inner\n",
     );
 }
 
-#[cfg(feature = "experimental-block-parser")]
 #[test]
 fn multimarkdown_quote_prefix_before_nested_quote() {
     for input in [
         "> Outer\n>> Inner\n> Lazy\n",
         "> Outer\n> > Inner\n>\n> Outer\n",
     ] {
-        assert_project_parse_parity(Flavor::MultiMarkdown, input);
+        assert_lossless(Flavor::MultiMarkdown, input);
     }
 }
 
-#[cfg(feature = "experimental-block-parser")]
 #[test]
 fn multimarkdown_tab_indented_list_blocks() {
     for input in [
@@ -252,11 +192,10 @@ fn multimarkdown_tab_indented_list_blocks() {
         "* Item\n\n \t```\n \tunclosed\n",
         "Term\n: - Item\n\t\t```\n\t\tcode\n\t\t```\n",
     ] {
-        assert_project_parse_parity(Flavor::MultiMarkdown, input);
+        assert_lossless(Flavor::MultiMarkdown, input);
     }
 }
 
-#[cfg(feature = "experimental-block-parser")]
 #[test]
 fn project_definition_list_boundaries() {
     for (flavor, input) in [
@@ -270,14 +209,13 @@ fn project_definition_list_boundaries() {
             "Term\n\n:   Values.\n\n    ::: {#id}\n    - One\n    - Two\n    :::\n",
         ),
     ] {
-        assert_project_parse_parity(flavor, input);
+        assert_lossless(flavor, input);
     }
 }
 
-#[cfg(feature = "experimental-block-parser")]
 #[test]
 fn myst_blank_after_ordered_sublist() {
-    assert_project_parse_parity(
+    assert_lossless(
         Flavor::Myst,
         "1. Outer\n\n   {style=lower-roman}\n   1. Inner\n   2. Inner\n\n2. Outer\n",
     );
@@ -292,13 +230,6 @@ fn myst_directive_options_preserve_container_prefixes() {
     ] {
         let tree = parse(input, Some(options.clone()));
         assert_eq!(tree.to_string(), input);
-        #[cfg(feature = "experimental-block-parser")]
-        {
-            let (planned, _) =
-                panache_parser::parser::experimental_block::try_parse_with_errors(input, &options)
-                    .unwrap();
-            assert_eq!(planned.green(), tree.green());
-        }
     }
 }
 

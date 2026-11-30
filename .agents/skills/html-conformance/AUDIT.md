@@ -434,7 +434,7 @@ text.
      `foo\n</p>` (Pandoc) — pin PARAGRAPH→PLAIN when the next sibling
      is HTML_BLOCK with a strict-block/verbatim opener-or-closer.
    - Parser change: at paragraph termination in
-     `block_dispatcher::detect_prepared`, when the terminating block
+     `block planning`, when the terminating block
      is an HTML_BLOCK (any of the strict-block / verbatim categories
      that can interrupt running paragraphs), retag the just-emitted
      PARAGRAPH as PLAIN.

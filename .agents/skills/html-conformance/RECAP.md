@@ -1,4 +1,4 @@
-# HTML conformance — running session recap
+# HTML conformance notes
 
 --------------------------------------------------------------------------------
 
@@ -94,11 +94,11 @@
 - **pandoc `isInlineTag` special cases (#10643):** `<style>` o+c,
   `</script>`, PIs, comments, math-`<script>` (ci, single-line) cannot
   interrupt a paragraph; `<pre>`/non-math `<script>`/`<textarea>` DO.
-  Lives in `detect_prepared`'s `cannot_interrupt`; needs `is_closing`
+  Lives in `block planning`'s `cannot_interrupt`; needs `is_closing`
   + `is_pandoc_lift_eligible_block_tag`. Inline PIs end at the FIRST `>`
   under Pandoc, versus `?>` under CommonMark; reuse the dialect recognizer
   when skipping raw bytes in native spans. Indented `isInlineTag` demotes
-  to `Para [RawInline]` (`detect_prepared` returns `None` when
+  to `Para [RawInline]` (`block planning` returns `None` when
   `leading_spaces(ctx.content) > content_col`; `ctx.content` keeps
   list-item indent but bq markers ARE stripped).
 - **`HtmlBlockType::BlockTag.is_closing` — identity-pivoting guards MUST
@@ -231,7 +231,7 @@
   captures `>     ` per line, `emit_html_block_lift_from_stripped` with
   bq_only prefixes; line 0's `>` already emitted upstream). Without these
   the general dispatcher drops the line-0 indent (losslessness) and parses
-  the body as `Div [CodeBlock]`. The block_dispatcher de-fang guard
+  the body as `Div [CodeBlock]`. The block planning de-fang guard
   (`!(blockquote_depth>0 && content_indent>0)`) STAYS as a fallback.
 - **Marker-line HTML** (`:   <div>…`, `[^1]: <div>…`) dispatches via
   `try_dispatch_definition_html_block` (def cascade) /
@@ -261,14 +261,11 @@
   strict-block close). **Line-consumption boundary trap**: returning
   `lines.len()` from inside a container eats close markers (`:::`, `> `);
   sibling-emit helpers consume only the current line.
-- **List-item HTML** (`ListItemBuffer::emit_as_block` →
-  `try_emit_html_block_lift`): strict gate (line 0 is HTML start, reparse
-  = one `HTML_BLOCK[_DIV]` covering all bytes, div needs ≥ 2 tags OR
-  `allow_unclosed_div` — item-close site `true`, mid-item flush `false`
-  since a lone open may be a partial pair). Empty-body unclosed `<div>`
-  DOES lift to `Div []` (corpus 0496). Multi-line close gated on
-  `BlockContext::list_item_unclosed_html_block_tag`; indent norm via
-  `strip_list_item_indent` + re-inject. **`format_list_item` drops
+- **List-item HTML.** Parse from the item content column and restore the
+  original prefixes when grafting the result. Accept the lifted block only
+  when it covers the complete candidate and preserves its source bytes.
+  A native div may lack a closing tag at the item boundary.
+  **`format_list_item` drops
   `LIST_MARKER` when the item has no PLAIN/PARAGRAPH content_node** —
   per-kind arms emit it on `no_content_emitted && is_first_real_child`
   (HORIZONTAL_RULE, HTML_BLOCK|HTML_BLOCK_DIV); a new block-only lift
@@ -330,56 +327,10 @@
 
 --------------------------------------------------------------------------------
 
-## Phase progress
+### List-item close tags
 
-| Phase | Description | Status |
-|-------|-------------|--------|
-| 1 | `<div>` block lift (`HTML_BLOCK_DIV` + `HTML_ATTRS`) | **Landed** 05-08 — issue #263. Inner content lifted in Phase 6. |
-| 2 | `<span>` inline lift (`INLINE_HTML_SPAN`) | **Landed** 05-08. |
-| 3 | Sectioning + verbatim pin; `eitherBlockOrInline` | **Landed** — non-void 05-09, void `area`/`embed`/`source`/`track` 05-10. |
-| 4 | Comments, PIs, declarations, CDATA | **Landed** 05-08; type-4 CM lowercase gappy. |
-| 5 | `markdown_in_html_blocks` edge cases | **Landed** — superseded by Phase 6 structural lift. |
-| 6 | Lift inner HTML content into structural CST children | **All non-bq + bq shapes** for `<div>` + non-div strict-block + inline-block matched-pair (clean, open-trailing, butted/indented-close, same-line, empty, multi-line-open, depth-aware nested, multi-close, unclosed). List items + bq-in-listitem. `PARAGRAPH→PLAIN` at adjacency. **Pass 105 → 257.** Slash-suffixed div openers fixed 09-15. |
-| 7a | Single-construct opaque → `HTML_BLOCK_RAW` | **Landed** 06-17. Comment/PI/verbatim retag (`html_raw_block`). |
-| 7b | Standalone-tag split (≥ 2 tags/line) | **Landed** 06-29; bq 07-02. `try_parse_standalone_block_tags_split`. |
-| 7c | Open-only body lift (open + trailing, no close) | **Landed** 07-02 (+bq). `emit_html_block_body` non-div arm. |
-| 7e | Multi-tag interleave (inter-tag text) | Non-div same-line **FIXED** 07-02 (`same_line_trailing_forces_opaque`, 0472/0475-0477). para-leads-tag deferred. |
-| A | fenced-div-in-html-div (`<div>\n:::x\n</div>`) | **Landed** 07-02. `body_fence_depth`. Corpus 0478. |
-| B | `<div>` inter-tag lift (`<div>x</div> y <div>z</div>`) | **Landed** 07-02. `graft_same_line_div_peel`. Corpus 0479 (ws), 0480 (no-ws). Multi-line-2nd-div deferred. |
-| C | Comment/PI trailing softbreak fusion | **Landed** 07-02; fenced-div + bq containers 07-08. `SoftbreakFusion` enum. Corpus 0390/0481/0482. List/content-indent containers deferred. |
-| D | Definition-body marker-line HTML (`:   <div>…`) | **Landed** 07-08. `try_dispatch_definition_html_block`; multi-line body + comment-trailing fusion. Corpus 0483/0484/0487/0488. |
-| E | Footnote-body marker-line HTML (`[^1]: <div>…`) | **Landed** 07-08. `try_dispatch_footnote_html_block`, gated `!html_block_cannot_interrupt`. Corpus 0485/0486. |
-| G | HTML attribute values and name eligibility | Values **landed** 08-05; matched-div name validation **landed** 09-16 (0556-0565); self-closing invalid divs **landed** 10-07 (0567-0572); quoted-`>` boundaries **fixed** 10-07 (0573-0580, six typography mismatches blocked). Invalid-name span openers **fixed** 10-08 (0582-0589); unclosed invalid divs **fixed** 10-08 (0590-0597). Nested-span valid depth + code/comment/quoted-tag masking **fixed** 10-08 (0598-0605). Semicolon-less values and unmatched-emphasis termination deferred. |
-| F | Later-line HTML in a content-container body | **Landed** 07-08 + variants 08-02. `try_dispatch_content_indent_html_block` (bq0) + `try_dispatch_bq_content_indent_html_block` (bq>0). Unclosed-div (later-line 0494, list-item 0495/0496). bq-nested-def **fully fixed** 08-02 (goldens only, no corpus — def-list-in-bq gap). Corpus 0489. |
-
---------------------------------------------------------------------------------
-
-## Latest session — 2026-11-30 (planner workspace validation)
-
-Checked Pandoc list-item HTML boundaries with the planner behind the public
-parsing and incremental APIs in a temporary checkout.
-
-- A simple table at the item's own level can consume the closing tag as a
-  row and continue to collect rows. A contiguous sibling can end the run
-  without the blank line a headered simple table needs.
-- An aligned close ends a nested run. Quotes supply the blank required by a
-  simple table. Nested list items end without that blank.
-- A close indented past the list content column can stay inside a lazy quote
-  as a raw HTML block. Grafting keeps list indentation outside table cells
-  so the cells and separator are measured from the same column.
-- Keep the existing planner expectations for the quoted paragraph and
-  table inside a list-item div. The formatter regression checks preserve
-  HTML source at these boundaries.
-
-## Earlier sessions (compact log)
-
-- 2026-11-26 — planner HTML dispatch and subparses — HTML blocks 300/306 → 307/313; inline 49/49 — cases 0610–0617 pin list boundaries, comment fusion, quoted fences, and multiline bodies.
-- 2026-10-23 — consumer review fixes — html 349/355 unchanged — reference label identity, empty divs, figure captions, and explicit-anchor navigation.
-- 2026-10-23 — raw HTML boundary and reference identity — preserved multiline raw attributes, source prefixes, and raw reference label spelling.
-- 2026-10-23 — raw HTML review fixes — html 349/355 unchanged; workspace 6829 → 6844 — EOF prefixes, multiline attribute fragments, and cross-block literal-state memos.
-- 2026-10-23 — raw HTML consumers — html 349/355 unchanged; workspace 6817 → 6829 — typed visible text skips attrs; declarations exclude image descriptions and inline literal contents.
-- 2026-10-07→08 — Phase G invalid names and raw boundaries — html 317 → 349 — shared span/div name gates; skip code, escapes, comments, quoted tags, and PIs in native-span matching; six typography cases deferred.
-- 2026-09-16 — Phase G matched-div names — html 307 → 317 — Unicode name gate, opaque raw bodies, and container prefixes.
-- 2026-09-15 — Phase 6 slash-suffixed openers — html 300 → 307 — native `<div/>` depth in both scanners.
-- 2026-08-05 — Phase G attribute values — html 295 → 300 — decoding in all readers; source-byte id spans.
-- 2026-05→08 — Phases 1-7 + A-F — html 0 → 295 — structural lifts, tag categories, prefix-aware containers, raw retags, interleaving, and softbreak fusion.
+- A simple table at the item's own level can consume a closing tag as a row.
+- An aligned closing tag ends a nested run. A quote can supply the blank
+  needed by a simple table. Nested list items end without supplying a blank.
+- A close indented past the item content column can stay inside a lazy quote.
+  Grafting keeps list indentation outside table cells.
