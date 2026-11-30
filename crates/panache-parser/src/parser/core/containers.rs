@@ -49,8 +49,8 @@ use super::super::blocks::jupyter::LookaheadCache;
 use super::super::blocks::line_blocks::{PreparedLineBlock, try_parse_line_block_start};
 use super::super::blocks::lists::{
     ListMarker, ListMarkerMatch, OpenListHint, OrderedMarker, emit_list_item_with_checkbox,
-    is_task_checkbox, list_item_content_col, marker_start_number, markers_match,
-    try_parse_list_marker,
+    is_task_checkbox, list_item_content_col, marker_spaces_after, marker_start_number,
+    markers_match, try_parse_list_marker,
 };
 use super::super::blocks::myst_directives::{
     DirectiveCloser, DirectiveOpen, PreparedDirective, emit_directive_close,
@@ -2286,7 +2286,7 @@ pub(super) fn plan<'a>(
             {
                 indent = leading_indent(line).0.saturating_sub(list_columns);
             }
-            if let Some(next) = sibling.take().or_else(|| {
+            if let Some(mut next) = sibling.take().or_else(|| {
                 (indent < 4)
                     .then(|| try_parse_list_marker(remaining, options, OpenListHint::None))
                     .flatten()
@@ -2296,7 +2296,28 @@ pub(super) fn plan<'a>(
                 {
                     break;
                 }
-                let tail = &remaining[bytes + next.marker_len + next.spaces_after_bytes..];
+                let marker_end = bytes + next.marker_len;
+                if commonmark
+                    && remaining.len() < line.len()
+                    && remaining.as_bytes()[marker_end..]
+                        .iter()
+                        .take_while(|&&byte| matches!(byte, b' ' | b'\t'))
+                        .any(|&byte| byte == b'\t')
+                {
+                    let source_end = line.len() - remaining.len() + marker_end;
+                    let marker_end_column = line[..source_end].chars().fold(0, |column, ch| {
+                        if ch == '\t' {
+                            (column / 4 + 1) * 4
+                        } else {
+                            column + 1
+                        }
+                    });
+                    (next.spaces_after_cols, next.spaces_after_bytes) = marker_spaces_after(
+                        strip_newline(&remaining[marker_end..]).0,
+                        marker_end_column,
+                    );
+                }
+                let tail = &remaining[marker_end + next.spaces_after_bytes..];
                 if !commonmark
                     && matches!(planner.frames.last(), Some(Frame::Item { .. }))
                     && list_columns > 0
@@ -3782,6 +3803,7 @@ pub(super) fn plan<'a>(
                 } else if !commonmark && quote_depth > 0 {
                     list_tail(raw, column)
                         .filter(|tail| !is_blank_line(tail))
+                        .or_else(|| quote_tail(raw, quote_depth))
                         .map(|_| prefix.strip(raw))
                 } else {
                     list_tail(raw, column).and_then(|line| quote_tail(line, quote_depth))

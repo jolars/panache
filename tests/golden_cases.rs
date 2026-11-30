@@ -1126,3 +1126,57 @@ fn reviewed_container_blocks_preserve_meaning_when_formatted() {
         assert_eq!(format(&output, Some(config), None), output, "{input:?}");
     }
 }
+
+#[test]
+fn reviewed_nested_blocks_format_idempotently() {
+    for (flavor, input, expected) in [
+        (
+            Flavor::Pandoc,
+            "- Top\n\n    > a | b\n    > --|--\n",
+            Some("- Top\n\n  > | a   | b   |\n  > | --- | --- |\n"),
+        ),
+        (
+            Flavor::Hugo,
+            "- Top\n\n    > {{< foo >}}\n",
+            Some("- Top\n\n  > {{< foo >}}\n"),
+        ),
+        (
+            Flavor::VitePress,
+            "- Top\n\n    > ~~~txt\n    > x\n    > ~~~\n",
+            Some("- Top\n\n  > ```txt\n  > x\n  > ```\n"),
+        ),
+        (
+            Flavor::CommonMark,
+            "- -\t~~~txt\n    x\n    ~~~\n",
+            Some("- - ```txt\n    x\n    ```\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "- > ~~~txt\n> x\n> ~~~\n",
+            Some("- > ```txt\n  > x\n  > ```\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "[^a]: X\n\n    > <div>\n    > abc\n    > </div>\n\n[^a]\n",
+            None,
+        ),
+        (
+            Flavor::Pandoc,
+            "T\n:   <pre>\n x\n </pre>\n",
+            Some("T\n\n:   <pre>\n x\n </pre>\n"),
+        ),
+        (Flavor::Pandoc, "- ::: note\n  <div>x</div>\n  :::\n", None),
+        (Flavor::Pandoc, "- > -\n", None),
+        (Flavor::Pandoc, "- > -", Some("- > -\n")),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected.unwrap_or(input), "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}

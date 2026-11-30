@@ -2020,7 +2020,9 @@ pub(crate) fn parse_html_block(
                     context,
                 );
                 builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
-                emit_html_block_line(builder, line, bq_depth);
+                let close = prefix.strip(line);
+                emit_bq_prefix_tokens(builder, &line[..line.len() - close.len()]);
+                emit_html_block_line(builder, close, 0);
                 builder.finish_node();
                 current_pos += 1;
                 break;

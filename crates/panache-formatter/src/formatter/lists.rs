@@ -998,6 +998,14 @@ impl Formatter {
         let content_indent = total_indent + list_indent.content_offset();
         let available_width = self.config.line_width.saturating_sub(content_indent);
 
+        if node.children().next().is_none() {
+            self.output
+                .push_str(&" ".repeat(total_indent + list_indent.marker_padding));
+            self.output.push_str(&marker);
+            self.output.push('\n');
+            return;
+        }
+
         let first_non_blank_child = node
             .children()
             .find(|child| child.kind() != SyntaxKind::BLANK_LINE);

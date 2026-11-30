@@ -167,7 +167,10 @@ fn try_parse_roman_numeral(text: &str, uppercase: bool) -> Option<usize> {
 ///
 /// In the rule case, when the first byte is a tab whose source-column span
 /// exceeds 1, no bytes are consumed and the tab stays in the content.
-fn marker_spaces_after(after_marker: &str, marker_end_col: usize) -> (usize, usize) {
+pub(in crate::parser) fn marker_spaces_after(
+    after_marker: &str,
+    marker_end_col: usize,
+) -> (usize, usize) {
     let (effective_cols, n_bytes) = leading_indent_from(after_marker, marker_end_col);
     let after_ws = &after_marker[n_bytes..];
     let has_content = !trim_end_newlines(after_ws).is_empty();

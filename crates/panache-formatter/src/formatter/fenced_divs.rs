@@ -122,7 +122,12 @@ impl Formatter {
                 {
                     self.output.push('\n');
                 }
-            } else if child.kind() == SyntaxKind::HTML_BLOCK_RAW && in_list_item {
+            } else if in_list_item
+                && matches!(
+                    child.kind(),
+                    SyntaxKind::HTML_BLOCK_RAW | SyntaxKind::HTML_BLOCK_DIV
+                )
+            {
                 let outer_div = node
                     .ancestors()
                     .take_while(|ancestor| ancestor.kind() == SyntaxKind::FENCED_DIV)

@@ -630,12 +630,9 @@ impl ContainerPrefix {
         }
     }
 
-    /// Strip semantics for the dispatch line (line 0). Identical to
-    /// [`Self::strip`] except that the *innermost* (last)
-    /// `ListAdvance` op is skipped when
-    /// `list_marker_consumed_on_line_0` is false — that's the
-    /// "continuation-line dispatch where the leading indent belongs to
-    /// inner content" case.
+    /// Strip the dispatch line, leaving a final unconsumed list indent
+    /// for the block emitter. Strip list indentation before a nested quote
+    /// so the quote op can reach its marker.
     pub fn strip_line_0_for_emission<'a>(&self, line: &'a str) -> &'a str {
         self.strip_line_0_with_indent_emit(line).0
     }
@@ -715,6 +712,8 @@ impl ContainerPrefix {
                         s = strip_list_indent(s, n as usize);
                     } else if self.list_marker_consumed_on_line_0 {
                         s = advance_emitted_marker_columns(s, n as usize);
+                    } else if ops.get(i + 1) == Some(&StripOp::BlockQuoteMarker) {
+                        s = strip_list_indent(s, n as usize);
                     }
                     i += 1;
                 }

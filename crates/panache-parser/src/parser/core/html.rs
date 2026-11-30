@@ -268,7 +268,13 @@ pub(super) fn prepare_body<'a>(
         {
             break;
         }
-        let inner = required.unwrap_or_else(|| prefix.strip(line));
+        let inner = required.unwrap_or_else(|| {
+            if verbatim_definition {
+                line
+            } else {
+                prefix.strip(line)
+            }
+        });
         content.push(inner);
         if is_blank_line(inner) {
             blank_start.get_or_insert(content.len() - 1);

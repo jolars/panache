@@ -4218,3 +4218,79 @@ fn reviewed_lazy_blocks_preserve_their_container_structure() {
         }
     }
 }
+
+#[test]
+fn nested_block_openers_use_the_planned_source_slice() {
+    for (flavor, input, kind, expected) in [
+        (
+            Flavor::Pandoc,
+            "- Top\n\n    > a | b\n    > --|--\n",
+            K::TABLE_CELL,
+            "a",
+        ),
+        (
+            Flavor::Hugo,
+            "- Top\n\n    > {{< foo >}}\n",
+            K::HUGO_SHORTCODE_BLOCK,
+            "{{< foo >}}\n",
+        ),
+        (
+            Flavor::VitePress,
+            "- Top\n\n    > ~~~txt\n    > x\n    > ~~~\n",
+            K::CODE_FENCE_MARKER,
+            "~~~",
+        ),
+        (
+            Flavor::CommonMark,
+            "- -\t~~~txt\n    x\n    ~~~\n",
+            K::CODE_FENCE_CLOSE,
+            "~~~\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > ~~~txt\n> x\n> ~~~\n",
+            K::CODE_FENCE_CLOSE,
+            "~~~\n",
+        ),
+    ] {
+        let tree = check(input, &ParserOptions::for_flavor(flavor));
+        let found = tree
+            .descendants_with_tokens()
+            .find(|element| element.kind() == kind);
+        assert_eq!(
+            found.map(|element| element.to_string()).as_deref(),
+            Some(expected),
+            "{tree:#?}"
+        );
+    }
+}
+
+#[test]
+fn nested_html_keeps_container_prefixes_out_of_the_payload() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for (input, kind, expected) in [
+        (
+            "[^a]: X\n\n    > <div>\n    > abc\n    > </div>\n\n[^a]\n",
+            K::HTML_BLOCK_DIV,
+            "</div>\n",
+        ),
+        (
+            "T\n:   <pre>\n x\n </pre>\n",
+            K::HTML_BLOCK_RAW,
+            "<pre>\n x\n </pre>\n",
+        ),
+    ] {
+        let tree = check(input, &options);
+        let html = tree.descendants().find(|node| node.kind() == kind).unwrap();
+        let payload = if kind == K::HTML_BLOCK_DIV {
+            html.last_child().unwrap()
+        } else {
+            html
+        };
+        assert_eq!(
+            panache_parser::syntax::text_without_line_prefixes(&payload),
+            expected,
+            "{tree:#?}"
+        );
+    }
+}
