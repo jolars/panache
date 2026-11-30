@@ -336,11 +336,12 @@ the results with the previous checkpoint to spot regressions.
   metadata, and the Setext heading that changes the empty-list-item lint
   diagnostic. Review CST and formatter changes against the existing behavior
   and the upstream dialect reference.
-- [ ] Investigate the planner's incremental timing misses before cutover. Find
+- [x] Investigate the planner's incremental timing misses before cutover. Find
   why the Pandoc manual's late edit takes longer and why the scattered
   four-change edit costs more than a full parse. Use absolute edit latency
   alongside speedup ratios when setting the thresholds. Preserve the
-  correctness, reuse, and fallback checks.
+  correctness, reuse, and fallback checks. See the [incremental timing
+  follow-up](benches/PERFORMANCE.md#incremental-timing-follow-up).
 - [ ] In one cutover, route the parser API, CLI, formatter, linter, LSP, and
   WASM through the replacement, including the formatter's direct fragment
   parses. Remove the old engine, comparison feature, and dual-engine

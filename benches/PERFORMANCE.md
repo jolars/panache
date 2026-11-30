@@ -1381,3 +1381,77 @@ The workspace suite passed 7,428 tests with the planner routed through the
 document and fragment APIs and the shared incremental reparser in a temporary
 checkout. That run used the reviewed planner expectations for three parser
 snapshots and the nested-list formatter fixture for issue 246.
+
+### Incremental timing follow-up
+
+The two misses were reproduced from `36583fdb` with the pinned corpus,
+`Config::default()`, and the workspace release profile on logical CPU 4 of
+the AMD Ryzen 9 7900 with Rust 1.98.1. The planner build routed the document
+and cached-reference parse APIs and the shared reparser to the planner in a
+detached worktree. Both used
+`cargo bench --no-run --bench lsp_incremental --features 'lsp experimental-block-parser'`.
+The benchmark ran with `PANACHE_LSP_BENCH_ASSERT=1` and
+`PANACHE_LSP_BENCH_ITERATIONS=320`.
+
+Scoped timings in a separate release build measured the region and suffix
+phases using the same edit inputs:
+
+- The manual's late edit spliced a 192-byte region, but the region strategy
+  first rendered the entire 304,665-byte old tree. The median was 943 µs
+  with the incumbent tree and 918 µs with the planner tree (103 observations
+  each). The region parse, seam probes, and their comparisons took 45 and
+  38 µs, respectively. The small absolute difference between engines varied
+  across runs. The reproducible cost was the whole-tree read shared by both,
+  and the planner's faster full parse also reduced its speedup ratio.
+- The four scattered changes coalesced into one span too wide for a region.
+  The suffix strategy parsed 12,068 of 15,922 bytes. Its planner parse took
+  82 µs in the scoped run, and the preceding HTML, table, and reference
+  guards took another 80 µs (803 observations each). Those guards extracted
+  old text through Rowan's red tree. A multi-block slice could walk the
+  entire covering subtree, and several seam checks separately walked the
+  retained prefix. The guard and seam costs used up the savings from
+  parsing a shorter suffix.
+
+The shared reparser now reads old text over the requested ranges of the
+green tree, borrows unchanged seam context from the edited input, and checks
+retained prefix structure in one pass. The region and window strategies
+still run their existing seam checks.
+
+The gate now checks both speedup and median edit latency for the workloads
+whose timing targets changed. The budgets use the slower observed engine
+on the reference host with headroom for run-to-run variation. The clustered
+four-change and medium typing medians stayed near 4 and 8 µs in the initial
+paired runs. Their floors are now 25× and 13× with budgets of 7.5 and 12 µs.
+The manual's late edit and corresponding typing stream now require at least
+25× and medians of at most 210 and 150 µs, respectively. The scattered case
+retains the general 0.95× or 20 µs mean-overhead check.
+
+In three paired release runs, each engine and build collected 20 samples
+for the manual's late edit and 160 for the scattered edit per run. The
+table gives the median across runs of the reported median and p95, in
+microseconds.
+
+| Workload | Engine | Before median / p95 | After median / p95 |
+| --- | --- | ---: | ---: |
+| Manual late edit | Incumbent | 1,043.90 / 1,257.59 | 122.90 / 131.32 |
+| Manual late edit | Planner | 1,039.15 / 1,063.71 | 124.16 / 144.63 |
+| Scattered four-change edit | Incumbent | 366.58 / 374.50 | 296.27 / 308.53 |
+| Scattered four-change edit | Planner | 197.87 / 216.71 | 126.95 / 132.86 |
+
+The planner's late-edit median ranged from 1,025–1,651 µs before the change
+and 123–136 µs after it. Its scattered edit ranged from 196–354 µs before
+and 125–129 µs after. That case cost the planner 67–120 µs more than a full
+parse before the change and 5.3–5.6 µs more afterward.
+
+Both final builds passed the release gate in all three runs and at the
+default iteration count. All 21 workloads passed tree and diagnostics
+preflight. Strategy counts, fallback rates and reasons, window sizes, and
+replaced sizes matched their respective baselines. The seeded incremental
+suite and the focused subtree identity and fragment work checks also passed.
+
+The planner's persistent stdio server replayed both edits with Pandoc
+settings, alternating each edit with its undo. The 120 measured edits per
+workload and build had identical pull diagnostics after normalizing temporary
+paths. Median and p95 from `didChange` through the diagnostic response went
+from 22.03 / 23.08 ms to 21.09 / 22.50 ms for the manual and from
+1.27 / 1.38 ms to 1.19 / 1.27 ms for the scattered edit.

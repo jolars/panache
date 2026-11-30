@@ -212,13 +212,13 @@
 //! check with its margin and exits non-zero on a violation, so a threshold can
 //! be watched drifting long before it fails.
 //!
-//! Two things about the rules are deliberate. **There is no global
-//! fallback-rate threshold**, because since the window-size cutoff a decline is
-//! the correct outcome for a wide-window edit and most of these cases fall back
-//! on every step by design; the contract each case declares says which it is.
-//! And **every ratio rule carries an absolute-microsecond escape**, because a
-//! ratio on a 2 us baseline measures noise --- `full_replace` ends up parsing
-//! 27 bytes, so 0.3 us of guard work reads as 0.9x.
+//! Each case declares its own fallback rate. A decline is the expected outcome
+//! for a wide-window edit.
+//!
+//! Selected speed claims also set a median edit latency budget. A faster full
+//! parse can shrink the speedup ratio even when edits take the same time. The
+//! general regression ceiling and bail check allow a fixed overhead, because
+//! a ratio on a 2 us baseline measures noise.
 //!
 //! The gate refuses to run without the real-document corpus. Those cases carry
 //! the strictest thresholds, their documents are gitignored, and
@@ -290,18 +290,14 @@ enum Reuse {
     Never,
 }
 
-/// What a case claims, checked by `PANACHE_LSP_BENCH_ASSERT=1`.
-///
-/// Every case declares one, so a new case cannot be added without saying what
-/// it is for, and the regression ceiling applies to all of them without an
-/// opt-in.
+/// What a case claims, checked by `PANACHE_LSP_BENCH_ASSERT=1`. The general
+/// regression ceiling applies to every case.
 #[derive(Clone, Copy)]
 struct Expect {
     reuse: Reuse,
-    /// Floor on `speedup_vs_full`, where the case is a speed *claim* and not
-    /// only a guard against regression. `None` leaves the ceiling every case
-    /// carries.
     min_speedup: Option<f64>,
+    /// Median edit budget on the benchmark reference host.
+    max_edit_median_us: Option<f64>,
     /// A case-specific replacement for [`MIN_SPEEDUP_CEILING`], carrying the
     /// reason it is not the default one.
     ///
@@ -326,6 +322,7 @@ impl Expect {
         Self {
             reuse: Reuse::Always,
             min_speedup: None,
+            max_edit_median_us: None,
             ceiling: None,
             strategy: None,
         }
@@ -335,6 +332,7 @@ impl Expect {
         Self {
             reuse: Reuse::Never,
             min_speedup: None,
+            max_edit_median_us: None,
             ceiling: None,
             strategy: None,
         }
@@ -342,6 +340,11 @@ impl Expect {
 
     fn min_speedup(mut self, min: f64) -> Self {
         self.min_speedup = Some(min);
+        self
+    }
+
+    fn max_edit_median_us(mut self, max: f64) -> Self {
+        self.max_edit_median_us = Some(max);
         self
     }
 
@@ -1161,11 +1164,10 @@ fn synthetic_cases(default_iterations: usize) -> Vec<BenchCase> {
             ]],
             input: medium.text.clone(),
             iterations: default_iterations / 2,
-            // ~5% under the lowest of five runs (42.97x). Worth a floor where
-            // its scattered twin has none, because the pair's whole argument is
-            // that clustering and not change count is what matters, and this is
-            // the side that carries the number.
-            expect: Expect::reuses().strategy("token").min_speedup(40.0),
+            expect: Expect::reuses()
+                .strategy("token")
+                .min_speedup(25.0)
+                .max_edit_median_us(7.5),
         },
         BenchCase {
             id: "multi_change_large_8".to_owned(),
@@ -1219,15 +1221,11 @@ fn synthetic_cases(default_iterations: usize) -> Vec<BenchCase> {
             steps: typing_stream(medium.line(200), ALPHA.0, "incrementally "),
             input: medium.text.clone(),
             iterations: default_iterations / 2,
-            // The workload the feature exists for: every keystroke must splice.
-            //
-            // The floor was the roadmap's 2.0x, calibrated against the section
-            // window. Column 14 is inside the line's prose token, so the token
-            // tier now takes the whole stream at 28.7-30.9x over five runs, and
-            // a 2.0x declaration would gate nothing at a 14x margin. Raised to
-            // 27.0x, ~5% under the lowest observed run. The roadmap's number is
-            // recorded in `TODO.md` as what the *displaced* tier delivered.
-            expect: Expect::reuses().strategy("token").min_speedup(27.0),
+            // Every keystroke must splice.
+            expect: Expect::reuses()
+                .strategy("token")
+                .min_speedup(13.0)
+                .max_edit_median_us(12.0),
         },
         // Both cost guards, bracketed on one document by three edits.
         //
@@ -1334,41 +1332,27 @@ fn real_document_cases(default_iterations: usize) -> Vec<BenchCase> {
             iterations,
             expect: Expect::declines(),
         });
-        // These two carry the roadmap's oldest thin margin, and it is now
-        // retired twice over. The floors were 5.0, then 4.5 after upstream grew
-        // `pandoc_manual.md` and slid line 7600 from a 7.0% window to a 7.5%
-        // one, at which point they measured 4.53x on one of six runs.
-        //
-        // Two changes moved them, neither a threshold. Removing the refdef
-        // guard's whole-tree read took them to ~7.7x --- that guard walked every
-        // token in a 1 KB window, ~800 us per attempt at this size, on the path
-        // of every reparse. Promoting the region tier then took them to ~8.2x
-        // and changed *which* tier answers: the region here is the 186-byte
-        // paragraph at line 7600, where the section window re-parsed the 22 KB
-        // from the previous heading to EOF.
-        //
-        // At 0.1% of the document re-parsed, the remaining scalable term is the
-        // `splice_children` root rebuild over 2662 top-level children. The
-        // whole-text refdef scan no longer runs on these accepted steps.
-        //
-        // Both edits sit at **column 0**, which is what keeps them on the
-        // section window now that the token tier exists: the tier refuses an
-        // edit at the head of a line, because that is where a block marker
-        // would be manufactured. So these two keep measuring exactly what they
-        // always measured, and their `strategy` declaration says so.
+        // Column 0 can introduce a block marker, so the token tier declines.
+        // Both cases reparse the paragraph at line 7600 and check its seams.
         cases.push(BenchCase {
             id: "pandoc_manual_late_edit".to_owned(),
             input: doc.clone(),
             steps: vec![vec![insert_change(7600, 0, "NOTE: ")]],
             iterations,
-            expect: Expect::reuses().strategy("region").min_speedup(7.6),
+            expect: Expect::reuses()
+                .strategy("region")
+                .min_speedup(25.0)
+                .max_edit_median_us(210.0),
         });
         cases.push(BenchCase {
             id: "pandoc_manual_typing_stream".to_owned(),
             input: doc.clone(),
             steps: typing_stream(7600, 0, "NOTE: typing"),
             iterations,
-            expect: Expect::reuses().strategy("region").min_speedup(7.6),
+            expect: Expect::reuses()
+                .strategy("region")
+                .min_speedup(25.0)
+                .max_edit_median_us(150.0),
         });
         // The pair above, moved one column inward -- and that is the whole
         // token tier.
@@ -1384,11 +1368,6 @@ fn real_document_cases(default_iterations: usize) -> Vec<BenchCase> {
         // following file` -- prose with no construct byte in it, which is what
         // makes it eligible. The two lines around it in the same paragraph do
         // carry constructs, but they are separate `TEXT` tokens.
-        // The floors are ~5% under the lowest of five observed runs (40.30x and
-        // 42.79x), the same margin convention the `late_edit` floors use. They
-        // are an order of magnitude above their column-0 controls on purpose: a
-        // floor the section window could also clear would not distinguish the
-        // tiers, and distinguishing them is the entire claim.
         cases.push(BenchCase {
             id: "pandoc_manual_midline_edit".to_owned(),
             input: doc.clone(),
@@ -1598,6 +1577,16 @@ fn check_expectations(expectations: &[(String, Expect)], results: &[CaseResult])
             checks.push((
                 result.speedup_vs_full >= min,
                 format!("speedup {:.2}x >= {min:.2}x", result.speedup_vs_full),
+            ));
+        }
+
+        if let Some(max) = expect.max_edit_median_us {
+            checks.push((
+                result.incremental.median_us <= max,
+                format!(
+                    "median edit {:.2} us <= {max:.2} us",
+                    result.incremental.median_us
+                ),
             ));
         }
 
