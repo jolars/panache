@@ -439,13 +439,13 @@ fn commonmark_full_report() {
 #[cfg(feature = "experimental-block-parser")]
 #[test]
 fn experimental_block_coverage() {
-    use panache_parser::parser::{experimental_block, parse_with_errors};
+    use panache_parser::parser::{experimental_block, parse_with_refdefs_and_errors};
     let options = commonmark_options();
     let examples = read_spec(&manifest_path(SPEC_FIXTURE_REL));
     let mut failures = Vec::new();
     for example in &examples {
-        let (tree, errors) =
-            match experimental_block::try_parse_with_errors(&example.markdown, &options) {
+        let (tree, errors, labels) =
+            match experimental_block::try_parse_and_collect_refdefs(&example.markdown, &options) {
                 Ok(result) => result,
                 Err(gap) => {
                     failures.push(format!(
@@ -456,7 +456,7 @@ fn experimental_block_coverage() {
                 }
             };
         let (expected, expected_errors) =
-            parse_with_errors(&example.markdown, Some(options.clone()));
+            parse_with_refdefs_and_errors(&example.markdown, Some(options.clone()), labels);
         if tree.to_string() != example.markdown
             || errors != expected_errors
             || tree.green() != expected.green()

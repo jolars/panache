@@ -9,7 +9,7 @@ mod containers;
 mod html;
 mod inline;
 
-use std::{borrow::Cow, cell::RefCell, ops::Range, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, collections::HashSet, ops::Range, sync::Arc};
 
 use rowan::{GreenNode, GreenNodeBuilder};
 
@@ -65,14 +65,12 @@ use super::blocks::vitepress_containers::{Leaf as VitePressLeaf, OpenContainer};
 use super::core::ParseOrigin;
 use super::diagnostics::Diagnostics;
 use super::inlines::code_spans::{bare_backtick_run, has_pending_code_span_opener};
-use super::inlines::refdef_map::normalize_label;
+use super::inlines::refdef_map::{RefdefMap, normalize_label};
 use super::utils::container_stack::{OpenDisplayMath, leading_indent};
 use super::utils::helpers::{is_blank_line, split_lines_inclusive, trim_end_newlines};
 use super::utils::inline_emission::emit_inlines;
 use super::utils::text_buffer::ParagraphBuffer;
-use super::{
-    CostGuards, Edit, Reparsed, SyntaxError, populate_refdef_labels, reparse::reparse_using,
-};
+use super::{CostGuards, Edit, ReparseStrategy, Reparsed, SyntaxError, reparse::reparse_using};
 
 /// A block feature that the experimental parser has yet to implement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -96,7 +94,7 @@ enum Block<'a> {
     Containers(usize, Vec<containers::Event<'a>>),
     IndentedCode(Range<usize>),
     Html(PreparedCommonMarkHtml<'a>),
-    PandocHtml(html::PreparedHtml),
+    PandocHtml(html::PreparedHtml<'a>),
     HtmlClose(usize),
     Code(Range<usize>, FenceInfo, bool),
     Metadata(usize, usize, YamlContentOutcome),
@@ -827,6 +825,15 @@ pub fn try_parse_with_errors(
     input: &str,
     options: &ParserOptions,
 ) -> Result<(SyntaxNode, Vec<SyntaxError>), Unsupported> {
+    try_parse_and_collect_refdefs(input, options).map(|(tree, errors, _)| (tree, errors))
+}
+
+/// Parse a document and return the effective label set for subsequent fragment
+/// parses. An explicitly supplied set remains authoritative.
+pub fn try_parse_and_collect_refdefs(
+    input: &str,
+    options: &ParserOptions,
+) -> Result<(SyntaxNode, Vec<SyntaxError>, RefdefMap), Unsupported> {
     parse_at(
         input,
         options,
@@ -851,6 +858,7 @@ pub fn try_parse_fragment_with_errors(
         html::ContinuationProbe::Anywhere,
         None,
     )
+    .map(|(tree, errors, _)| (tree, errors))
 }
 
 fn parse_at(
@@ -859,11 +867,14 @@ fn parse_at(
     origin: ParseOrigin,
     html_probe: html::ContinuationProbe,
     list_item_html_closer: Option<ListItemHtmlCloser>,
-) -> Result<(SyntaxNode, Vec<SyntaxError>), Unsupported> {
-    let collect_refdefs = origin == ParseOrigin::Document && options.refdef_labels.is_none();
+) -> Result<(SyntaxNode, Vec<SyntaxError>, RefdefMap), Unsupported> {
     let mut options = Cow::Borrowed(options);
-    if collect_refdefs {
-        populate_refdef_labels(input, options.to_mut());
+    if options.refdef_labels.is_none()
+        && (origin == ParseOrigin::Fragment
+            || !options.extensions.reference_links
+            || !input.contains("]:"))
+    {
+        options.to_mut().refdef_labels = Some(Default::default());
     }
     let lines = split_lines_inclusive(input);
     let jupyter_lines = RefCell::default();
@@ -876,24 +887,35 @@ fn parse_at(
         list_item_html_closer,
         &jupyter_lines,
     )?;
-    // The scan can miss definitions after list markers. Complete only the
-    // parser's own map so callers keep control of reference resolution.
-    if collect_refdefs && options.dialect == Dialect::CommonMark {
-        let labels = Arc::make_mut(options.to_mut().refdef_labels.as_mut().unwrap());
+    if options.refdef_labels.is_none() {
+        let mut labels = HashSet::new();
         for block in &blocks {
-            let Block::Containers(_, events) = block else {
-                continue;
-            };
-            for event in events {
-                let containers::Event::Reference(_, reference) = event else {
-                    continue;
-                };
-                let spans = &reference.spans;
-                labels.insert(normalize_label(
-                    &reference.source[spans.indent + 1..spans.label_close],
-                ));
+            match block {
+                Block::Reference(range, spans) => {
+                    insert_label(
+                        &mut labels,
+                        source_span(input, &lines, range.clone()),
+                        spans,
+                    );
+                }
+                Block::Containers(_, events) => {
+                    for event in events {
+                        match event {
+                            containers::Event::Reference(_, reference) => {
+                                insert_label(&mut labels, &reference.source, &reference.spans);
+                            }
+                            containers::Event::PandocHtml(block) => {
+                                block.collect_labels(&mut labels)
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Block::PandocHtml(block) => block.collect_labels(&mut labels),
+                _ => {}
             }
         }
+        options.to_mut().refdef_labels = Some(Arc::new(labels));
     }
     let options = options.as_ref();
     let mut builder = GreenNodeBuilder::new();
@@ -946,7 +968,7 @@ fn parse_at(
                 table.emit(&mut builder, &window, options);
             }
             Block::Containers(start, events) => {
-                containers::emit(&mut builder, events, &lines, start, &diagnostics, options)
+                containers::emit(&mut builder, events, &lines, start, &diagnostics, options)?
             }
             Block::IndentedCode(range) => {
                 if options.flavor == Flavor::VitePress {
@@ -957,7 +979,7 @@ fn parse_at(
                 }
             }
             Block::Html(block) => block.emit(&mut builder),
-            Block::PandocHtml(block) => block.emit(&mut builder),
+            Block::PandocHtml(block) => block.emit(&mut builder, options)?,
             Block::HtmlClose(pos) => {
                 super::blocks::html_blocks::emit_standalone_close_tag(&mut builder, lines[pos]);
             }
@@ -1018,7 +1040,23 @@ fn parse_at(
         }
     }
     builder.finish_node();
-    Ok((SyntaxNode::new_root(builder.finish()), diagnostics.take()))
+    Ok((
+        SyntaxNode::new_root(builder.finish()),
+        diagnostics.take(),
+        options.refdef_labels.clone().unwrap_or_default(),
+    ))
+}
+
+fn insert_label(labels: &mut HashSet<String>, source: &str, spans: &ReferenceSpans) {
+    labels.insert(normalize_label(
+        &source[spans.indent + 1..spans.label_close],
+    ));
+}
+
+fn definition_labels(root: SyntaxNode) -> impl Iterator<Item = String> {
+    root.descendants()
+        .filter_map(ReferenceDefinition::cast)
+        .map(|definition| normalize_label(&definition.label()))
 }
 
 fn emit_blank(builder: &mut GreenNodeBuilder<'static>, line: &str) {
@@ -1030,7 +1068,7 @@ fn emit_blank(builder: &mut GreenNodeBuilder<'static>, line: &str) {
 /// Splice an edit into a tree produced by the experimental engine.
 ///
 /// Keep the parse options and cached reference labels from the previous
-/// revision. A decline requires a new full parse and reference-label scan.
+/// revision. A decline requires a new full parse and label set.
 pub fn reparse(
     previous: &GreenNode,
     errors: &[SyntaxError],
@@ -1051,45 +1089,80 @@ pub fn reparse_with_cost_guards(
     options: &ParserOptions,
     cost_guards: CostGuards,
 ) -> Option<Reparsed> {
-    let options = reparse_options(previous, text, options)?;
-    reparse_using(
+    reparse_with(
+        previous,
+        errors,
+        edit,
+        text,
+        options,
+        cost_guards,
+        &parse_fragment,
+    )
+}
+
+fn reparse_with(
+    previous: &GreenNode,
+    errors: &[SyntaxError],
+    edit: &Edit,
+    text: &str,
+    options: &ParserOptions,
+    cost_guards: CostGuards,
+    parse: &impl super::reparse::BlockParse,
+) -> Option<Reparsed> {
+    let mut options = Cow::Borrowed(options);
+    if options.refdef_labels.is_none() {
+        let labels = if options.extensions.reference_links && text.contains("]:") {
+            definition_labels(SyntaxNode::new_root(previous.clone())).collect()
+        } else {
+            HashSet::new()
+        };
+        options.to_mut().refdef_labels = Some(Arc::new(labels));
+    }
+    let result = super::reparse::reparse_attempt(
         previous,
         errors,
         edit,
         text,
         &options,
         cost_guards,
-        &parse_fragment,
-    )
+        parse,
+    )?;
+    // A distant edit can expose or hide a definition by changing its block
+    // (for example, closing a code fence). Compare recognized definitions on
+    // either side of the splice before retaining inlines with the old labels.
+    let (start, new_end) = result.reparse_range;
+    if options.extensions.reference_links
+        && !matches!(result.strategy, ReparseStrategy::Token)
+        && (text.get(start..new_end)?.contains("]:")
+            || options
+                .refdef_labels
+                .as_ref()
+                .is_some_and(|set| !set.is_empty()))
+    {
+        let old_end = new_end.checked_add_signed(-edit.delta())?;
+        if labels_in_range(previous, start..old_end)
+            != labels_in_range(&result.green, start..new_end)
+        {
+            return None;
+        }
+    }
+    super::verify::assert_matches_full_parse(&result, text, &options, parse);
+    Some(result)
 }
 
-fn reparse_options<'a>(
-    previous: &GreenNode,
-    text: &str,
-    options: &'a ParserOptions,
-) -> Option<Cow<'a, ParserOptions>> {
-    if options.refdef_labels.is_some()
-        || options.dialect != Dialect::CommonMark
-        || !options.extensions.reference_links
-        || !text.contains("]:")
-    {
-        return Some(Cow::Borrowed(options));
+fn labels_in_range(green: &GreenNode, range: Range<usize>) -> HashSet<String> {
+    if range.is_empty() {
+        return HashSet::new();
     }
-
-    let labels = super::inlines::refdef_map::collect_refdef_labels_with_options(text, options);
-    let previous = SyntaxNode::new_root(previous.clone());
-    // A full plan can find a definition that the scan missed. A fragment
-    // cannot recover its document-wide effect, so ask the caller to replan.
-    if previous
-        .descendants()
-        .filter_map(ReferenceDefinition::cast)
-        .any(|definition| !labels.contains(&normalize_label(&definition.label())))
-    {
-        return None;
-    }
-    let mut options = options.clone();
-    options.refdef_labels = Some(labels);
-    Some(Cow::Owned(options))
+    let root = SyntaxNode::new_root(green.clone());
+    let start = rowan::TextSize::new(range.start as u32);
+    root.child_or_token_at_range(rowan::TextRange::at(start, 1.into()))
+        .into_iter()
+        .flat_map(|first| std::iter::successors(Some(first), |child| child.next_sibling_or_token()))
+        .take_while(|child| usize::from(child.text_range().start()) < range.end)
+        .filter_map(rowan::NodeOrToken::into_node)
+        .flat_map(definition_labels)
+        .collect()
 }
 
 fn parse_fragment(
@@ -1105,6 +1178,7 @@ fn parse_fragment(
         None,
     )
     .ok()
+    .map(|(tree, errors, _)| (tree, errors))
 }
 
 /// Compare fragment work outside timed benchmark samples. The count includes
@@ -1118,14 +1192,6 @@ pub fn measure_fragment_work(
     options: &ParserOptions,
     experimental: bool,
 ) -> (Option<Reparsed>, usize) {
-    let options = if experimental {
-        let Some(options) = reparse_options(previous, text, options) else {
-            return (None, 0);
-        };
-        options
-    } else {
-        Cow::Borrowed(options)
-    };
     let bytes = std::cell::Cell::new(0usize);
     let parse = |fragment: &str, options: &ParserOptions, origin| {
         bytes.set(bytes.get() + fragment.len());
@@ -1135,12 +1201,17 @@ pub fn measure_fragment_work(
             super::reparse::parse_current(fragment, options, origin)
         }
     };
-    let result = reparse_using(
+    let run = if experimental {
+        reparse_with
+    } else {
+        reparse_using
+    };
+    let result = run(
         previous,
         errors,
         edit,
         text,
-        &options,
+        options,
         CostGuards::Enforced,
         &parse,
     );

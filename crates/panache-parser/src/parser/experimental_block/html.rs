@@ -1,5 +1,7 @@
 //! Resolve Pandoc HTML block boundaries and preserve the CST for their bodies.
 
+use std::collections::HashSet;
+
 use rowan::GreenNodeBuilder;
 
 use super::super::block_dispatcher::html_block_cannot_interrupt;
@@ -62,16 +64,43 @@ fn parse_markdown(
         probe,
         list_item_html_closer,
     )
-    .map(|(root, _)| root)
+    .map(|(root, _, _)| root)
 }
 
-pub(super) struct PreparedHtml {
+type ResolveLabels<'a> =
+    Box<dyn FnOnce(&ParserOptions) -> Result<Option<PreparedHtml<'a>>, Unsupported> + 'a>;
+
+pub(super) struct PreparedHtml<'a> {
     pub(super) end: usize,
     fragment: rowan::GreenNode,
+    resolve_labels: Option<ResolveLabels<'a>>,
 }
 
-impl PreparedHtml {
-    pub(super) fn emit(self, builder: &mut GreenNodeBuilder<'static>) {
+impl PreparedHtml<'_> {
+    pub(super) fn collect_labels(&self, labels: &mut HashSet<String>) {
+        labels.extend(super::definition_labels(SyntaxNode::new_root(
+            self.fragment.clone(),
+        )));
+    }
+
+    pub(super) fn emit(
+        mut self,
+        builder: &mut GreenNodeBuilder<'static>,
+        options: &ParserOptions,
+    ) -> Result<(), Unsupported> {
+        // Pandoc HTML needs the shape of lifted Markdown during planning.
+        // Resolve references in that fragment once the document's labels are known.
+        if let Some(resolve) = self.resolve_labels.take()
+            && options
+                .refdef_labels
+                .as_ref()
+                .is_some_and(|labels| !labels.is_empty())
+            && let Some(resolved) = resolve(options)?
+            && resolved.end == self.end
+        {
+            self.fragment = resolved.fragment;
+        }
+
         use rowan::WalkEvent;
         let root = SyntaxNode::new_root(self.fragment);
         for event in root.preorder_with_tokens() {
@@ -88,6 +117,7 @@ impl PreparedHtml {
                 _ => {}
             }
         }
+        Ok(())
     }
 }
 
@@ -106,26 +136,48 @@ pub(super) fn detect(content: &str, after_blank: bool) -> Option<HtmlBlockType> 
 }
 
 // A split tag may contribute siblings, and a lifted body needs its own
-// Markdown parse. Retain the prepared children so emission cannot choose a
-// different boundary or parse the body a second time.
-pub(super) fn prepare(
-    window: StrippedLines<'_, '_>,
+// Markdown parse. Retain its children and the boundary chosen during planning.
+pub(super) fn prepare<'a>(
+    window: StrippedLines<'a, '_>,
     kind: HtmlBlockType,
     options: &ParserOptions,
     fusion: SoftbreakFusion,
-    first_line_content: Option<&str>,
-) -> Result<Option<PreparedHtml>, Unsupported> {
-    prepare_with_closer(window, kind, options, fusion, first_line_content, None)
+    first_line_content: Option<&'a str>,
+) -> Result<Option<PreparedHtml<'a>>, Unsupported> {
+    let mut prepared = prepare_with_closer(
+        window,
+        kind.clone(),
+        options,
+        fusion,
+        first_line_content,
+        None,
+    )?;
+    if options.refdef_labels.is_none()
+        && let Some(block) = &mut prepared
+    {
+        let (lines, pos, prefix) = (window.raw(), window.pos(), window.prefix().clone());
+        block.resolve_labels = Some(Box::new(move |options| {
+            prepare_with_closer(
+                StrippedLines::new(lines, pos, &prefix),
+                kind,
+                options,
+                fusion,
+                first_line_content,
+                None,
+            )
+        }));
+    }
+    Ok(prepared)
 }
 
-fn prepare_with_closer(
-    window: StrippedLines<'_, '_>,
+fn prepare_with_closer<'a>(
+    window: StrippedLines<'a, '_>,
     kind: HtmlBlockType,
     options: &ParserOptions,
     fusion: SoftbreakFusion,
     first_line_content: Option<&str>,
     list_item_closer_supplies_blank: Option<bool>,
-) -> Result<Option<PreparedHtml>, Unsupported> {
+) -> Result<Option<PreparedHtml<'a>>, Unsupported> {
     let pos = window.pos();
     let lines = window.raw();
     let prefix = window.prefix();
@@ -164,6 +216,7 @@ fn prepare_with_closer(
     Ok((end > pos).then(|| PreparedHtml {
         end,
         fragment: builder.finish(),
+        resolve_labels: None,
     }))
 }
 
@@ -177,15 +230,15 @@ pub(super) enum BodyHtml {
 
 /// A marker-line block is parsed in its body's frame, with the original
 /// continuation prefixes restored in the fragment.
-pub(super) fn prepare_body(
-    window: StrippedLines<'_, '_>,
-    first: &str,
-    first_indent: &str,
+pub(super) fn prepare_body<'a>(
+    window: StrippedLines<'a, '_>,
+    first: &'a str,
+    first_indent: &'a str,
     mode: BodyHtml,
     use_paragraph: bool,
     options: &ParserOptions,
     probe: ContinuationProbe,
-) -> Result<Option<PreparedHtml>, Unsupported> {
+) -> Result<Option<PreparedHtml<'a>>, Unsupported> {
     let Some(kind) = try_parse_html_block_start(first, false) else {
         return Ok(None);
     };
@@ -324,10 +377,31 @@ pub(super) fn prepare_body(
     for line in &window.raw()[pos + 1..end] {
         source.push_str(line);
     }
-    Ok(
-        (SyntaxNode::new_root(fragment.clone()).text() == source.as_str())
-            .then_some(PreparedHtml { end, fragment }),
-    )
+    if SyntaxNode::new_root(fragment.clone()).text() != source.as_str() {
+        return Ok(None);
+    }
+    let resolve_labels = if options.refdef_labels.is_none() {
+        let (lines, pos, prefix) = (window.raw(), window.pos(), window.prefix().clone());
+        let resolve: ResolveLabels<'a> = Box::new(move |options| {
+            prepare_body(
+                StrippedLines::new(lines, pos, &prefix),
+                first,
+                first_indent,
+                mode,
+                use_paragraph,
+                options,
+                probe,
+            )
+        });
+        Some(resolve)
+    } else {
+        None
+    };
+    Ok(Some(PreparedHtml {
+        end,
+        fragment,
+        resolve_labels,
+    }))
 }
 
 fn closes_on_first_line(first: &str, kind: &HtmlBlockType) -> bool {

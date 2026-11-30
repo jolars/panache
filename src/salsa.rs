@@ -90,21 +90,11 @@ pub fn resolve_path(db: &dyn Db, path: InternedPath<'_>) -> PathBuf {
 
 /// Document-scoped reference-definition label set for `(file, config)`.
 ///
-/// Lifted out of [`parsed_tree`] so downstream semantic queries can
-/// invalidate independently from CST recomputation. The dialect comes
-/// from the config (Pandoc and CommonMark agree on the document-scoped
-/// lookup rule, but normalization details may differ in the future).
-///
-/// Salsa value-equality on `Arc<HashSet<String>>` is set-equality
-/// (order-independent), so a paragraph edit that doesn't change refdefs
-/// short-circuits at this query and downstream consumers don't see an
-/// invalidation pulse.
+/// Set equality lets Salsa backdate this query when a parse changes but its
+/// reference labels stay the same.
 #[salsa::tracked(returns(ref), lru = 512)]
 pub fn refdef_set(db: &dyn Db, file: FileText, config: FileConfig) -> crate::parser::RefdefMap {
-    crate::parser::collect_refdef_labels_with_options(
-        file.content_or_empty(db),
-        &config.config(db).parser_options(),
-    )
+    parsed_document(db, file, config).refdefs.clone()
 }
 
 /// Parse a `(file, config)` pair to a CST exactly once per `SalsaDb`. All
@@ -120,10 +110,9 @@ pub fn refdef_set(db: &dyn Db, file: FileText, config: FileConfig) -> crate::par
 /// atomic clone) and gives each caller its own cursor without leaking the
 /// salsa cell.
 ///
-/// Full parses consume the refdef set via [`refdef_set`]. An admitted
-/// incremental parse first attempts reuse with the previous parse's set: every
-/// successful reparse has already proved that its edit cannot change a
-/// definition, so the whole-document scan is deferred until fallback.
+/// A full parse returns the reference labels it used to resolve inlines. An
+/// admitted incremental parse attempts reuse with that set and carries it
+/// forward only when the splice can retain reference resolution.
 /// A cached parse: the green tree plus the embedded-sublanguage syntax errors
 /// (host-ranged malformed YAML) the parser surfaced. Parsed once and cached
 /// together so both the tree and the diagnostics are available without a second
@@ -132,6 +121,7 @@ pub fn refdef_set(db: &dyn Db, file: FileText, config: FileConfig) -> crate::par
 pub struct ParsedDocument {
     pub green: rowan::GreenNode,
     pub errors: Vec<crate::parser::SyntaxError>,
+    refdefs: crate::parser::RefdefMap,
 }
 
 /// Whether a spliced tree spans exactly the text it was spliced from.
@@ -206,13 +196,11 @@ pub fn parsed_document(db: &dyn Db, file: FileText, config: FileConfig) -> Parse
         return ParsedDocument {
             green: prev.green.clone(),
             errors: prev.errors.clone(),
+            refdefs: prev.refdefs.clone(),
         };
     }
 
-    // Try the cached set before asking salsa to scan the new text. The parser's
-    // reparse guard declines every edit that can add, remove, or alter a
-    // document-scoped definition; therefore a successful splice proves that
-    // `prev.refdefs` is still the set a fresh scan would produce.
+    // Retain the previous label set if the reparser admits the edit.
     let reused = prev
         .and_then(|prev| {
             if prev.config != *cfg {
@@ -234,34 +222,33 @@ pub fn parsed_document(db: &dyn Db, file: FileText, config: FileConfig) -> Parse
         })
         .filter(|(reparsed, _)| splice_length_agrees(reparsed, &text));
 
-    let (parsed, refdefs) = match reused {
+    let parsed = match reused {
         Some((reparsed, refdefs)) => {
             let parsed = ParsedDocument {
                 green: reparsed.green,
                 errors: reparsed.errors,
+                refdefs,
             };
-            crate::incremental::assert_reuse_matches_full_parse(&parsed, &text, cfg, &refdefs);
+            crate::incremental::assert_reuse_matches_full_parse(
+                &parsed,
+                &text,
+                cfg,
+                &parsed.refdefs,
+            );
             log::trace!(
                 "parsed_document: {} splice over {:?}",
                 reparsed.strategy.as_str(),
                 reparsed.reparse_range
             );
-            (parsed, refdefs)
+            parsed
         }
         None => {
-            let refdefs = refdef_set(db, file, config).clone();
-            let (tree, errors) = crate::parser::parse_with_refdefs_and_errors(
-                &text,
-                Some(cfg.clone()),
-                refdefs.clone(),
-            );
-            (
-                ParsedDocument {
-                    green: tree.green().to_owned(),
-                    errors,
-                },
+            let (tree, errors, refdefs) = crate::parser::parse_and_collect_refdefs(&text, cfg);
+            ParsedDocument {
+                green: tree.green().to_owned(),
+                errors,
                 refdefs,
-            )
+            }
         }
     };
 
@@ -282,7 +269,7 @@ pub fn parsed_document(db: &dyn Db, file: FileText, config: FileConfig) -> Parse
                 text,
                 green: parsed.green.clone(),
                 errors: parsed.errors.clone(),
-                refdefs,
+                refdefs: parsed.refdefs.clone(),
                 config: cfg.clone(),
             },
         );
@@ -4931,26 +4918,20 @@ mod tests {
     }
 
     #[test]
-    fn successful_reparse_does_not_execute_refdef_set() {
-        let (mut db, log) = db_with_exec_log();
+    fn successful_reparse_reuses_the_label_set() {
+        let mut db = SalsaDb::default();
         let path = PathBuf::from("/virtual/deferred-refdefs.md");
         let before = "# One\n\nAlpha paragraph.\n\n# Two\n\nBeta paragraph.\n";
         let after = "# One\n\nAlpha paragraph.\n\n# Two\n\nBeta paragraph edited.\n";
         let file = db.update_file_text(path.clone(), before.to_owned());
         let config = FileConfig::new(&db, Config::default());
         db.reparse_admit(file, config);
-        parsed_document(&db, file, config);
-        log.lock().unwrap().clear();
+        let old = parsed_document(&db, file, config).refdefs.clone();
 
         db.update_file_text(path, after.to_owned());
         let parsed = parsed_document(&db, file, config);
 
-        assert_eq!(executed(&log, "parsed_document"), 1);
-        assert_eq!(
-            executed(&log, "refdef_set"),
-            0,
-            "an accepted reparse must retain the previous refdef set without scanning"
-        );
+        assert!(Arc::ptr_eq(&old, &parsed.refdefs));
         assert_eq!(
             SyntaxNode::new_root(parsed.green.clone()).to_string(),
             after
@@ -4958,21 +4939,22 @@ mod tests {
     }
 
     #[test]
-    fn refdef_edit_scans_on_reparse_fallback() {
-        let (mut db, log) = db_with_exec_log();
+    fn refdef_edit_updates_labels_on_reparse_fallback() {
+        let mut db = SalsaDb::default();
         let path = PathBuf::from("/virtual/changed-refdefs.md");
         let before = "A [link][ref].\n\n[ref]: https://example.com\n";
         let after = "A [link][ref].\n\n[other]: https://example.com\n";
         let file = db.update_file_text(path.clone(), before.to_owned());
         let config = FileConfig::new(&db, Config::default());
         db.reparse_admit(file, config);
-        parsed_document(&db, file, config);
-        log.lock().unwrap().clear();
+        let old = parsed_document(&db, file, config).refdefs.clone();
 
         db.update_file_text(path, after.to_owned());
         let parsed = parsed_document(&db, file, config);
 
-        assert_eq!(executed(&log, "refdef_set"), 1);
+        assert!(old.contains("ref"));
+        assert!(parsed.refdefs.contains("other"));
+        assert!(!parsed.refdefs.contains("ref"));
         let fresh = crate::parser::parse(after, Some(Config::default()));
         assert_eq!(
             panache_parser::parser::fingerprint(&SyntaxNode::new_root(parsed.green.clone())),
@@ -4981,25 +4963,21 @@ mod tests {
     }
 
     #[test]
-    fn unchanged_duplicate_refdef_set_still_scans_after_guard_decline() {
-        let (mut db, log) = db_with_exec_log();
+    fn duplicate_refdef_edit_recomputes_labels_after_guard_decline() {
+        let mut db = SalsaDb::default();
         let path = PathBuf::from("/virtual/duplicate-refdefs.md");
         let before = "[ref]: /one\n[ref]: /two\n\nA [link][ref].\n";
         let after = "[ref]: /one-edited\n[ref]: /two\n\nA [link][ref].\n";
         let file = db.update_file_text(path.clone(), before.to_owned());
         let config = FileConfig::new(&db, Config::default());
         db.reparse_admit(file, config);
-        parsed_document(&db, file, config);
-        log.lock().unwrap().clear();
+        let old = parsed_document(&db, file, config).refdefs.clone();
 
         db.update_file_text(path, after.to_owned());
         let parsed = parsed_document(&db, file, config);
 
-        assert_eq!(
-            executed(&log, "refdef_set"),
-            1,
-            "a guard decline must scan even when set equality later backdates the map"
-        );
+        assert_eq!(old, parsed.refdefs);
+        assert!(!Arc::ptr_eq(&old, &parsed.refdefs));
         assert_eq!(
             SyntaxNode::new_root(parsed.green.clone()).to_string(),
             after

@@ -299,7 +299,7 @@ pub(crate) fn compose_spans(
 }
 
 /// Host-level oracle: an incrementally reused parse must equal a full parse of
-/// the same text under the same config and a freshly scanned refdef set, tree
+/// the same text under the same config and a fresh refdef set, tree
 /// and errors.
 ///
 /// The parser crate already asserts this on every splice in debug builds; this
@@ -324,14 +324,11 @@ pub fn assert_reuse_matches_full_parse(
         return;
     }
 
-    let fresh_refdefs =
-        crate::parser::collect_refdef_labels_with_options(text, &config.parser_options());
+    let (full, full_errors, fresh_refdefs) = crate::parser::parse_and_collect_refdefs(text, config);
     assert_eq!(
         refdefs, &fresh_refdefs,
         "reused parse carried a stale reference-definition set",
     );
-    let (full, full_errors) =
-        crate::parser::parse_with_refdefs_and_errors(text, Some(config.clone()), fresh_refdefs);
     let reused_root = crate::syntax::SyntaxNode::new_root(reused.green.clone());
     assert_eq!(
         panache_parser::parser::fingerprint(&reused_root),
@@ -360,16 +357,14 @@ mod tests {
     use crate::salsa::SalsaDb;
 
     fn base(text: &str) -> PrevParse {
-        let tree = crate::parser::parse(text, None);
+        let config = Config::default();
+        let (tree, errors, refdefs) = crate::parser::parse_and_collect_refdefs(text, &config);
         PrevParse {
             text: Arc::from(text),
             green: tree.green().to_owned(),
-            errors: Vec::new(),
-            refdefs: crate::parser::collect_refdef_labels_with_options(
-                text,
-                &Config::default().parser_options(),
-            ),
-            config: Config::default(),
+            errors,
+            refdefs,
+            config,
         }
     }
 

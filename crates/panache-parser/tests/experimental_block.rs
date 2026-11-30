@@ -8,9 +8,10 @@ use panache_parser::syntax::SyntaxKind as K;
 use panache_parser::{Dialect, Flavor, ParserOptions, SyntaxNode};
 
 fn check(input: &str, options: &ParserOptions) -> SyntaxNode {
-    let (expected, errors) = parse_with_errors(input, Some(options.clone()));
-    let (actual, actual_errors) = experimental_block::try_parse_with_errors(input, options)
-        .unwrap_or_else(|error| panic!("{input}\n{error:?}"));
+    let (actual, actual_errors, labels) =
+        experimental_block::try_parse_and_collect_refdefs(input, options)
+            .unwrap_or_else(|error| panic!("{input}\n{error:?}"));
+    let (expected, errors) = parse_with_refdefs_and_errors(input, Some(options.clone()), labels);
     assert_eq!(actual.to_string(), input, "expected {expected:#?}");
     assert_eq!(
         actual.green(),
@@ -312,14 +313,12 @@ fn distant_edit_preserves_an_uncached_list_reference() {
     };
     let updated = edit.apply(&input);
     let expected = experimental_block::try_parse_with_errors(&updated, &options).unwrap();
-    let (tree, errors) =
+    let result =
         experimental_block::reparse(&old.green().to_owned(), &errors, &edit, &updated, &options)
-            .map_or_else(
-                || experimental_block::try_parse_with_errors(&updated, &options).unwrap(),
-                |result| (SyntaxNode::new_root(result.green), result.errors),
-            );
+            .expect("a distant edit should reuse the list reference");
+    let tree = SyntaxNode::new_root(result.green);
     assert_eq!(tree.green(), expected.0.green());
-    assert_eq!(errors, expected.1);
+    assert_eq!(result.errors, expected.1);
     assert_eq!(paragraph_links(&tree), ["[kept][local]"]);
 }
 
@@ -3777,4 +3776,106 @@ fn quarto_quoted_div_accepts_tab_indented_literal_text() {
         "> ::: note\n>   \t> x\n> :::\n",
         &ParserOptions::for_flavor(Flavor::Quarto),
     );
+}
+
+#[test]
+fn document_labels_come_from_recognized_reference_blocks() {
+    let input = concat!(
+        "[defined][local] and [literal][example].\n\n",
+        "- [local]: /target\n\n",
+        "```text\n[example]: /not-a-definition\n```\n",
+    );
+    let mut options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let (tree, errors, labels) =
+        experimental_block::try_parse_and_collect_refdefs(input, &options).unwrap();
+    assert_eq!(labels.as_ref(), &["local".to_owned()].into());
+    assert_eq!(tree.text(), input);
+    assert_eq!(paragraph_links(&tree), ["[defined][local]"]);
+
+    options.refdef_labels = Some(labels);
+    let (cached, cached_errors) =
+        experimental_block::try_parse_with_errors(input, &options).unwrap();
+    assert_eq!(cached.green(), tree.green());
+    assert_eq!(cached_errors, errors);
+
+    let (fragment, _) = experimental_block::try_parse_fragment_with_errors(
+        "[defined][local] and [literal][example].\n",
+        &options,
+    )
+    .unwrap();
+    assert_eq!(paragraph_links(&fragment), ["[defined][local]"]);
+}
+
+#[test]
+fn lifted_pandoc_html_shares_document_reference_labels() {
+    let input = concat!(
+        "[outer][inner].\n\n",
+        "- <div>\n\n",
+        "  [body][later] and [unknown][opaque].\n\n",
+        "  [inner]: /inside\n\n",
+        "  </div>\n\n",
+        "[later]: /outside\n\n",
+        "```text\n[opaque]: /not-a-definition\n```\n",
+    );
+    let mut options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let (tree, errors, labels) =
+        experimental_block::try_parse_and_collect_refdefs(input, &options).unwrap();
+    assert_eq!(
+        labels.as_ref(),
+        &["inner".to_owned(), "later".to_owned()].into()
+    );
+    assert_eq!(tree.text(), input);
+    let links: Vec<_> = tree
+        .descendants()
+        .filter(|node| {
+            node.kind() == K::LINK
+                && node
+                    .parent()
+                    .is_some_and(|parent| matches!(parent.kind(), K::PARAGRAPH | K::PLAIN))
+        })
+        .map(|node| node.to_string())
+        .collect();
+    assert_eq!(links, ["[outer][inner]", "  [body][later]"]);
+
+    options.refdef_labels = Some(labels);
+    let (cached, cached_errors) =
+        experimental_block::try_parse_with_errors(input, &options).unwrap();
+    assert_eq!(cached.green(), tree.green());
+    assert_eq!(cached_errors, errors);
+}
+
+#[test]
+fn distant_fence_edit_invalidates_cached_reference_resolution() {
+    let mut options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let input = format!(
+        "[link][local].\n\n{}\n```text\n{}\n\n[local]: /target\n",
+        "Earlier paragraph.\n\n".repeat(100),
+        "Fence contents.\n".repeat(120),
+    );
+    let (old, errors, labels) =
+        experimental_block::try_parse_and_collect_refdefs(&input, &options).unwrap();
+    assert!(labels.is_empty());
+    options.refdef_labels = Some(labels);
+    let end = input.find("Fence contents.").unwrap();
+    let edit = Edit {
+        range: end..end,
+        insert: "```\n".into(),
+    };
+    let updated = edit.apply(&input);
+    assert!(
+        experimental_block::reparse_with_cost_guards(
+            &old.green().to_owned(),
+            &errors,
+            &edit,
+            &updated,
+            &options,
+            panache_parser::parser::CostGuards::Ignored,
+        )
+        .is_none()
+    );
+    options.refdef_labels = None;
+    let (fresh, _, labels) =
+        experimental_block::try_parse_and_collect_refdefs(&updated, &options).unwrap();
+    assert!(labels.contains("local"));
+    assert_eq!(paragraph_links(&fresh), ["[link][local]"]);
 }

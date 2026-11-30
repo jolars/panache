@@ -175,7 +175,7 @@ pub(super) enum Event<'a> {
     ),
     Reference(Vec<Prefix<'a>>, PlannedReference<'a>),
     Html(PreparedCommonMarkHtml<'a>),
-    PandocHtml(html::PreparedHtml),
+    PandocHtml(html::PreparedHtml<'a>),
     LineBlock(usize, ContainerPrefix, PreparedLineBlock, &'a str, &'a str),
     RawTex(
         Range<usize>,
@@ -4019,7 +4019,7 @@ pub(super) fn emit(
     start: usize,
     diagnostics: &Diagnostics,
     options: &ParserOptions,
-) {
+) -> Result<(), super::Unsupported> {
     for event in events {
         match event {
             Event::Open(kind) => builder.start_node(kind.into()),
@@ -4304,8 +4304,9 @@ pub(super) fn emit(
                 };
                 emit_raw_tex_block(builder, &window, start + range.end);
             }
-            Event::PandocHtml(block) => block.emit(builder),
+            Event::PandocHtml(block) => block.emit(builder, options)?,
             Event::Html(block) => block.emit(builder),
         }
     }
+    Ok(())
 }

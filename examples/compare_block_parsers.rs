@@ -377,12 +377,12 @@ fn replay(
     experimental: bool,
     measure: bool,
 ) -> Replay {
-    use panache_parser::collect_refdef_labels_with_options;
     let full = |text: &str, options: &ParserOptions| {
         if experimental {
-            experimental_block::try_parse_with_errors(text, options).expect("preflight passed")
+            experimental_block::try_parse_and_collect_refdefs(text, options)
+                .expect("preflight passed")
         } else {
-            parse_with_errors(text, Some(options.clone()))
+            panache_parser::parser::parse_and_collect_refdefs(text, Some(options.clone()))
         }
     };
     let reparse = if experimental {
@@ -391,8 +391,8 @@ fn replay(
         panache_parser::parser::reparse
     };
     let mut cached = options.clone();
-    cached.refdef_labels = Some(collect_refdef_labels_with_options(input, options));
-    let (tree, mut errors) = full(input, &cached);
+    let (tree, mut errors, labels) = full(input, options);
+    cached.refdef_labels = Some(labels);
     let mut green = tree.green().to_owned();
     let mut samples = Vec::with_capacity(steps.len());
     let mut strategies = Vec::with_capacity(steps.len());
@@ -418,8 +418,8 @@ fn replay(
                 (result.strategy.as_str(), end - start, fragment_bytes),
             )
         } else {
-            cached.refdef_labels = Some(collect_refdef_labels_with_options(&step.text, options));
-            let (tree, errors) = full(&step.text, &cached);
+            let (tree, errors, labels) = full(&step.text, options);
+            cached.refdef_labels = Some(labels);
             (
                 tree.green().to_owned(),
                 errors,

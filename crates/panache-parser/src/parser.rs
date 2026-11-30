@@ -93,9 +93,20 @@ pub fn parse_with_errors(
     input: &str,
     config: Option<ParserOptions>,
 ) -> (SyntaxNode, Vec<SyntaxError>) {
+    let (tree, errors, _) = parse_and_collect_refdefs(input, config);
+    (tree, errors)
+}
+
+/// Parse a document and return the same reference labels used to resolve its
+/// inlines. Hosts can keep this set with the tree for incremental parsing.
+pub fn parse_and_collect_refdefs(
+    input: &str,
+    config: Option<ParserOptions>,
+) -> (SyntaxNode, Vec<SyntaxError>, RefdefMap) {
     let mut config = config.unwrap_or_default();
     populate_refdef_labels(input, &mut config);
-    Parser::new(input, &config).parse_with_errors()
+    let (tree, errors) = Parser::new(input, &config).parse_with_errors();
+    (tree, errors, config.refdef_labels.unwrap())
 }
 
 /// Parse with a caller-supplied refdef set.
@@ -116,8 +127,7 @@ pub fn parse_with_refdefs(
 }
 
 /// Like [`parse_with_refdefs`], but also returns embedded-sublanguage syntax
-/// errors (see [`parse_with_errors`]). Used by the salsa parse query, which
-/// caches the tree and the errors together from a single parse.
+/// errors (see [`parse_with_errors`]).
 pub fn parse_with_refdefs_and_errors(
     input: &str,
     options: Option<ParserOptions>,

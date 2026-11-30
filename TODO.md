@@ -347,12 +347,11 @@ the results with the previous checkpoint to spot regressions.
   definition `Term\n: ---\n`, and the Quarto quoted div
   `> ::: note\n>   \t> x\n> :::\n`. An edit test checks container boundaries
   and full-parse equivalence as the footnote fence opens and closes.
-- [ ] Build the document's reference label set from recognized definition blocks
-  and reuse it across full parses, the Salsa cache, and incremental
-  fragments. In CommonMark, `[link][local]\n\n- [local]: /target\n` resolves
-  in an uncached planner parse but stays literal with the current cached
-  set. The scanner also accepts definition-shaped lines inside code fences.
-  Keep explicit caller-supplied label sets authoritative.
+- [x] Build the planner's reference label set from recognized definition blocks,
+  including definitions in containers and lifted Pandoc HTML. Full parses
+  return their labels to Salsa for reuse by incremental fragments. Decline a
+  splice when it changes the recognized labels in its window. Keep explicit
+  caller-supplied sets authoritative.
 - [ ] In one cutover, route the parser API, CLI, formatter, linter, LSP, and
   WASM through the replacement, including the formatter's direct fragment
   parses. Remove the old engine, comparison feature, and dual-engine

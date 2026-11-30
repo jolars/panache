@@ -135,7 +135,7 @@ fn run_golden_case(case_name: &str) {
 
 #[cfg(feature = "experimental-block-parser")]
 fn assert_block_planner_parity(case_name: &str, input: &str, output: &str, config: &Config) {
-    use panache::{format_with_tree, parser::parse_with_errors};
+    use panache::format_with_tree;
     use panache_parser::parser::experimental_block;
 
     use panache_parser::{pandoc_ast::normalize_native, to_pandoc_ast};
@@ -172,9 +172,11 @@ fn assert_block_planner_parity(case_name: &str, input: &str, output: &str, confi
             },
         ),
     ] {
-        let (legacy, legacy_errors) = parse_with_errors(source, Some(config.clone()));
-        let (planned, planned_errors) = experimental_block::try_parse_with_errors(source, &options)
-            .unwrap_or_else(|gap| panic!("{case_name}: {gap:?}"));
+        let (planned, planned_errors, labels) =
+            experimental_block::try_parse_and_collect_refdefs(source, &options)
+                .unwrap_or_else(|gap| panic!("{case_name}: {gap:?}"));
+        let (legacy, legacy_errors) =
+            panache::parser::parse_with_refdefs_and_errors(source, Some(config.clone()), labels);
 
         assert_eq!(
             planned.to_string(),

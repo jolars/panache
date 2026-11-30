@@ -329,7 +329,7 @@ struct EditRanges {
     new: (usize, usize),
 }
 
-fn reparse_attempt(
+pub(super) fn reparse_attempt(
     prev_green: &rowan::GreenNode,
     prev_errors: &[SyntaxError],
     edit: &Edit,
