@@ -39,7 +39,9 @@ use super::super::blocks::headings::{
 use super::super::blocks::horizontal_rules::{
     emit_horizontal_rule_with_prefix, try_parse_horizontal_rule,
 };
-use super::super::blocks::html_blocks::{PreparedCommonMarkHtml, prepare_commonmark_html_block};
+use super::super::blocks::html_blocks::{
+    PreparedCommonMarkHtml, ends_at_blank_line, is_closing_marker, prepare_commonmark_html_block,
+};
 use super::super::blocks::hugo::{self, PreparedShortcode};
 use super::super::blocks::indented_code::{
     emit_indented_code_line, emit_planned_indented_code_block, emit_vitepress_indented_code,
@@ -1495,6 +1497,10 @@ pub(super) fn plan<'a>(
             }
             let unmatched = planner.frames.get(matched);
             let active_body = matches!(unmatched, Some(Frame::Definition { .. } | Frame::Footnote));
+            let open_commonmark_definition = commonmark
+                && matched + 1 == planner.frames.len()
+                && matches!(unmatched, Some(Frame::Definition { .. }))
+                && !planner.paragraph.is_empty();
             let note_quote = matches!(unmatched, Some(Frame::Quote(_)))
                 && planner.frames[..matched]
                     .iter()
@@ -1559,9 +1565,12 @@ pub(super) fn plan<'a>(
                     && (try_parse_horizontal_rule(remaining).is_some()
                         || (options.extensions.line_blocks
                             && try_parse_line_block_start(remaining).is_some())))
+                || (open_commonmark_definition
+                    && options.extensions.raw_html
+                    && try_parse_html_block_start(remaining, true)
+                        .is_some_and(|kind| !matches!(kind, HtmlBlockType::Type7)))
             {
-                // Pandoc collects the unmarked heading in the same item or
-                // quote and dispatches it as a block in that frame.
+                // Dispatch the interrupting block inside the active container.
                 matched = planner.frames.len();
             } else if lazy_html_interrupts {
                 lazy_html_opener = true;
@@ -1616,6 +1625,12 @@ pub(super) fn plan<'a>(
                 && !myst_leaf_interrupts
                 && !hugo_block
                 && (is_quote_prose(remaining, options)
+                    || (open_commonmark_definition
+                        && !planner.frames[..matched]
+                            .iter()
+                            .any(|frame| matches!(frame, Frame::Item { .. }))
+                        && try_parse_horizontal_rule(remaining).is_none()
+                        && marker(remaining, options).is_some())
                     || lazy_html
                     || (note_quote && footnote_marker(remaining, options).is_some())
                     || (!commonmark
@@ -3254,7 +3269,10 @@ pub(super) fn plan<'a>(
                 pos = end;
                 continue;
             }
-            if (commonmark || math_fence) && opaque_block_columns(&planner.frames, true).is_none() {
+            let Some((quote_depth, column, quotes_first)) =
+                opaque_block_columns(&planner.frames, true)
+            else {
+                // Alternating lists and quotes need to be stripped in frame order.
                 let mut ops = container_ops(&planner.frames);
                 let mut end = pos + 1;
                 let mut closed = false;
@@ -3311,9 +3329,7 @@ pub(super) fn plan<'a>(
                 ));
                 pos = end;
                 continue;
-            }
-            let (quote_depth, column, quotes_first) = opaque_block_columns(&planner.frames, true)
-                .ok_or((remaining, "nested fenced code"))?;
+            };
             let prefix = ContainerPrefix::from_scalars(
                 quote_depth,
                 column,
@@ -3617,7 +3633,21 @@ pub(super) fn plan<'a>(
         {
             let ops = container_ops(&planner.frames);
             let prefix = ContainerPrefix::from_ops(&ops, false);
-            let first = if matches!(planner.frames.last(), Some(Frame::Definition { .. })) {
+            let first = if definition_opener {
+                // Only single-line HTML blocks start on a definition marker
+                // line. A multiline opener remains part of the definition's
+                // inline content.
+                if !is_closing_marker(remaining, &kind)
+                    && lines.get(pos + 1).is_some_and(|next| {
+                        !ends_at_blank_line(&kind) || !is_blank_line(prefix.strip(next))
+                    })
+                {
+                    planner.push_text(remaining, prefixes);
+                    pos += 1;
+                    continue;
+                }
+                Some(planner.interrupt_commonmark(line, remaining, prefixes))
+            } else if matches!(planner.frames.last(), Some(Frame::Definition { .. })) {
                 while matches!(prefixes.last(), Some(Prefix::Indent(_))) {
                     prefixes.pop();
                 }

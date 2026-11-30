@@ -883,6 +883,59 @@ fn commonmark_fence_in_alternating_list_and_quote_frames() {
 }
 
 #[test]
+fn quarto_fences_in_alternating_list_and_quote_frames() {
+    let options = ParserOptions::for_flavor(Flavor::Quarto);
+    for (input, closed) in [
+        ("- > - ```\n", false),
+        ("- > - ```\n  >   body\n  >   ```\n", true),
+    ] {
+        let tree = check(input, &options);
+        assert_eq!(
+            tree.descendants().any(|node| node.kind() == K::CODE_BLOCK),
+            closed
+        );
+    }
+}
+
+#[test]
+fn edits_open_and_close_quarto_fences_in_alternating_containers() {
+    let options = ParserOptions::for_flavor(Flavor::Quarto);
+    let mut input = format!(
+        "{}- > - ``\n  >   body\n  >   ``\n\n{}",
+        "Paragraph before.\n\n".repeat(32),
+        "Paragraph after.\n\n".repeat(32)
+    );
+    let open = input.find("``").unwrap();
+    let close = input.rfind("``").unwrap() + 1;
+    let (tree, mut errors) = experimental_block::try_parse_with_errors(&input, &options).unwrap();
+    let mut green = tree.green().to_owned();
+    for (offset, delete, insert, closed) in [
+        (open, 0, "`", false),
+        (close, 0, "`", true),
+        (close, 1, "", false),
+    ] {
+        let edit = Edit {
+            range: offset..offset + delete,
+            insert: insert.into(),
+        };
+        input = edit.apply(&input);
+        let result = experimental_block::reparse(&green, &errors, &edit, &input, &options);
+        let (fresh, fresh_errors) =
+            experimental_block::try_parse_with_errors(&input, &options).unwrap();
+        let result = result.expect("the surrounding paragraphs allow incremental reuse");
+        assert_eq!(result.green, fresh.green().to_owned());
+        assert_eq!(result.errors, fresh_errors);
+        assert_eq!(fresh.to_string(), input);
+        assert_eq!(
+            fresh.descendants().any(|node| node.kind() == K::CODE_BLOCK),
+            closed
+        );
+        green = result.green;
+        errors = result.errors;
+    }
+}
+
+#[test]
 fn commonmark_fence_in_quote_inside_list() {
     check(
         "- > ```\n  > code\n  > ```\n",
@@ -2957,6 +3010,19 @@ fn mdsvex_svelte_blocks_respect_container_boundaries() {
     options.extensions.svelte_template = false;
     let tree = check(input, &options);
     assert_eq!(tree.first_child().unwrap().kind(), K::PARAGRAPH);
+}
+
+#[test]
+fn hugo_definition_marker_line_preserves_html_and_prefixes() {
+    let options = ParserOptions::for_flavor(Flavor::Hugo);
+    for input in [
+        "Term\n: <div>\n- item\n</div>\n",
+        "Term\n: <div>\n  text\n  </div>\n",
+        "Term\n: <!-- on the marker line -->\n\nNext paragraph.\n",
+        "Term\n: <div>\n",
+    ] {
+        check(input, &options);
+    }
 }
 
 #[test]

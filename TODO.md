@@ -318,11 +318,11 @@ the results with the previous checkpoint to spot regressions.
   [pre-cutover
   checkpoint](benches/PERFORMANCE.md#pre-cutover-performance-checkpoint) for
   the incremental gate failures.
-- [ ] Fix lossless parsing in nested containers. Pin the unfinished Quarto fence
-  that starts with `- > -` followed by a space and three backticks. The
-  planner currently returns `Unsupported` on that line. Pin the Hugo
-  definition `Term\n: <div>\n- item\n</div>\n`, where the planner emits the
-  definition marker twice. Check incomplete fences during incremental edits.
+- [x] Preserve source in nested containers. The unfinished Quarto fence that
+  starts with `- > -` followed by a space and three backticks stays plain
+  text until a closing fence appears. The Hugo definition
+  `Term\n: <div>\n- item\n</div>\n` emits the marker once. A chained edit
+  regression checks incremental parsing as the fence opens and closes.
 - [ ] Preserve the public `ParserOptions` contract when callers set flavor and
   dialect independently. Cover those options through the document and
   fragment APIs, including parses with cached reference definitions.

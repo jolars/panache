@@ -1305,3 +1305,25 @@ their own closers, and VitePress sets and restores a line limit for each
 nested container. The planner makes these rules easier to locate and keeps
 them out of emission, while the ordered interactions in
 `experimental_block/containers.rs` remain complex.
+
+### Nested container losslessness checkpoint
+
+The release `compare_block_parsers` reran the 136-workload matrix before and
+after the nested fence and Hugo definition fixes. Both builds used Rust 1.98.1
+and ran on logical CPU 4 of the AMD Ryzen 9 7900 with the same inputs and
+resolved options. All workloads passed full-parse parity. The same 93 edit
+chains passed the preflight in both builds. The other 43 inputs had fewer than
+two blank lines, so the harness could not place its line-start edit.
+
+Each cell gives the median across workloads of their median and p95 latencies,
+in microseconds.
+
+  | Operation              | Workloads | Before, incumbent | Before, planner | After, incumbent | After, planner |
+  | ---                    | ---:      | ---:              | ---:            | ---:             | ---:           |
+  | Full parse             |       136 |       8.15 / 9.25 |     5.60 / 6.10 |      8.85 / 9.75 |    5.60 / 6.20 |
+  | Line-start edit        |        93 |     13.90 / 15.90 |    9.40 / 11.60 |    13.80 / 15.10 |   9.30 / 11.20 |
+  | Typing edit            |        93 |       7.00 / 7.50 |     5.30 / 5.80 |      6.80 / 7.50 |    5.40 / 5.70 |
+  | Whole-file replacement |        93 |       1.80 / 2.00 |     1.00 / 1.10 |      1.80 / 1.90 |    1.00 / 1.10 |
+
+The full-parse p95 on `tables.qmd` rose in both engines during this run, from
+773.6 to 837.8 µs for the incumbent and from 521.0 to 602.4 µs for the planner.
