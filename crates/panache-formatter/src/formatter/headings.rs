@@ -51,11 +51,13 @@ pub(super) fn format_heading(node: &SyntaxNode, config: &FormatContext) -> Strin
                 level = if t.trim().starts_with('=') { 1 } else { 2 };
             }
             SyntaxKind::HEADING_CONTENT => {
+                let mut after_break = false;
                 for element in child.children_with_tokens() {
                     match element {
                         NodeOrToken::Token(t) if t.kind() == SyntaxKind::LINE_PREFIX => {}
                         NodeOrToken::Token(t) => {
                             if t.kind() == SyntaxKind::NEWLINE {
+                                after_break = true;
                                 if !content.ends_with(' ') {
                                     content.push(' ');
                                 }
@@ -66,10 +68,16 @@ pub(super) fn format_heading(node: &SyntaxNode, config: &FormatContext) -> Strin
                                 } else {
                                     text
                                 };
-                                content.push_str(&text);
+                                if after_break && collapse_ws {
+                                    content.push_str(text.trim_start_matches([' ', '\t']));
+                                } else {
+                                    content.push_str(&text);
+                                }
+                                after_break = false;
                             }
                         }
                         NodeOrToken::Node(n) => {
+                            after_break = false;
                             content.push_str(&format_inline_node_with_spacing(
                                 &n,
                                 config,

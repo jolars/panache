@@ -2599,7 +2599,9 @@ pub(crate) fn is_grid_content_row(line: &str) -> bool {
     }
 
     let trimmed = trimmed.trim_end();
-    trimmed.starts_with('|') && (trimmed.ends_with('|') || trimmed.ends_with('+'))
+    trimmed.len() > 1
+        && trimmed.starts_with('|')
+        && (trimmed.ends_with('|') || trimmed.ends_with('+'))
 }
 
 fn extract_grid_cells_from_line(line: &str, _columns: &[GridColumn]) -> Vec<String> {
@@ -2762,6 +2764,7 @@ struct GridRow {
 pub(crate) struct PreparedGridTable {
     rows_with_separator: Vec<GridRow>,
     final_row: GridRow,
+    trailing_empty_markers: Range<usize>,
     caption_before: Option<(usize, usize)>,
     caption_after: Option<(usize, usize)>,
     body: Range<usize>,
@@ -2853,14 +2856,25 @@ pub(crate) fn prepare_grid_table(window: &StrippedLines<'_, '_>) -> Option<Prepa
         }
     });
 
+    // Pandoc absorbs bare pipe lines after the last border without
+    // creating another row or a separate line block.
+    let mut marker_end = end_pos;
+    if row_start == end_pos {
+        while marker_end < lines.len()
+            && !view.ends_container_lines(marker_end)
+            && view.line(marker_end).trim() == "|"
+        {
+            marker_end += 1;
+        }
+    }
     let caption_after = if caption_before.is_some() {
         None
     } else {
-        find_caption_after_table(&view, end_pos)
+        find_caption_after_table(&view, marker_end)
     };
 
     let table_start = caption_before.map_or(actual_start, |(start, _)| start);
-    let table_end = caption_after.map_or(end_pos, |(_, end)| end);
+    let table_end = caption_after.map_or(marker_end, |(_, end)| end);
     Some(PreparedGridTable {
         rows_with_separator,
         final_row: GridRow {
@@ -2871,6 +2885,7 @@ pub(crate) fn prepare_grid_table(window: &StrippedLines<'_, '_>) -> Option<Prepa
         caption_before,
         caption_after,
         body: actual_start..end_pos,
+        trailing_empty_markers: end_pos..marker_end,
         lines_consumed: table_end - table_start,
     })
 }
@@ -2918,9 +2933,13 @@ impl PreparedGridTable {
             emit_separator(builder, row.lines.end);
         }
         emit_row(builder, &self.final_row);
+        for pos in self.trailing_empty_markers.clone() {
+            let tail = window.emit_or_dispatch_tail(builder, pos);
+            emit_separator_tokens(builder, tail);
+        }
 
         if let Some((start, end)) = self.caption_after {
-            emit_caption_blank_lines(builder, window, self.body.end, start);
+            emit_caption_blank_lines(builder, window, self.trailing_empty_markers.end, start);
             emit_table_caption(builder, window, start, end, config);
         }
         builder.finish_node();

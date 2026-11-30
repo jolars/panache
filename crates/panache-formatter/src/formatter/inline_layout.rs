@@ -1720,7 +1720,13 @@ fn is_fence_like_triplet_paragraph(node: &SyntaxNode) -> bool {
 /// linebreaks keeps the user's intent legible. (The lint rule
 /// `stray-fenced-div-markers` flags the same shape diagnostically.)
 fn paragraph_has_swept_fence_shape(config: &FormatContext, node: &SyntaxNode) -> bool {
-    if !config.parser_extensions.fenced_divs {
+    // Blockquotes rebuild their line prefixes during layout. Lazy fence
+    // spellings within quote prose can be reflowed with the rest of the text.
+    if !config.parser_extensions.fenced_divs
+        || node
+            .parent()
+            .is_some_and(|parent| parent.kind() == SyntaxKind::BLOCK_QUOTE)
+    {
         return false;
     }
     if node.kind() != SyntaxKind::PARAGRAPH {

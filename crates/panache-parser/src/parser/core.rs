@@ -232,13 +232,16 @@ struct ParagraphMath {
     environments: Vec<String>,
     jupyter_end: Option<usize>,
     lines: usize,
+    closed_display: bool,
 }
 
 impl ParagraphMath {
     fn update(&mut self, line: &str, options: &ParserOptions, paragraph: bool) {
         self.lines += 1;
         let line = trim_end_newlines(line);
+        let had_display = self.display.is_some();
         update_display_math_state(line, &mut self.display, options);
+        self.closed_display = had_display && self.display.is_none();
         if paragraph && options.extensions.raw_tex && !options.extensions.tex_math_jupyter {
             update_inline_math_environments(line, &mut self.environments);
         }
@@ -249,6 +252,7 @@ impl ParagraphMath {
         self.environments.clear();
         self.jupyter_end = None;
         self.lines = 0;
+        self.closed_display = false;
     }
 
     fn jupyter_continues(
@@ -475,6 +479,7 @@ fn plan<'a>(
             divs.push(indent);
             blocks.push(Block::OpenDiv(pos, fence));
         } else if (!commonmark || indent < 4)
+            && !(options.extensions.tex_math_gfm && math.closed_display)
             && matches!(marker, Some(b'=' | b'-'))
             && let Some(Block::Paragraph(range, _)) = blocks.last_mut()
             && (commonmark || range.len() == 1)
@@ -696,12 +701,20 @@ fn plan<'a>(
         } else if !commonmark
             && fresh
             && indent >= 4
+            && lines
+                .get(pos + 1)
+                .is_some_and(|next| leading_indent(next).0 < 4)
             && try_parse_setext_heading(lines, pos).is_some()
         {
             blocks.push(Block::Setext(pos..pos + 1, pos + 1));
             pos += 2;
             continue;
-        } else if indent >= 4 && fresh && !line.trim().is_empty() {
+        } else if indent >= 4
+            && fresh
+            && (commonmark
+                || !matches!(blocks.last(), Some(Block::PandocHtml(_) | Block::RawTex(_))))
+            && !line.trim().is_empty()
+        {
             if options.flavor == Flavor::VitePress {
                 let end = vitepress_indented_code_end(&StrippedLines::new(lines, pos, &prefix));
                 blocks.push(Block::IndentedCode(pos..end));
@@ -1019,6 +1032,7 @@ fn parse_at(
                         None,
                         range.end,
                         closed,
+                        options.dialect,
                     );
                 } else {
                     emit_planned_fenced_code_block(

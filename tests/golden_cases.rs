@@ -1016,3 +1016,40 @@ golden_test_cases!(
     smart_punctuation_line_block,
     smart_punctuation_preserve,
 );
+
+#[test]
+fn reviewed_block_boundaries_format_idempotently() {
+    for (flavor, input, expected) in [
+        (
+            Flavor::Pandoc,
+            "- item\n<!--\ncomment\n-->\n",
+            "- item <!--\n  comment\n  -->\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "1. +---+\n   | x |\n   +---+\n   |\n",
+            "1. +---+\n   | x |\n   +---+\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> Note\n::: note\ninner\n:::\n",
+            "> Note ::: note inner :::\n",
+        ),
+        (
+            Flavor::VitePress,
+            "- ::: info\n\tSome text\n\t:::\n",
+            "- ::: info\n  Some text\n  :::\n",
+        ),
+        (Flavor::CommonMark, "- x\n\ty\n\t---\n", "- ## x y\n"),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}

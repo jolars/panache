@@ -4006,3 +4006,145 @@ fn pandoc_html_looking_inline_code_preserves_distant_token_reuse() {
     assert_eq!(result.strategy, ReparseStrategy::Token);
     assert_eq!(result.green, check(&updated, &options).green().to_owned());
 }
+
+#[test]
+fn reviewed_block_boundaries_preserve_source_and_structure() {
+    for (flavor, input, kind, parent) in [
+        (
+            Flavor::Pandoc,
+            "- >\t\n  > ~~~\n  > x\n  > ~~~\n",
+            K::CODE_BLOCK,
+            K::BLOCK_QUOTE,
+        ),
+        (
+            Flavor::Pandoc,
+            "- item\n<!--\ncomment\n-->\n",
+            K::INLINE_HTML,
+            K::PLAIN,
+        ),
+        (
+            Flavor::Gfm,
+            "$$\nx + y\n$$\n---\n",
+            K::HORIZONTAL_RULE,
+            K::DOCUMENT,
+        ),
+        (
+            Flavor::Pandoc,
+            "- ~~~\nx\n  ~~~\n",
+            K::CODE_BLOCK,
+            K::LIST_ITEM,
+        ),
+        (
+            Flavor::CommonMark,
+            "  >\t~~~\n  >\tx\n  >\t~~~\n",
+            K::CODE_BLOCK,
+            K::BLOCK_QUOTE,
+        ),
+        (
+            Flavor::Pandoc,
+            "> 1. X | Y\n> --- | ---\n> A | B\n",
+            K::PIPE_TABLE,
+            K::BLOCK_QUOTE,
+        ),
+        (
+            Flavor::Pandoc,
+            "1. +---+\n   | x |\n   +---+\n   |\n",
+            K::GRID_TABLE,
+            K::LIST_ITEM,
+        ),
+        (
+            Flavor::Pandoc,
+            "- item\n\\begin{center}\nx\n\\end{center}\n",
+            K::TEX_BLOCK,
+            K::LIST_ITEM,
+        ),
+        (
+            Flavor::Pandoc,
+            "Term\n:   Definition\n<hr>\n",
+            K::HTML_BLOCK,
+            K::DEFINITION,
+        ),
+        (
+            Flavor::Pandoc,
+            "> > a\n> >\n> >     code\n",
+            K::CODE_BLOCK,
+            K::BLOCK_QUOTE,
+        ),
+        (
+            Flavor::Pandoc,
+            "\t- first\n\t-\n",
+            K::CODE_BLOCK,
+            K::DOCUMENT,
+        ),
+        (
+            Flavor::Pandoc,
+            "Text[^n].\n\n[^n]: Note\n***\n",
+            K::PARAGRAPH,
+            K::FOOTNOTE_DEFINITION,
+        ),
+        (
+            Flavor::Pandoc,
+            "> Note\n::: note\ninner\n:::\n",
+            K::PARAGRAPH,
+            K::BLOCK_QUOTE,
+        ),
+        (Flavor::Pandoc, "<hr>\n    x\n", K::PARAGRAPH, K::DOCUMENT),
+        (
+            Flavor::Pandoc,
+            "\\newcommand{\\a}{a}\n    x\n",
+            K::PARAGRAPH,
+            K::DOCUMENT,
+        ),
+        (
+            Flavor::VitePress,
+            "- ::: info\n\tSome text\n\t:::\n",
+            K::PARAGRAPH,
+            K::VITEPRESS_CONTAINER,
+        ),
+        (Flavor::Pandoc, "- > \n", K::BLANK_LINE, K::BLOCK_QUOTE),
+    ] {
+        let tree = Parser::new(input, &ParserOptions::for_flavor(flavor)).parse();
+        assert_eq!(tree.text(), input, "{input:?}");
+        assert!(
+            tree.descendants().any(|node| node.kind() == kind
+                && node.parent().is_some_and(|node| node.kind() == parent)),
+            "{input:?}: {tree:#?}"
+        );
+    }
+}
+
+#[test]
+fn lazy_pandoc_fence_and_comment_stop_at_the_next_list_item() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for (input, kind) in [
+        ("- ~~~\n- next\n  ~~~\n", K::CODE_BLOCK),
+        ("- item\n<!--\n- next\n-->\n", K::INLINE_HTML),
+    ] {
+        let tree = check(input, &options);
+        assert_eq!(
+            tree.descendants()
+                .filter(|node| node.kind() == K::LIST_ITEM)
+                .count(),
+            2,
+        );
+        assert!(!tree.descendants().any(|node| node.kind() == kind));
+    }
+}
+
+#[test]
+fn quoted_fences_keep_tab_padding_outside_the_fence_and_body() {
+    for (flavor, fence, marker) in [
+        (Flavor::Gfm, "```math", K::DISPLAY_MATH_MARKER),
+        (Flavor::VitePress, "```", K::CODE_FENCE_MARKER),
+    ] {
+        let input = format!("  >\t{fence}\n  >\tx\n  >\t```\n");
+        let tree = check(&input, &ParserOptions::for_flavor(flavor));
+        let markers: Vec<_> = tree
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == marker)
+            .collect();
+        assert_eq!(markers.len(), 2, "{tree:#?}");
+        assert_eq!(markers[1].text(), "```");
+    }
+}
