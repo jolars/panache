@@ -129,6 +129,7 @@ pub(super) enum Event<'a> {
         &'a str,
         &'a str,
         bool,
+        bool,
     ),
     IndentedCode(Range<usize>, usize, Option<&'a str>),
     PlannedIndentedCode(Vec<(&'a str, &'a str)>),
@@ -900,7 +901,7 @@ pub(super) fn plan<'a>(
                     Some(
                         Event::Fence(_, fence, _, None, _)
                         | Event::PlannedFence(_, fence, _, _, _, true)
-                        | Event::BodyFence(_, fence, _, _, _, true),
+                        | Event::BodyFence(_, fence, _, _, _, _, true),
                     ) => is_gfm_math_fence(fence),
                     _ => false,
                 };
@@ -3368,13 +3369,10 @@ pub(super) fn plan<'a>(
                         break;
                     }
                 }
-                if !closed {
-                    if math_fence || !commonmark {
-                        planner.push_text(remaining, prefixes);
-                        pos += 1;
-                        continue;
-                    }
-                    return Err((remaining, "nested fenced code"));
+                if !closed && (math_fence || !commonmark) {
+                    planner.push_text(remaining, prefixes);
+                    pos += 1;
+                    continue;
                 }
                 planner.flush();
                 let first = restore_trailing_indent(line, remaining, &mut prefixes);
@@ -3386,6 +3384,7 @@ pub(super) fn plan<'a>(
                     prefix,
                     remaining,
                     indent,
+                    closed,
                     math_fence,
                 ));
                 pos = end;
@@ -3902,31 +3901,7 @@ pub(super) fn plan<'a>(
                 .push(Event::LineBlock(pos, prefix, block, remaining, indent));
             pos = end;
             continue;
-        } else if opener_as_text
-            || (!commonmark
-                && (leading_indent(remaining).0 < 4
-                    || matches!(
-                        planner.frames.as_slice(),
-                        [Frame::Quote(_), Frame::Quote(_), inner @ ..]
-                            if inner.iter().all(|frame| matches!(frame, Frame::Quote(_)))
-                    ) && remaining.starts_with('\t')))
-            || (leading_indent(remaining).0 >= 4
-                && leading_indent_from(remaining, list_columns).0 < 4)
-            || is_quote_prose(remaining, options)
-            || reference_indented
-            || (commonmark
-                && !planner.paragraph.is_empty()
-                && remaining.trim_start().starts_with('[')
-                && remaining.contains("]:"))
-            || (leading_indent(remaining).0 >= 4
-                && (!planner.paragraph.is_empty()
-                    || (vitepress_flavor
-                        && vitepress::frame_indent(
-                            remaining,
-                            &line[..line.len() - remaining.len()],
-                        )
-                        .0 < 4)))
-        {
+        } else {
             let after_item_heading = !commonmark
                 && matches!(planner.frames.last(), Some(Frame::Item { .. }))
                 && matches!(
@@ -4030,8 +4005,6 @@ pub(super) fn plan<'a>(
             if after_definition_separator {
                 planner.paragraph_kind = K::PARAGRAPH;
             }
-        } else {
-            return Err((remaining, "nested block"));
         }
         pos += 1;
     }
@@ -4148,7 +4121,7 @@ pub(super) fn emit(
                     );
                 }
             }
-            Event::BodyFence(range, fence, prefix, tail, indent, math_fence) => {
+            Event::BodyFence(range, fence, prefix, tail, indent, closed, math_fence) => {
                 let window =
                     StrippedLines::new(&lines[..start + range.end], start + range.start, &prefix)
                         .with_dispatch_override(tail, indent);
@@ -4159,7 +4132,7 @@ pub(super) fn emit(
                         &fence,
                         Some(tail),
                         start + range.end,
-                        true,
+                        closed,
                     );
                 } else {
                     emit_planned_fenced_code_block(
@@ -4169,7 +4142,7 @@ pub(super) fn emit(
                         Some(tail),
                         diagnostics,
                         options,
-                        true,
+                        closed,
                     );
                 }
             }

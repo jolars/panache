@@ -3717,3 +3717,64 @@ fn vitepress_same_length_fences_close_in_their_own_list_frames() {
         assert_eq!(close.to_string(), closer);
     }
 }
+
+#[test]
+fn unclosed_gfm_footnote_fence_stays_inside_the_note() {
+    let options = ParserOptions::for_flavor(Flavor::Gfm);
+    let open = "A note.[^n]\n\n[^n]:\n    ```text\n    content\n";
+    let suffix = "\nOutside the note.\n";
+    let mut input = format!("{open}{suffix}{}", "\nUnrelated prose.\n".repeat(40));
+    let (mut tree, mut errors) =
+        experimental_block::try_parse_with_errors(&input, &options).unwrap();
+
+    for (range, insert) in [
+        (open.len()..open.len(), "    ```\n"),
+        (open.len()..open.len() + "    ```\n".len(), ""),
+    ] {
+        let edit = Edit {
+            range,
+            insert: insert.into(),
+        };
+        let updated = edit.apply(&input);
+        let expected = experimental_block::try_parse_with_errors(&updated, &options).unwrap();
+        (tree, errors) = experimental_block::reparse(
+            &tree.green().to_owned(),
+            &errors,
+            &edit,
+            &updated,
+            &options,
+        )
+        .map_or_else(
+            || experimental_block::try_parse_with_errors(&updated, &options).unwrap(),
+            |result| (SyntaxNode::new_root(result.green), result.errors),
+        );
+        assert_eq!(tree.green(), expected.0.green());
+        assert_eq!(errors, expected.1);
+        let fence = tree
+            .descendants()
+            .find(|node| node.kind() == K::CODE_BLOCK)
+            .unwrap();
+        assert_eq!(fence.parent().unwrap().kind(), K::FOOTNOTE_DEFINITION);
+        assert!(
+            tree.children()
+                .any(|node| node.kind() == K::PARAGRAPH && node.text() == "Outside the note.\n")
+        );
+        assert_eq!(tree.to_string(), updated);
+        input = updated;
+    }
+
+    check(open, &options);
+}
+
+#[test]
+fn hugo_definition_marker_can_be_followed_by_literal_dashes() {
+    check("Term\n: ---\n", &ParserOptions::for_flavor(Flavor::Hugo));
+}
+
+#[test]
+fn quarto_quoted_div_accepts_tab_indented_literal_text() {
+    check(
+        "> ::: note\n>   \t> x\n> :::\n",
+        &ParserOptions::for_flavor(Flavor::Quarto),
+    );
+}

@@ -342,11 +342,11 @@ the results with the previous checkpoint to spot regressions.
   alongside speedup ratios when setting the thresholds. Preserve the
   correctness, reuse, and fallback checks. See the [incremental timing
   follow-up](benches/PERFORMANCE.md#incremental-timing-follow-up).
-- [ ] Return a lossless tree for unfinished or unclaimed nested content. The
-  planner returns `Unsupported` for a GFM footnote with an unclosed code
-  fence, the Hugo definition `Term\n: ---\n`, and the Quarto quoted div
-  `> ::: note\n>   \t> x\n> :::\n`. Preserve container boundaries and check
-  full-parse equivalence as edits open and close the footnote fence.
+- [x] Return a lossless tree for unfinished or unclaimed nested content. The
+  planner now handles a GFM footnote with an unclosed code fence, the Hugo
+  definition `Term\n: ---\n`, and the Quarto quoted div
+  `> ::: note\n>   \t> x\n> :::\n`. An edit test checks container boundaries
+  and full-parse equivalence as the footnote fence opens and closes.
 - [ ] Build the document's reference label set from recognized definition blocks
   and reuse it across full parses, the Salsa cache, and incremental
   fragments. In CommonMark, `[link][local]\n\n- [local]: /target\n` resolves
