@@ -1760,7 +1760,7 @@ impl BlockParser for FencedCodeBlockParser {
                 fence,
                 None,
                 &ctx.diags,
-                ctx.config.flavor,
+                ctx.config,
                 ctx.myst_directive_closer.as_ref(),
             )
         };

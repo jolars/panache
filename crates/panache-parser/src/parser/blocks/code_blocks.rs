@@ -11,7 +11,7 @@ use super::container_prefix::{
     ContainerPrefix, StrippedLines, advance_emitted_marker_columns, content_line_prefix_tail,
 };
 use super::myst_directives::DirectiveCloser;
-use crate::options::{Dialect, Flavor};
+use crate::options::{Dialect, Flavor, ParserOptions};
 use crate::parser::utils::container_stack::{byte_index_at_column, leading_indent};
 use crate::parser::utils::tree_copy::copy_green_children;
 use crate::parser::yaml::{
@@ -1084,7 +1084,7 @@ pub(crate) fn parse_fenced_code_block(
     fence: FenceInfo,
     first_line_override: Option<&str>,
     diags: &Diagnostics,
-    flavor: Flavor,
+    options: &ParserOptions,
     myst_directive_closer: Option<&DirectiveCloser>,
 ) -> usize {
     emit_fenced_code_block(
@@ -1093,7 +1093,7 @@ pub(crate) fn parse_fenced_code_block(
         fence,
         first_line_override,
         diags,
-        flavor,
+        options,
         FenceBoundary::Scan(myst_directive_closer),
     )
 }
@@ -1105,7 +1105,7 @@ pub(crate) fn emit_planned_fenced_code_block(
     fence: FenceInfo,
     first_line: Option<&str>,
     diags: &Diagnostics,
-    flavor: Flavor,
+    options: &ParserOptions,
     closed: bool,
 ) {
     emit_fenced_code_block(
@@ -1114,7 +1114,7 @@ pub(crate) fn emit_planned_fenced_code_block(
         fence,
         first_line,
         diags,
-        flavor,
+        options,
         FenceBoundary::Planned(closed),
     );
 }
@@ -1167,7 +1167,7 @@ fn emit_fenced_code_block(
     fence: FenceInfo,
     first_line_override: Option<&str>,
     diags: &Diagnostics,
-    flavor: Flavor,
+    options: &ParserOptions,
     boundary: FenceBoundary<'_>,
 ) -> usize {
     let lines = window.raw();
@@ -1181,7 +1181,7 @@ fn emit_fenced_code_block(
 
     builder.start_node(SyntaxKind::CODE_BLOCK.into());
 
-    let first_trimmed = if flavor == Flavor::VitePress && first_line_override.is_none() {
+    let first_trimmed = if options.flavor == Flavor::VitePress && first_line_override.is_none() {
         let line = window.emit_or_dispatch_tail(builder, start_pos);
         let trimmed = strip_leading_spaces(line);
         if line.len() > trimmed.len() {
@@ -1205,10 +1205,10 @@ fn emit_fenced_code_block(
     if let Some(_space_stripped) = after_fence.strip_prefix(' ') {
         builder.token(SyntaxKind::WHITESPACE.into(), " ");
         if !fence.info_string.is_empty() {
-            emit_code_info_node(builder, &fence.info_string, Dialect::for_flavor(flavor));
+            emit_code_info_node(builder, &fence.info_string, options.dialect);
         }
     } else if !fence.info_string.is_empty() {
-        emit_code_info_node(builder, &fence.info_string, Dialect::for_flavor(flavor));
+        emit_code_info_node(builder, &fence.info_string, options.dialect);
     }
 
     let (_, newline_str) = strip_newline(first_trimmed);
@@ -1218,9 +1218,7 @@ fn emit_fenced_code_block(
     builder.finish_node(); // CodeFenceOpen
 
     let (current_pos, found_closing) = match boundary {
-        FenceBoundary::Scan(closer) => {
-            fenced_code_end(window, &fence, Dialect::for_flavor(flavor), closer)
-        }
+        FenceBoundary::Scan(closer) => fenced_code_end(window, &fence, options.dialect, closer),
         #[cfg(feature = "experimental-block-parser")]
         FenceBoundary::Planned(closed) => (lines.len(), closed),
     };
@@ -1259,7 +1257,7 @@ fn emit_fenced_code_block(
                     lazy_gobble,
                 );
 
-                let yaml_ctx = YamlValidationContext::hashpipe(flavor);
+                let yaml_ctx = YamlValidationContext::hashpipe(options.flavor);
                 if let Some((diag, start_off, end_off)) =
                     locate_yaml_diagnostic_ctx(&content, marker, yaml_ctx)
                 {

@@ -440,7 +440,7 @@ impl<'a> Parser<'a> {
                                 fence,
                                 Some(&fence_line),
                                 &self.diagnostics,
-                                self.config.flavor,
+                                self.config,
                                 myst_directive_closer.as_ref(),
                             )
                         };

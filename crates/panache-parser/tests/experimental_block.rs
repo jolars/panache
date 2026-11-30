@@ -1,8 +1,11 @@
 #![cfg(feature = "experimental-block-parser")]
 
-use panache_parser::parser::{Edit, ReparseStrategy, experimental_block, parse_with_errors};
+use panache_parser::parser::{
+    Edit, Parser, ReparseStrategy, experimental_block, parse_with_errors,
+    parse_with_refdefs_and_errors,
+};
 use panache_parser::syntax::SyntaxKind as K;
-use panache_parser::{Flavor, ParserOptions, SyntaxNode};
+use panache_parser::{Dialect, Flavor, ParserOptions, SyntaxNode};
 
 fn check(input: &str, options: &ParserOptions) -> SyntaxNode {
     let (expected, errors) = parse_with_errors(input, Some(options.clone()));
@@ -16,6 +19,224 @@ fn check(input: &str, options: &ParserOptions) -> SyntaxNode {
     );
     assert_eq!(actual_errors, errors);
     actual
+}
+
+fn check_fragment(input: &str, options: &ParserOptions) -> SyntaxNode {
+    let (expected, errors) = Parser::new_fragment(input, options).parse_with_errors();
+    let (actual, actual_errors) =
+        experimental_block::try_parse_fragment_with_errors(input, options)
+            .unwrap_or_else(|error| panic!("{input}\n{error:?}"));
+    assert_eq!(actual.to_string(), input);
+    assert_eq!(
+        actual.green(),
+        expected.green(),
+        "{input}\nactual {actual:#?}\nexpected {expected:#?}"
+    );
+    assert_eq!(actual_errors, errors);
+    actual
+}
+
+#[test]
+fn caller_selects_dialect_independently_of_flavor() {
+    let input = "---\ntitle: Example\n---\n\n```\nbody\n";
+    for flavor in [
+        Flavor::CommonMark,
+        Flavor::Gfm,
+        Flavor::Hugo,
+        Flavor::Jupyter,
+        Flavor::Mdsvex,
+        Flavor::MultiMarkdown,
+        Flavor::Myst,
+        Flavor::Pandoc,
+        Flavor::Quarto,
+        Flavor::RMarkdown,
+        Flavor::VitePress,
+    ] {
+        for dialect in [Dialect::CommonMark, Dialect::Pandoc] {
+            let mut options = ParserOptions::for_flavor(flavor);
+            options.dialect = dialect;
+            options.extensions.yaml_metadata_block = true;
+            for backtick_code_blocks in [true, false] {
+                options.extensions.backtick_code_blocks = backtick_code_blocks;
+                let document = check(input, &options);
+                let fragment = check_fragment(input, &options);
+                assert_eq!(document.first_child().unwrap().kind(), K::YAML_METADATA);
+                assert_eq!(
+                    fragment.first_child().unwrap().kind() == K::YAML_METADATA,
+                    dialect == Dialect::Pandoc,
+                );
+                for tree in [document, fragment] {
+                    assert_eq!(
+                        tree.children().any(|node| node.kind() == K::CODE_BLOCK),
+                        dialect == Dialect::CommonMark && backtick_code_blocks,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn mixed_options_keep_flavor_specific_blocks_and_diagnostics() {
+    let mut options = ParserOptions::for_flavor(Flavor::VitePress);
+    options.dialect = Dialect::Pandoc;
+    let input = "[[toc]]\n";
+    for tree in [check(input, &options), check_fragment(input, &options)] {
+        assert_eq!(tree.first_child().unwrap().kind(), K::VITEPRESS_TOC);
+    }
+
+    let mut options = ParserOptions::for_flavor(Flavor::Quarto);
+    options.dialect = Dialect::CommonMark;
+    let input = "```{r}\n#| label: [\nprint(1)\n```\n";
+    assert!(!parse_with_errors(input, Some(options.clone())).1.is_empty());
+    check(input, &options);
+    check_fragment(input, &options);
+}
+
+#[test]
+fn fenced_code_info_uses_the_selected_dialect() {
+    for (flavor, dialect) in [
+        (Flavor::Quarto, Dialect::CommonMark),
+        (Flavor::Gfm, Dialect::Pandoc),
+    ] {
+        let mut options = ParserOptions::for_flavor(flavor);
+        options.dialect = dialect;
+        options.extensions.fenced_code_attributes = true;
+        for input in ["```{.rust}\ncode\n```\n", "> ```{.rust}\n> code\n> ```\n"] {
+            for tree in [check(input, &options), check_fragment(input, &options)] {
+                let info = tree
+                    .descendants()
+                    .find(|node| node.kind() == K::CODE_INFO)
+                    .unwrap();
+                let language = info
+                    .children_with_tokens()
+                    .filter_map(|element| element.into_token())
+                    .find(|token| token.kind() == K::CODE_LANGUAGE)
+                    .unwrap();
+                if dialect == Dialect::CommonMark {
+                    assert_eq!(language.text(), "{.rust}");
+                } else {
+                    assert_eq!(language.text(), "rust");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn mixed_options_keep_caller_supplied_reference_labels() {
+    let input = "[local]: /url\n\n[cached][remote] and [omitted][local].\n";
+    for (flavor, dialect) in [
+        (Flavor::Quarto, Dialect::CommonMark),
+        (Flavor::Gfm, Dialect::Pandoc),
+    ] {
+        let mut options = ParserOptions::for_flavor(flavor);
+        options.dialect = dialect;
+        let uncached = check(input, &options);
+        assert_eq!(paragraph_links(&uncached), ["[omitted][local]"]);
+        check_fragment(input, &options);
+
+        for (labels, expected) in [
+            (&[][..], &[][..]),
+            (&["remote"][..], &["[cached][remote]"][..]),
+        ] {
+            let labels =
+                std::sync::Arc::new(labels.iter().map(|label| (*label).to_owned()).collect());
+            options.refdef_labels = Some(std::sync::Arc::clone(&labels));
+            let document = check(input, &options);
+            let mut stale = options.clone();
+            stale.refdef_labels = Some(std::sync::Arc::new(["local".to_owned()].into()));
+            let (cached, errors) = parse_with_refdefs_and_errors(input, Some(stale), labels);
+            assert_eq!(document.green(), cached.green());
+            assert!(errors.is_empty());
+            for tree in [document, check_fragment(input, &options)] {
+                assert_eq!(paragraph_links(&tree), expected);
+            }
+        }
+    }
+}
+
+fn paragraph_links(tree: &SyntaxNode) -> Vec<String> {
+    tree.children()
+        .filter(|node| node.kind() == K::PARAGRAPH)
+        .flat_map(|node| node.descendants())
+        .filter(|node| node.kind() == K::LINK)
+        .map(|node| node.to_string())
+        .collect()
+}
+
+#[test]
+fn planned_list_definition_leaves_supplied_reference_labels_intact() {
+    let input = "- [local]: /url\n\n[omitted][local].\n";
+    let mut options = ParserOptions::for_flavor(Flavor::Quarto);
+    options.dialect = Dialect::CommonMark;
+    let (uncached, _) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    assert_eq!(paragraph_links(&uncached), ["[omitted][local]"]);
+
+    options.refdef_labels = Some(Default::default());
+    for (tree, errors) in [
+        experimental_block::try_parse_with_errors(input, &options).unwrap(),
+        experimental_block::try_parse_fragment_with_errors(input, &options).unwrap(),
+    ] {
+        assert_eq!(tree.to_string(), input);
+        assert!(errors.is_empty());
+        assert!(
+            tree.descendants()
+                .any(|node| node.kind() == K::REFERENCE_DEFINITION)
+        );
+        assert!(paragraph_links(&tree).is_empty());
+    }
+}
+
+#[test]
+fn mixed_options_splice_fragments_with_cached_reference_labels() {
+    let mut options = ParserOptions::for_flavor(Flavor::Quarto);
+    options.dialect = Dialect::CommonMark;
+    options.refdef_labels = Some(std::sync::Arc::new(["remote".to_owned()].into()));
+    let original = "Original text.";
+    let input = format!("# Heading\n\n{original}\n\n{}", "After.\n\n".repeat(80));
+    let old = check(&input, &options);
+    let start = input.find(original).unwrap();
+    let edit = Edit {
+        range: start..start + original.len(),
+        insert: "Revised [text][remote].".into(),
+    };
+    let updated = edit.apply(&input);
+    let result =
+        experimental_block::reparse(&old.green().to_owned(), &[], &edit, &updated, &options)
+            .expect("expected a fragment splice");
+    assert_eq!(result.strategy, ReparseStrategy::Region);
+    let tree = SyntaxNode::new_root(result.green);
+    assert_eq!(tree.green(), check(&updated, &options).green());
+    assert_eq!(paragraph_links(&tree), ["[text][remote]"]);
+    assert!(result.errors.is_empty());
+}
+
+#[test]
+fn distant_edit_preserves_an_uncached_list_reference() {
+    let mut options = ParserOptions::for_flavor(Flavor::Quarto);
+    options.dialect = Dialect::CommonMark;
+    let input = format!(
+        "- [local]: /url\n\n[kept][local].\n\n{}Original text.\n",
+        "Unrelated paragraph.\n\n".repeat(40),
+    );
+    let (old, errors) = experimental_block::try_parse_with_errors(&input, &options).unwrap();
+    let start = input.find("Original text.").unwrap();
+    let edit = Edit {
+        range: start..start + "Original text.".len(),
+        insert: "Revised *text*.".into(),
+    };
+    let updated = edit.apply(&input);
+    let expected = experimental_block::try_parse_with_errors(&updated, &options).unwrap();
+    let (tree, errors) =
+        experimental_block::reparse(&old.green().to_owned(), &errors, &edit, &updated, &options)
+            .map_or_else(
+                || experimental_block::try_parse_with_errors(&updated, &options).unwrap(),
+                |result| (SyntaxNode::new_root(result.green), result.errors),
+            );
+    assert_eq!(tree.green(), expected.0.green());
+    assert_eq!(errors, expected.1);
+    assert_eq!(paragraph_links(&tree), ["[kept][local]"]);
 }
 
 #[test]

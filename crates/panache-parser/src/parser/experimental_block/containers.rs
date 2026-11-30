@@ -3992,7 +3992,7 @@ pub(super) fn emit(
                         fence,
                         first,
                         diagnostics,
-                        options.flavor,
+                        options,
                         closed,
                     );
                 }
@@ -4016,7 +4016,7 @@ pub(super) fn emit(
                         fence,
                         first,
                         diagnostics,
-                        options.flavor,
+                        options,
                         closed,
                     );
                 }
@@ -4041,7 +4041,7 @@ pub(super) fn emit(
                         fence,
                         Some(tail),
                         diagnostics,
-                        options.flavor,
+                        options,
                         true,
                     );
                 }

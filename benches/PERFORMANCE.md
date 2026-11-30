@@ -1327,3 +1327,27 @@ in microseconds.
 
 The full-parse p95 on `tables.qmd` rose in both engines during this run, from
 773.6 to 837.8 µs for the incumbent and from 521.0 to 602.4 µs for the planner.
+
+### Independent parser options checkpoint
+
+The release `compare_block_parsers` reran the 136-workload matrix against
+`1c7ee5c5` on logical CPU 4 of the AMD Ryzen 9 7900 with Rust 1.98.1.
+Both builds used the same inputs and resolved options. All 136 workloads
+passed full-parse parity. Both builds timed the same 93 edit chains with
+matching strategies, replaced bytes, and fragment bytes. The other 43
+inputs had fewer than two blank lines for placing the first edit.
+
+Each cell gives the median across workloads of their median and p95 latencies
+in microseconds.
+
+| Operation | Workloads | Before, incumbent | Before, planner | After, incumbent | After, planner |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full parse | 136 | 8.15 / 8.45 | 5.50 / 5.80 | 8.20 / 8.50 | 5.50 / 5.90 |
+| Line-start edit | 93 | 13.90 / 14.40 | 9.50 / 9.90 | 13.70 / 14.30 | 9.40 / 10.60 |
+| Typing edit | 93 | 6.90 / 7.50 | 5.40 / 5.60 | 6.80 / 7.40 | 5.40 / 5.60 |
+| Whole-file replacement | 93 | 1.80 / 1.90 | 1.00 / 1.10 | 1.80 / 1.90 | 0.90 / 1.00 |
+
+The planner's line-start edit p95 rose from 9.90 to 10.60 µs in the paired
+run. It was 11.20 µs in the preceding checkpoint. On `pandoc_manual.md`, the
+planner's line-start edit p95 went from 1,427.8 to 1,397.5 µs. The timed edits
+used cached reference labels.

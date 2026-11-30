@@ -323,7 +323,7 @@ the results with the previous checkpoint to spot regressions.
   text until a closing fence appears. The Hugo definition
   `Term\n: <div>\n- item\n</div>\n` emits the marker once. A chained edit
   regression checks incremental parsing as the fence opens and closes.
-- [ ] Preserve the public `ParserOptions` contract when callers set flavor and
+- [x] Preserve the public `ParserOptions` contract when callers set flavor and
   dialect independently. Cover those options through the document and
   fragment APIs, including parses with cached reference definitions.
 - [ ] Move the remaining Pandoc HTML subparses onto the planner. Cover lifted

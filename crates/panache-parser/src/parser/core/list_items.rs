@@ -411,7 +411,7 @@ impl<'a> Parser<'a> {
             fence,
             Some(&text_owned),
             &self.diagnostics,
-            self.config.flavor,
+            self.config,
             myst_directive_closer.as_ref(),
         );
         Some(new_pos.saturating_sub(self.pos).saturating_sub(1))

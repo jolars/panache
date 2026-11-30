@@ -14,7 +14,7 @@ use std::{borrow::Cow, cell::RefCell, ops::Range, sync::Arc};
 use rowan::{GreenNode, GreenNodeBuilder};
 
 use crate::options::{Dialect, Flavor, ParserOptions};
-use crate::syntax::{SyntaxKind as K, SyntaxNode};
+use crate::syntax::{AstNode, ReferenceDefinition, SyntaxKind as K, SyntaxNode};
 
 use super::block_dispatcher::{
     SvelteBlockInfo, emit_div_fence_close, emit_div_fence_open, emit_reference_definition_lines,
@@ -65,6 +65,7 @@ use super::blocks::vitepress_containers::{Leaf as VitePressLeaf, OpenContainer};
 use super::core::ParseOrigin;
 use super::diagnostics::Diagnostics;
 use super::inlines::code_spans::{bare_backtick_run, has_pending_code_span_opener};
+use super::inlines::refdef_map::normalize_label;
 use super::utils::container_stack::{OpenDisplayMath, leading_indent};
 use super::utils::helpers::{is_blank_line, split_lines_inclusive, trim_end_newlines};
 use super::utils::inline_emission::emit_inlines;
@@ -780,9 +781,18 @@ pub fn try_parse_with_errors(
     input: &str,
     options: &ParserOptions,
 ) -> Result<(SyntaxNode, Vec<SyntaxError>), Unsupported> {
-    let mut options = options.clone();
-    populate_refdef_labels(input, &mut options);
-    parse_at(input, &options, ParseOrigin::Document)
+    parse_at(input, options, ParseOrigin::Document)
+}
+
+/// Parse a slice from a nonzero document offset with the experimental engine.
+///
+/// As with [`super::Parser::new_fragment`], reference labels come from the
+/// supplied options. A fragment cannot discover the enclosing document's labels.
+pub fn try_parse_fragment_with_errors(
+    input: &str,
+    options: &ParserOptions,
+) -> Result<(SyntaxNode, Vec<SyntaxError>), Unsupported> {
+    parse_at(input, options, ParseOrigin::Fragment)
 }
 
 fn parse_at(
@@ -790,31 +800,18 @@ fn parse_at(
     options: &ParserOptions,
     origin: ParseOrigin,
 ) -> Result<(SyntaxNode, Vec<SyntaxError>), Unsupported> {
-    if !matches!(
-        options.flavor,
-        Flavor::CommonMark
-            | Flavor::Pandoc
-            | Flavor::Quarto
-            | Flavor::RMarkdown
-            | Flavor::MultiMarkdown
-            | Flavor::Gfm
-            | Flavor::Jupyter
-            | Flavor::Hugo
-            | Flavor::Mdsvex
-            | Flavor::Myst
-            | Flavor::VitePress
-    ) || options.dialect != Dialect::for_flavor(options.flavor)
-    {
-        return Err(Unsupported {
-            offset: 0,
-            construct: "parser options",
-        });
+    let collect_refdefs = origin == ParseOrigin::Document && options.refdef_labels.is_none();
+    let mut options = Cow::Borrowed(options);
+    if collect_refdefs {
+        populate_refdef_labels(input, options.to_mut());
     }
     let lines = split_lines_inclusive(input);
     let jupyter_lines = RefCell::default();
-    let blocks = plan(input, &lines, options, origin, &jupyter_lines)?;
-    let mut emission_options = Cow::Borrowed(options);
-    if options.dialect == Dialect::CommonMark {
+    let blocks = plan(input, &lines, &options, origin, &jupyter_lines)?;
+    // The scan can miss definitions after list markers. Complete only the
+    // parser's own map so callers keep control of reference resolution.
+    if collect_refdefs && options.dialect == Dialect::CommonMark {
+        let labels = Arc::make_mut(options.to_mut().refdef_labels.as_mut().unwrap());
         for block in &blocks {
             let Block::Containers(_, events) = block else {
                 continue;
@@ -824,24 +821,13 @@ fn parse_at(
                     continue;
                 };
                 let spans = &reference.spans;
-                let label = super::inlines::refdef_map::normalize_label(
+                labels.insert(normalize_label(
                     &reference.source[spans.indent + 1..spans.label_close],
-                );
-                if !emission_options
-                    .refdef_labels
-                    .as_ref()
-                    .is_some_and(|labels| labels.contains(&label))
-                {
-                    let labels = emission_options
-                        .to_mut()
-                        .refdef_labels
-                        .get_or_insert_with(Default::default);
-                    Arc::make_mut(labels).insert(label);
-                }
+                ));
             }
         }
     }
-    let options = emission_options.as_ref();
+    let options = options.as_ref();
     let mut builder = GreenNodeBuilder::new();
     let diagnostics = Diagnostics::new();
     let prefix = ContainerPrefix::default();
@@ -922,7 +908,7 @@ fn parse_at(
                         fence,
                         None,
                         &diagnostics,
-                        options.flavor,
+                        options,
                         closed,
                     );
                 }
@@ -994,15 +980,45 @@ pub fn reparse_with_cost_guards(
     options: &ParserOptions,
     cost_guards: CostGuards,
 ) -> Option<Reparsed> {
+    let options = reparse_options(previous, text, options)?;
     reparse_using(
         previous,
         errors,
         edit,
         text,
-        options,
+        &options,
         cost_guards,
         &parse_fragment,
     )
+}
+
+fn reparse_options<'a>(
+    previous: &GreenNode,
+    text: &str,
+    options: &'a ParserOptions,
+) -> Option<Cow<'a, ParserOptions>> {
+    if options.refdef_labels.is_some()
+        || options.dialect != Dialect::CommonMark
+        || !options.extensions.reference_links
+        || !text.contains("]:")
+    {
+        return Some(Cow::Borrowed(options));
+    }
+
+    let labels = super::inlines::refdef_map::collect_refdef_labels_with_options(text, options);
+    let previous = SyntaxNode::new_root(previous.clone());
+    // A full plan can find a definition that the scan missed. A fragment
+    // cannot recover its document-wide effect, so ask the caller to replan.
+    if previous
+        .descendants()
+        .filter_map(ReferenceDefinition::cast)
+        .any(|definition| !labels.contains(&normalize_label(&definition.label())))
+    {
+        return None;
+    }
+    let mut options = options.clone();
+    options.refdef_labels = Some(labels);
+    Some(Cow::Owned(options))
 }
 
 fn parse_fragment(
@@ -1024,6 +1040,14 @@ pub fn measure_fragment_work(
     options: &ParserOptions,
     experimental: bool,
 ) -> (Option<Reparsed>, usize) {
+    let options = if experimental {
+        let Some(options) = reparse_options(previous, text, options) else {
+            return (None, 0);
+        };
+        options
+    } else {
+        Cow::Borrowed(options)
+    };
     let bytes = std::cell::Cell::new(0usize);
     let parse = |fragment: &str, options: &ParserOptions, origin| {
         bytes.set(bytes.get() + fragment.len());
@@ -1038,7 +1062,7 @@ pub fn measure_fragment_work(
         errors,
         edit,
         text,
-        options,
+        &options,
         CostGuards::Enforced,
         &parse,
     );
