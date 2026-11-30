@@ -2270,6 +2270,162 @@ fn quarto_html_extension_overrides_preserve_cst() {
 }
 
 #[test]
+fn pandoc_html_subparses_keep_enclosing_labels() {
+    use std::sync::Arc;
+
+    let input = concat!(
+        "<div>\n\n",
+        "<div>\n\n",
+        "[body][cached] and [local][omitted].\n\n",
+        "[omitted]: /omitted\n\n",
+        "</div>\n\n",
+        "</div>[tail][cached]<div>[peeled][cached]</div>[after][cached]\n",
+        "\n",
+        "- > <!--outer--><!--inner--> [probe][cached]\n",
+        "  > continued\n",
+        "- sibling\n",
+    );
+    let mut options = ParserOptions::for_flavor(Flavor::Quarto);
+    let expected_links = [
+        "[body][cached]",
+        "[tail][cached]",
+        "[peeled][cached]",
+        "[after][cached]",
+        "[probe][cached]",
+    ];
+    for labels in [
+        None,
+        Some(Arc::new(Default::default())),
+        Some(Arc::new(["cached".into()].into())),
+    ] {
+        options.refdef_labels = labels;
+        let mut trees = vec![experimental_block::try_parse_fragment_with_errors(
+            input, &options,
+        )];
+        if options.refdef_labels.is_some() {
+            trees.push(experimental_block::try_parse_with_errors(input, &options));
+        }
+        for parsed in trees {
+            let (tree, errors) = parsed.unwrap();
+            assert!(errors.is_empty());
+            assert_eq!(tree.text(), input);
+            let links: Vec<_> = tree
+                .descendants()
+                .filter(|node| {
+                    node.kind() == K::LINK
+                        && node
+                            .parent()
+                            .is_some_and(|parent| matches!(parent.kind(), K::PARAGRAPH | K::PLAIN))
+                })
+                .map(|node| node.to_string())
+                .collect();
+            if options
+                .refdef_labels
+                .as_ref()
+                .is_some_and(|labels| labels.contains("cached"))
+            {
+                assert_eq!(links, expected_links);
+            } else {
+                assert!(links.is_empty(), "{links:?}\n{tree:#?}");
+            }
+            assert!(
+                tree.descendants().any(|node| {
+                    matches!(node.kind(), K::PLAIN | K::PARAGRAPH)
+                        && node.text() == " [probe][cached]\n  > continued\n"
+                }),
+                "{tree:#?}"
+            );
+            let list = tree.children().find(|node| node.kind() == K::LIST).unwrap();
+            assert_eq!(
+                list.children()
+                    .filter(|node| node.kind() == K::LIST_ITEM)
+                    .count(),
+                2
+            );
+        }
+    }
+}
+
+#[test]
+fn pandoc_html_lifted_definition_quote() {
+    check(
+        "<div>\n\nTerm\n:\n>\na\nb\n:\n</div>\n",
+        &ParserOptions::for_flavor(Flavor::Quarto),
+    );
+}
+
+#[test]
+fn pandoc_html_probe_list_item() {
+    check(
+        "<!--a-->- a\n- <!--b--> tail\n  second\n",
+        &ParserOptions::for_flavor(Flavor::Quarto),
+    );
+}
+
+#[test]
+fn pandoc_html_lifted_setext() {
+    check(
+        "<div>\n\n# Heading\n---\n\n</div>\n",
+        &ParserOptions::for_flavor(Flavor::Quarto),
+    );
+}
+
+#[test]
+fn pandoc_html_probe_quoted_fence() {
+    check(
+        "<!--a-->> ```\n> code\n> ```\ncontinued\n",
+        &ParserOptions::for_flavor(Flavor::Quarto),
+    );
+}
+
+#[test]
+fn pandoc_html_probe_footnote() {
+    check(
+        "<!--a-->[^n]: Note\n- item\n\nHere.[^n]\n",
+        &ParserOptions::for_flavor(Flavor::Quarto),
+    );
+}
+
+#[test]
+fn pandoc_html_lifted_list_before_definition() {
+    check(
+        "<div>\n\n- a\n*b*\n: c\n\n</div>\n",
+        &ParserOptions::for_flavor(Flavor::Quarto),
+    );
+}
+
+#[test]
+fn pandoc_html_probe_limits_fusion_to_its_first_line() {
+    let input = concat!(
+        "<!--outer-->::: note\n\n",
+        "> <!--later--> tail\n",
+        "> continued\n",
+        "\n",
+        ":::\n\n",
+        "Outside.\n",
+    );
+    let options = ParserOptions::for_flavor(Flavor::Quarto);
+    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    assert!(errors.is_empty());
+    assert_eq!(tree.text(), input);
+    let div = tree
+        .children()
+        .find(|node| node.kind() == K::FENCED_DIV)
+        .unwrap();
+    let quote = div
+        .children()
+        .find(|node| node.kind() == K::BLOCK_QUOTE)
+        .unwrap();
+    let paragraphs: Vec<_> = quote
+        .children()
+        .filter(|node| matches!(node.kind(), K::PARAGRAPH | K::PLAIN))
+        .map(|node| node.to_string())
+        .collect();
+    assert_eq!(paragraphs, [" tail\n", "continued\n"], "{tree:#?}");
+    assert_eq!(tree.last_child().unwrap().text(), "Outside.\n");
+}
+
+#[test]
 fn quarto_html_container_boundaries_are_lossless() {
     use panache_parser::syntax::SyntaxKind as K;
 

@@ -782,6 +782,7 @@ pub(super) fn plan<'a>(
     options: &ParserOptions,
     jupyter_lines: &RefCell<LookaheadCache>,
     outer_div_indent: Option<usize>,
+    html_probe: html::ContinuationProbe,
 ) -> Result<(usize, Vec<Event<'a>>), UnsupportedLine<'a>> {
     if lines.is_empty() {
         return Ok((0, Vec::new()));
@@ -1245,6 +1246,25 @@ pub(super) fn plan<'a>(
             break;
         }
 
+        if !commonmark
+            && matches!(
+                planner.frames.get(matched..),
+                Some([Frame::Definition { .. }])
+            )
+            && matches!(
+                planner.events.as_slice(),
+                [.., Event::DefinitionMarker(..), Event::Newline(_)]
+            )
+            && quote_prefix(remaining).is_some_and(|(_, tail)| is_blank_line(tail))
+        {
+            // A bare, unindented quote marker after an empty definition
+            // starts lazy prose in that definition.
+            planner.push_text(remaining, prefixes);
+            planner.paragraph_kind = K::PARAGRAPH;
+            pos += 1;
+            continue;
+        }
+
         if matches!(planner.frames.get(matched), Some(Frame::Definition { .. }))
             && planner.frames[matched + 1..]
                 .iter()
@@ -1532,6 +1552,10 @@ pub(super) fn plan<'a>(
             let continues_after_html = after_html
                 && sibling.is_none()
                 && matches!(unmatched, Some(Frame::Quote(_) | Frame::Item { .. }));
+            let continues_after_quote_fence = !commonmark
+                && matches!(unmatched, Some(Frame::Quote(_)))
+                && matches!(planner.events.last(), Some(Event::Fence(_, _, _, _, true)))
+                && is_quote_prose(remaining, options);
             let continues_after_special_block = after_line_or_tex_block
                 && matches!(unmatched, Some(Frame::Quote(_) | Frame::Item { .. }));
             let myst_leaf_interrupts = myst_leaf
@@ -1611,7 +1635,8 @@ pub(super) fn plan<'a>(
             } else if (!planner.paragraph.is_empty()
                 || after_body_block
                 || continues_after_html
-                || continues_after_special_block)
+                || continues_after_special_block
+                || continues_after_quote_fence)
                 && !is_blank_line(remaining)
                 && !planner.frames[matched..]
                     .iter()
@@ -1637,6 +1662,10 @@ pub(super) fn plan<'a>(
                         && matches!(unmatched, Some(Frame::Definition { .. }))
                         && try_parse_fence_open(remaining, options.dialect)
                             .is_some_and(|fence| fence.info_string.trim().is_empty()))
+                    || (!commonmark
+                        && matches!(unmatched, Some(Frame::Footnote))
+                        && !planner.paragraph.is_empty()
+                        && marker(remaining, options).is_some())
                     || (matches!(unmatched, Some(Frame::Footnote))
                         && options.extensions.blank_before_header
                         && try_parse_atx_heading(remaining).is_some())
@@ -2196,6 +2225,7 @@ pub(super) fn plan<'a>(
                     && let Some((marker, indent, spaces, bytes)) =
                         definition_marker(remaining, lines, pos, &planner.frames, options)
                 {
+                    planner.flush();
                     let start = byte_index_at_column(remaining, indent);
                     let end = start + 1 + bytes;
                     let marker_line = restore_trailing_indent(line, remaining, &mut prefixes);
@@ -2470,6 +2500,7 @@ pub(super) fn plan<'a>(
                 } else {
                     None
                 };
+                let probe = html_probe.at(pos);
                 let block = if let Some(mode) = mode {
                     html::prepare_body(
                         StrippedLines::new(lines, pos, &prefix),
@@ -2478,6 +2509,7 @@ pub(super) fn plan<'a>(
                         mode,
                         in_body && pos > 0 && is_blank_line(lines[pos - 1]),
                         options,
+                        probe,
                     )
                 } else {
                     let fusion = if in_body {
@@ -2495,10 +2527,11 @@ pub(super) fn plan<'a>(
                         StrippedLines::new(lines, pos, &prefix),
                         kind,
                         options,
-                        fusion,
+                        probe.limit(fusion),
                         (!owns_indent).then_some(html_content),
                     )
-                };
+                }
+                .map_err(|error| (html_content, error.construct))?;
                 if let Some(block) = block {
                     let interrupted = !planner.paragraph.is_empty();
                     if interrupted {

@@ -326,7 +326,7 @@ the results with the previous checkpoint to spot regressions.
 - [x] Preserve the public `ParserOptions` contract when callers set flavor and
   dialect independently. Cover those options through the document and
   fragment APIs, including parses with cached reference definitions.
-- [ ] Move the remaining Pandoc HTML subparses onto the planner. Cover lifted
+- [x] Move the remaining Pandoc HTML subparses onto the planner. Cover lifted
   Markdown bodies, content after a closing tag, and the bounded probe for
   trailing lines. Preserve reference labels, source prefixes, and container
   boundaries. Trace these paths to verify they use the planner throughout.

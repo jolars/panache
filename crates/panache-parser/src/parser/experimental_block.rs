@@ -35,7 +35,7 @@ use super::blocks::headings::{
 use super::blocks::horizontal_rules::{emit_horizontal_rule, try_parse_horizontal_rule};
 use super::blocks::html_blocks::{
     HtmlBlockContext, HtmlBlockType, PreparedCommonMarkHtml, SoftbreakFusion, is_closing_marker,
-    parse_html_block_with_wrapper, prepare_commonmark_html_block, try_parse_html_block_start,
+    prepare_commonmark_html_block, try_parse_html_block_start,
 };
 use super::blocks::hugo::{self, PreparedShortcode};
 use super::blocks::indented_code::{
@@ -115,7 +115,6 @@ enum Block<'a> {
 fn plain_container_text(text: &str) -> bool {
     let body = text.trim_start();
     !body.starts_with(['#', '>', ':', '-', '+', '<'])
-        && (!body.starts_with('*') || body.starts_with("**") && !body.starts_with("***"))
         && !body.starts_with("```")
         && !body.starts_with("~~~")
 }
@@ -150,6 +149,7 @@ fn is_quote_prose(text: &str, options: &ParserOptions) -> bool {
     }
     columns < 4
         && plain_container_text(content)
+        && (!content.starts_with('*') || try_parse_horizontal_rule(content).is_none())
         && try_parse_list_marker(text, options, OpenListHint::None).is_none()
         && !(content.starts_with('[') && content.contains("]:"))
 }
@@ -230,6 +230,7 @@ fn plan<'a>(
     lines: &'a [&'a str],
     options: &ParserOptions,
     origin: ParseOrigin,
+    html_probe: html::ContinuationProbe,
     jupyter_lines: &RefCell<super::blocks::jupyter::LookaheadCache>,
 ) -> Result<Vec<Block<'a>>, Unsupported> {
     let prefix = ContainerPrefix::from_ops(&[], false);
@@ -342,10 +343,10 @@ fn plan<'a>(
                 && try_parse_directive_open(line, &options.extensions).is_some())
         {
             plan_containers(
-                input,
                 lines,
                 &mut pos,
                 options,
+                html_probe,
                 jupyter_lines,
                 divs.last().copied(),
                 &mut blocks,
@@ -436,6 +437,14 @@ fn plan<'a>(
                 pos += consumed;
                 continue;
             }
+            if !commonmark
+                && (at_start || matches!(blocks.last(), Some(Block::Blank(_) | Block::Setext(..))))
+                && try_parse_setext_heading(lines, pos).is_some()
+            {
+                blocks.push(Block::Setext(pos..pos + 1, pos + 1));
+                pos += 2;
+                continue;
+            }
             blocks.push(Block::Atx(pos, level));
         } else if fresh
             && indent < 4
@@ -485,13 +494,17 @@ fn plan<'a>(
                 StrippedLines::new(lines, pos, &prefix),
                 kind,
                 options,
-                if divs.is_empty() {
+                html_probe.at(pos).limit(if divs.is_empty() {
                     SoftbreakFusion::ToDocEnd
                 } else {
                     SoftbreakFusion::ToFencedDivClose
-                },
+                }),
                 None,
             )
+            .map_err(|error| Unsupported {
+                offset: line.as_ptr() as usize - input.as_ptr() as usize + indent_bytes,
+                construct: error.construct,
+            })?
         {
             if let Some(Block::Paragraph(_, kind)) = blocks.last_mut() {
                 *kind = K::PLAIN;
@@ -628,10 +641,10 @@ fn plan<'a>(
             && (fresh || !options.extensions.blank_before_blockquote)
         {
             plan_containers(
-                input,
                 lines,
                 &mut pos,
                 options,
+                html_probe,
                 jupyter_lines,
                 divs.last().copied(),
                 &mut blocks,
@@ -650,10 +663,10 @@ fn plan<'a>(
                     && !is_blank_line(&line[indent_bytes + first.marker_len..])))
         {
             plan_containers(
-                input,
                 lines,
                 &mut pos,
                 options,
+                html_probe,
                 jupyter_lines,
                 divs.last().copied(),
                 &mut blocks,
@@ -716,10 +729,10 @@ fn plan<'a>(
             || (fresh && containers::root_definition_term(lines, pos, options))
         {
             plan_containers(
-                input,
                 lines,
                 &mut pos,
                 options,
+                html_probe,
                 jupyter_lines,
                 divs.last().copied(),
                 &mut blocks,
@@ -756,21 +769,25 @@ fn plan<'a>(
 }
 
 fn plan_containers<'a>(
-    input: &str,
     lines: &'a [&'a str],
     pos: &mut usize,
     options: &ParserOptions,
+    html_probe: html::ContinuationProbe,
     jupyter_lines: &RefCell<super::blocks::jupyter::LookaheadCache>,
     outer_div_indent: Option<usize>,
     blocks: &mut Vec<Block<'a>>,
 ) -> Result<(), Unsupported> {
-    let (consumed, events) =
-        containers::plan(&lines[*pos..], options, jupyter_lines, outer_div_indent).map_err(
-            |(unhandled, construct)| Unsupported {
-                offset: unhandled.as_ptr() as usize - input.as_ptr() as usize,
-                construct,
-            },
-        )?;
+    let (consumed, events) = containers::plan(
+        &lines[*pos..],
+        options,
+        jupyter_lines,
+        outer_div_indent,
+        html_probe.at(*pos),
+    )
+    .map_err(|(unhandled, construct)| Unsupported {
+        offset: unhandled.as_ptr() as usize - lines[0].as_ptr() as usize,
+        construct,
+    })?;
     blocks.push(Block::Containers(*pos, events));
     *pos += consumed;
     Ok(())
@@ -781,7 +798,12 @@ pub fn try_parse_with_errors(
     input: &str,
     options: &ParserOptions,
 ) -> Result<(SyntaxNode, Vec<SyntaxError>), Unsupported> {
-    parse_at(input, options, ParseOrigin::Document)
+    parse_at(
+        input,
+        options,
+        ParseOrigin::Document,
+        html::ContinuationProbe::Anywhere,
+    )
 }
 
 /// Parse a slice from a nonzero document offset with the experimental engine.
@@ -792,13 +814,19 @@ pub fn try_parse_fragment_with_errors(
     input: &str,
     options: &ParserOptions,
 ) -> Result<(SyntaxNode, Vec<SyntaxError>), Unsupported> {
-    parse_at(input, options, ParseOrigin::Fragment)
+    parse_at(
+        input,
+        options,
+        ParseOrigin::Fragment,
+        html::ContinuationProbe::Anywhere,
+    )
 }
 
 fn parse_at(
     input: &str,
     options: &ParserOptions,
     origin: ParseOrigin,
+    html_probe: html::ContinuationProbe,
 ) -> Result<(SyntaxNode, Vec<SyntaxError>), Unsupported> {
     let collect_refdefs = origin == ParseOrigin::Document && options.refdef_labels.is_none();
     let mut options = Cow::Borrowed(options);
@@ -807,7 +835,7 @@ fn parse_at(
     }
     let lines = split_lines_inclusive(input);
     let jupyter_lines = RefCell::default();
-    let blocks = plan(input, &lines, &options, origin, &jupyter_lines)?;
+    let blocks = plan(input, &lines, &options, origin, html_probe, &jupyter_lines)?;
     // The scan can miss definitions after list markers. Complete only the
     // parser's own map so callers keep control of reference resolution.
     if collect_refdefs && options.dialect == Dialect::CommonMark {
@@ -1026,7 +1054,7 @@ fn parse_fragment(
     options: &ParserOptions,
     origin: ParseOrigin,
 ) -> Option<(SyntaxNode, Vec<SyntaxError>)> {
-    parse_at(text, options, origin).ok()
+    parse_at(text, options, origin, html::ContinuationProbe::Anywhere).ok()
 }
 
 /// Compare fragment work outside timed benchmark samples. The count includes
