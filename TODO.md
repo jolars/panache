@@ -250,11 +250,11 @@ once the replacement meets the gates below. See the [prototype
 measurements](benches/PERFORMANCE.md#experimental-block-planner) for the
 starting point.
 
-After each major parser change or completed roadmap item, rerun
-`compare_block_parsers` in release mode on the same machine with the same
-documents and parser options. Record the median and p95 for full parses and
-incremental edits for both engines, along with any files that did not reach
-timing. Compare the results with the previous checkpoint to spot regressions.
+Before the cutover, rerun `compare_block_parsers` in release mode after each
+major parser change or completed roadmap item. Use the same machine, documents,
+and parser options. Record the median and p95 for full parses and incremental
+edits for both engines, along with any files that did not reach timing. Compare
+the results with the previous checkpoint to spot regressions.
 
 - [x] Build a block-planning prototype and measure full parses and chained edits
   on real CommonMark and Quarto documents with identical CSTs and
@@ -318,15 +318,44 @@ timing. Compare the results with the previous checkpoint to spot regressions.
   [pre-cutover
   checkpoint](benches/PERFORMANCE.md#pre-cutover-performance-checkpoint) for
   the incremental gate failures.
+- [ ] Fix lossless parsing in nested containers. Pin the unfinished Quarto fence
+  that starts with `- > -` followed by a space and three backticks. The
+  planner currently returns `Unsupported` on that line. Pin the Hugo
+  definition `Term\n: <div>\n- item\n</div>\n`, where the planner emits the
+  definition marker twice. Check incomplete fences during incremental edits.
+- [ ] Preserve the public `ParserOptions` contract when callers set flavor and
+  dialect independently. Cover those options through the document and
+  fragment APIs, including parses with cached reference definitions.
+- [ ] Move the remaining Pandoc HTML subparses onto the planner. Cover lifted
+  Markdown bodies, content after a closing tag, and the bounded probe for
+  trailing lines. Preserve reference labels, source prefixes, and container
+  boundaries. Trace these paths to verify they use the planner throughout.
+- [ ] Run the workspace suite in a temporary checkout with the planner behind
+  the normal document and fragment APIs and the incremental reparser.
+  Resolve the remaining regressions in table and quote boundaries, list-item
+  metadata, and the Setext heading that changes the empty-list-item lint
+  diagnostic. Review CST and formatter changes against the existing behavior
+  and the upstream dialect reference.
 - [ ] Investigate the planner's incremental timing misses before cutover. Find
   why the Pandoc manual's late edit takes longer and why the scattered
-  four-change edit costs more than a full parse. Revisit speedup thresholds
-  where the planner lowers absolute edit latency but speeds up full parsing
-  by more. Preserve the correctness, reuse, and fallback checks.
+  four-change edit costs more than a full parse. Use absolute edit latency
+  alongside speedup ratios when setting the thresholds. Preserve the
+  correctness, reuse, and fallback checks.
 - [ ] In one cutover, route the parser API, CLI, formatter, linter, LSP, and
-  WASM through the replacement. Remove the old engine, comparison feature,
-  and dual-engine dispatch. Keep focused regressions and rerun workspace
-  checks, conformance, and release benchmarks after the switch.
+  WASM through the replacement, including the formatter's direct fragment
+  parses. Remove the old engine, comparison feature, and dual-engine
+  dispatch. Promote the reviewed planner snapshots and formatter
+  expectations to the standard golden suites. Keep focused regressions and
+  rerun workspace checks, the WASM target check, conformance, and release
+  benchmarks after the switch.
+
+#### Follow-up cleanup
+
+- [ ] Pass the parsed MyST directive opener from document dispatch to the
+  container planner so it can reuse the opening-line decision.
+- [ ] Skip the inline executable-code probe when both execution extensions are
+  disabled. Investigate reusing code-span recognition between the inline IR
+  and CST emission while preserving attribute and delimiter behavior.
 
 ### Issues
 
