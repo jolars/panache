@@ -342,6 +342,17 @@ the results with the previous checkpoint to spot regressions.
   alongside speedup ratios when setting the thresholds. Preserve the
   correctness, reuse, and fallback checks. See the [incremental timing
   follow-up](benches/PERFORMANCE.md#incremental-timing-follow-up).
+- [ ] Return a lossless tree for unfinished or unclaimed nested content. The
+  planner returns `Unsupported` for a GFM footnote with an unclosed code
+  fence, the Hugo definition `Term\n: ---\n`, and the Quarto quoted div
+  `> ::: note\n>   \t> x\n> :::\n`. Preserve container boundaries and check
+  full-parse equivalence as edits open and close the footnote fence.
+- [ ] Build the document's reference label set from recognized definition blocks
+  and reuse it across full parses, the Salsa cache, and incremental
+  fragments. In CommonMark, `[link][local]\n\n- [local]: /target\n` resolves
+  in an uncached planner parse but stays literal with the current cached
+  set. The scanner also accepts definition-shaped lines inside code fences.
+  Keep explicit caller-supplied label sets authoritative.
 - [ ] In one cutover, route the parser API, CLI, formatter, linter, LSP, and
   WASM through the replacement, including the formatter's direct fragment
   parses. Remove the old engine, comparison feature, and dual-engine
@@ -352,6 +363,19 @@ the results with the previous checkpoint to spot regressions.
 
 #### Follow-up cleanup
 
+- [ ] Share fence termination and literal fallback rules between document and
+  container dispatch where the dialect semantics agree. Keep container
+  ownership in the frame stack and preserve deferred CST emission.
+- [ ] Use the inline lexer's escape and opaque-span rules when deciding whether
+  a bare Pandoc backtick line closes a code span. An escaped backtick run in
+  prose can currently cause both engines to absorb a fenced code block into
+  the paragraph. Check the block boundary against Pandoc and retain coverage
+  for genuine multiline code spans.
+- [ ] Preserve diagnostics from lifted Pandoc HTML bodies and map their ranges
+  back to the original document, including container prefixes. For example,
+  malformed YAML with `title: [bad` reports an error at document root, but
+  both engines drop that error when the YAML block is inside a lifted
+  `<div>`.
 - [ ] Pass the parsed MyST directive opener from document dispatch to the
   container planner so it can reuse the opening-line decision.
 - [ ] Skip the inline executable-code probe when both execution extensions are
