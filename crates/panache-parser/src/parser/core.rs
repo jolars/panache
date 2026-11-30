@@ -163,7 +163,7 @@ fn plain_container_text(text: &str) -> bool {
         && !body.starts_with("~~~")
 }
 
-fn is_quote_prose(text: &str, options: &ParserOptions) -> bool {
+fn is_quote_prose(text: &str, options: &ParserOptions, paragraph_open: bool) -> bool {
     let (columns, indent) = leading_indent(text);
     let content = &text[indent..];
     if options.dialect == Dialect::CommonMark {
@@ -181,21 +181,42 @@ fn is_quote_prose(text: &str, options: &ParserOptions) -> bool {
                 || try_parse_html_block_start(text, true)
                     .is_none_or(|kind| matches!(kind, HtmlBlockType::Type7)))
             && try_parse_list_marker(text, options, OpenListHint::None).is_none()
-            && !(options.extensions.reference_links
-                && content.starts_with('[')
-                && reference_definition_spans(
-                    text,
-                    true,
-                    options.dialect,
-                    options.extensions.hugo_shortcodes,
-                )
-                .is_some());
+            && (paragraph_open
+                || !(options.extensions.reference_links
+                    && content.starts_with('[')
+                    && reference_definition_spans(
+                        text,
+                        true,
+                        options.dialect,
+                        options.extensions.hugo_shortcodes,
+                    )
+                    .is_some()));
     }
     columns < 4
         && plain_container_text(content)
         && (!content.starts_with('*') || try_parse_horizontal_rule(content).is_none())
         && try_parse_list_marker(text, options, OpenListHint::None).is_none()
-        && !(content.starts_with('[') && content.contains("]:"))
+        && (paragraph_open || !(content.starts_with('[') && content.contains("]:")))
+}
+
+// These lines can start either a block or a Setext heading in Pandoc.
+fn pandoc_setext_block_candidate(line: &str, options: &ParserOptions) -> bool {
+    let (columns, indent) = leading_indent(line);
+    if columns >= 4 {
+        return false;
+    }
+    match line.as_bytes().get(indent) {
+        Some(b'<') if options.extensions.raw_html => try_parse_html_block_start(line, false)
+            .is_some_and(|kind| {
+                matches!(
+                    kind,
+                    HtmlBlockType::Comment | HtmlBlockType::ProcessingInstruction
+                ) && is_closing_marker(line, &kind)
+            }),
+        Some(b'\\') if options.extensions.raw_tex => raw_blocks::can_start_raw_command(line),
+        Some(b'|') if options.extensions.line_blocks => try_parse_line_block_start(line).is_some(),
+        _ => false,
+    }
 }
 
 fn source_span<'a>(input: &'a str, lines: &[&str], range: Range<usize>) -> &'a str {
@@ -542,6 +563,15 @@ fn plan<'a>(
             }
             blocks.push(Block::Reference(pos..end, spans));
             pos = end;
+            continue;
+        } else if !commonmark
+            && (pos == 0 || matches!(blocks.last(), Some(Block::Blank(_) | Block::Setext(..))))
+            && matches!(marker, Some(b'<' | b'\\' | b'|'))
+            && try_parse_setext_heading(lines, pos).is_some()
+            && pandoc_setext_block_candidate(line, options)
+        {
+            blocks.push(Block::Setext(pos..pos + 1, pos + 1));
+            pos += 2;
             continue;
         } else if !commonmark
             && options.extensions.raw_html

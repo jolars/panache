@@ -174,8 +174,18 @@ impl Formatter {
                     self.output.push_str(tok.text());
                 }
                 NodeOrToken::Token(tok) if tok.kind() == SyntaxKind::NEWLINE => {
+                    let next_block = children.iter().skip(i + 1).find(|next| {
+                        !matches!(
+                            next,
+                            NodeOrToken::Token(t)
+                                if matches!(
+                                    t.kind(),
+                                    SyntaxKind::BLOCK_QUOTE_MARKER | SyntaxKind::WHITESPACE
+                                )
+                        )
+                    });
                     let bare_marker_pull_up = self.output.ends_with(":   ")
-                        && children.get(i + 1).is_some_and(|next| match next {
+                        && next_block.is_some_and(|next| match next {
                             NodeOrToken::Node(n) if n.kind() == SyntaxKind::PLAIN => {
                                 let first_line = n
                                     .text()
@@ -297,7 +307,7 @@ impl Formatter {
                             self.output.push('\n');
                         }
                     }
-                    SyntaxKind::LIST => {
+                    SyntaxKind::LIST | SyntaxKind::FENCED_DIV => {
                         let start = self.output.len();
                         self.format_node_sync(n, def_indent);
 
@@ -1087,6 +1097,7 @@ impl Formatter {
                     | SyntaxKind::CODE_BLOCK
                     | SyntaxKind::LINE_BLOCK
                     | SyntaxKind::DEFINITION_LIST
+                    | SyntaxKind::REFERENCE_DEFINITION
             )
             && Self::find_content_node(node).is_none()
         {
@@ -1508,7 +1519,11 @@ impl Formatter {
                         && sentence_lines.is_none()
                         && content_node.is_none()
                         && !has_only_empty_nested_list;
-                    let prev_kind = child.prev_sibling().map(|s| s.kind());
+                    let prev_kind = child
+                        .siblings(rowan::Direction::Prev)
+                        .skip(1)
+                        .find(|sibling| sibling.kind() != SyntaxKind::BLANK_LINE)
+                        .map(|sibling| sibling.kind());
                     let is_first_real_child = !matches!(
                         prev_kind,
                         Some(SyntaxKind::PLAIN)
@@ -1519,6 +1534,9 @@ impl Formatter {
                             | Some(SyntaxKind::BLOCK_QUOTE)
                             | Some(SyntaxKind::LIST)
                             | Some(SyntaxKind::HORIZONTAL_RULE)
+                            | Some(SyntaxKind::HTML_BLOCK)
+                            | Some(SyntaxKind::HTML_BLOCK_RAW)
+                            | Some(SyntaxKind::HTML_BLOCK_DIV)
                     );
                     if no_content_emitted && is_first_real_child {
                         self.output.push_str(&" ".repeat(total_indent));

@@ -3678,3 +3678,106 @@ fn distant_fence_edit_invalidates_cached_reference_resolution() {
     assert!(labels.contains("local"));
     assert_eq!(paragraph_links(&fresh), ["[link][local]"]);
 }
+
+#[test]
+fn myst_directive_keeps_body_after_footnote() {
+    let options = ParserOptions::for_flavor(Flavor::Myst);
+    let tree = check("```{note}\n[^a]: A\n\nBody.\n```\n", &options);
+    let directive = tree.first_child().unwrap();
+    assert_eq!(directive.kind(), K::MYST_DIRECTIVE);
+    assert!(
+        directive
+            .descendants()
+            .any(|node| node.kind() == K::PARAGRAPH && node.text() == "Body.\n")
+    );
+}
+
+#[test]
+fn lazy_paragraph_lines_do_not_define_references() {
+    for flavor in [Flavor::CommonMark, Flavor::Pandoc] {
+        let options = ParserOptions::for_flavor(flavor);
+        for (opener, container) in [("> quote", K::BLOCK_QUOTE), ("- item", K::LIST)] {
+            let input = format!("{opener}\n[ref]: /url\n\n[link][ref]\n");
+            let tree = check(&input, &options);
+            let first = tree.first_child().unwrap();
+            assert_eq!(first.kind(), container);
+            assert!(first.text().to_string().contains("[ref]: /url"));
+            assert!(paragraph_links(&tree).is_empty());
+        }
+    }
+}
+
+#[test]
+fn pandoc_setext_precedes_single_line_raw_and_verse_blocks() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for line in ["<!-- comment -->", "<?target?>", "\\newpage", "|"] {
+        let input = format!("{line}\n---\n");
+        let tree = check(&input, &options);
+        assert_eq!(tree.first_child().unwrap().kind(), K::HEADING, "{line}");
+        assert_eq!(tree.green(), check_fragment(&input, &options).green());
+        for (opener, continuation, container) in [
+            ("> ", "> ", K::BLOCK_QUOTE),
+            ("-   ", "    ", K::LIST_ITEM),
+            ("Term\n: ", "  ", K::DEFINITION),
+        ] {
+            let input = format!("{opener}{line}\n{continuation}---\n");
+            let tree = check(&input, &options);
+            let heading = tree
+                .descendants()
+                .find(|node| node.kind() == K::HEADING)
+                .unwrap_or_else(|| panic!("missing heading in {input:?}"));
+            assert_eq!(heading.parent().unwrap().kind(), container);
+        }
+    }
+    let tree = check("<!-- comment\n---\n-->\n", &options);
+    assert_eq!(tree.first_child().unwrap().kind(), K::HTML_BLOCK_RAW);
+}
+
+#[test]
+fn pandoc_footnote_heading_can_have_a_lazy_underline() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for underline in ["---", "==="] {
+        let input = format!("Text[^n].\n\n[^n]:\n\n    Note\n{underline}\n");
+        let tree = check(&input, &options);
+        let note = tree.last_child().unwrap();
+        assert_eq!(note.kind(), K::FOOTNOTE_DEFINITION);
+        assert_eq!(note.last_child().unwrap().kind(), K::HEADING);
+    }
+}
+
+#[test]
+fn indented_code_preserves_non_ascii_whitespace_at_eof() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    check(">\t\u{a0}", &options);
+}
+
+#[test]
+fn pandoc_list_marker_quote_can_define_a_reference() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("- > [ref]: /url\n\n[ref]\n", &options);
+    let reference = tree
+        .descendants()
+        .find(|node| node.kind() == K::REFERENCE_DEFINITION)
+        .unwrap();
+    assert_eq!(reference.parent().unwrap().kind(), K::BLOCK_QUOTE);
+    assert_eq!(paragraph_links(&tree), ["[ref]"]);
+}
+
+#[test]
+fn quote_in_definition_owns_only_its_own_opening_marker() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("> Term\n> : \n>   > quote\n", &options);
+    let inner = tree
+        .descendants()
+        .filter(|node| node.kind() == K::BLOCK_QUOTE)
+        .nth(1)
+        .unwrap();
+    assert_eq!(inner.parent().unwrap().kind(), K::DEFINITION);
+    assert_eq!(
+        inner
+            .children_with_tokens()
+            .filter(|element| element.kind() == K::BLOCK_QUOTE_MARKER)
+            .count(),
+        1
+    );
+}

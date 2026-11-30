@@ -87,15 +87,16 @@ impl Formatter {
     }
 
     pub(super) fn format_reference_definition(&mut self, node: &SyntaxNode, indent: usize) {
-        let text = if node
-            .parent()
-            .is_some_and(|parent| parent.kind() == SyntaxKind::VITEPRESS_CONTAINER)
-        {
-            let text = crate::syntax::text_without_line_prefixes(node);
-            let source_indent = self.container_content_offset(node);
-            super::raw::reindent_lines(&text, source_indent, indent, false).unwrap_or(text)
-        } else {
-            node.text().to_string()
+        let text = crate::syntax::text_without_line_prefixes(node);
+        let text = match node.parent().map(|parent| parent.kind()) {
+            Some(SyntaxKind::VITEPRESS_CONTAINER) => {
+                let source_indent = self.container_content_offset(node);
+                super::raw::reindent_lines(&text, source_indent, indent, false).unwrap_or(text)
+            }
+            Some(SyntaxKind::LIST_ITEM) if indent > 0 => {
+                super::raw::reindent_lines(&text, 0, indent, false).unwrap_or(text)
+            }
+            _ => text,
         };
         self.output.push_str(text.trim_end());
         if !self.output.ends_with('\n') {

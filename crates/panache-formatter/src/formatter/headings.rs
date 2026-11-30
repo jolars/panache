@@ -53,6 +53,7 @@ pub(super) fn format_heading(node: &SyntaxNode, config: &FormatContext) -> Strin
             SyntaxKind::HEADING_CONTENT => {
                 for element in child.children_with_tokens() {
                     match element {
+                        NodeOrToken::Token(t) if t.kind() == SyntaxKind::LINE_PREFIX => {}
                         NodeOrToken::Token(t) => {
                             if t.kind() == SyntaxKind::NEWLINE {
                                 if !content.ends_with(' ') {

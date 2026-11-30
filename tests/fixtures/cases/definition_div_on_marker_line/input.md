@@ -1,0 +1,4 @@
+Term
+: ::: note
+  text
+  :::

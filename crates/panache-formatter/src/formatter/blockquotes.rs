@@ -13,7 +13,9 @@ impl Formatter {
             .take_while(|ancestor| {
                 !matches!(
                     ancestor.kind(),
-                    SyntaxKind::LIST_ITEM | SyntaxKind::VITEPRESS_CONTAINER
+                    SyntaxKind::LIST_ITEM
+                        | SyntaxKind::DEFINITION
+                        | SyntaxKind::VITEPRESS_CONTAINER
                 )
             })
             .filter(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE)
@@ -307,11 +309,11 @@ impl Formatter {
                         ctx.in_list_continuation = false;
                     }
                 }
-                SyntaxKind::LINE_BLOCK => {
-                    let line_block_output = self.render_to_buffer(child, 0, 0);
+                SyntaxKind::LINE_BLOCK | SyntaxKind::REFERENCE_DEFINITION => {
+                    let rendered = self.render_to_buffer(child, 0, 0);
 
                     self.append_blockquote_prefixed_block(
-                        &line_block_output,
+                        &rendered,
                         &content_prefix,
                         &blank_prefix,
                         None,

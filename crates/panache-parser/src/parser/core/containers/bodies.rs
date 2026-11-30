@@ -129,9 +129,11 @@ pub(super) fn body_blank_depth(
                     keep = index + 1;
                 }
             }
-            Frame::Div { .. } => keep = index + 1,
+            Frame::Div { .. } | Frame::MystDirective { .. } | Frame::VitePress { .. } => {
+                keep = index + 1;
+            }
             Frame::Alert => {}
-            _ => {
+            Frame::Definition { .. } | Frame::Footnote | Frame::Admonition { .. } => {
                 let column = body_column(frame).unwrap();
                 let minimum = if matches!(frame, Frame::Definition { .. })
                     && options.effective_pandoc_compat() == crate::options::PandocCompat::V3_7

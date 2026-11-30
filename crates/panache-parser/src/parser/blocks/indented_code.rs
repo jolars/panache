@@ -106,23 +106,15 @@ fn emit_indented_code_line_with_prefix(
 
 pub(crate) fn emit_indented_code_line(builder: &mut GreenNodeBuilder<'static>, line: &str) {
     let (content, newline) = strip_newline(line);
-    let blank = line.trim().is_empty();
-    let indent = if blank {
-        content.len()
-    } else {
-        leading_indent(content).1
-    };
+    let indent = leading_indent(content).1;
     if indent > 0 {
         builder.token(SyntaxKind::WHITESPACE.into(), &content[..indent]);
     }
-    if blank || indent < content.len() {
+    if indent < content.len() || is_blank_line(content) {
         builder.token(SyntaxKind::TEXT.into(), &content[indent..]);
     }
-    if !newline.is_empty() || blank {
-        builder.token(
-            SyntaxKind::NEWLINE.into(),
-            if newline.is_empty() { "\n" } else { newline },
-        );
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
     }
 }
 

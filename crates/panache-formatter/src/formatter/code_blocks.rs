@@ -131,6 +131,9 @@ pub(super) fn format_code_block(
             output.push_str(&fence_char.to_string().repeat(fence_length));
             output.push('\n');
             output.push_str(&final_content);
+            if !output.ends_with('\n') {
+                output.push('\n');
+            }
             output.push_str(&fence_char.to_string().repeat(fence_length));
             output.push('\n');
             return;
