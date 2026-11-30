@@ -117,8 +117,12 @@ impl<'a, 'p> LineView for StrippedLines<'a, 'p> {
             || note_marker_ends_lines(prefix, self.raw()[i])
             || prefix.list_start_ends_line(self.raw()[i])
             || html_closer_ends_lines(prefix, self.raw()[i])
+            || self.run_end_at(i).is_some()
     }
     fn run_end_supplies_blank(&self, i: usize) -> bool {
+        if let Some(supplies_blank) = self.run_end_at(i) {
+            return supplies_blank;
+        }
         let prefix = self.prefix();
         let raw = self.raw()[i];
         if div_closer_at(self, i) {
@@ -932,6 +936,7 @@ enum MultilinePart {
 }
 
 pub(crate) struct PreparedDashTable {
+    html_closer_row: Option<usize>,
     body: Range<usize>,
     columns: Vec<Column>,
     rows: DashRows,
@@ -961,6 +966,7 @@ impl PreparedDashTable {
         let start = caption_before.map_or(body.start, |(start, _)| start);
         let end = caption_after.map_or(body.end, |(_, end)| end);
         Self {
+            html_closer_row: None,
             body,
             columns,
             rows,
@@ -972,6 +978,12 @@ impl PreparedDashTable {
 
     pub(crate) fn has_caption(&self) -> bool {
         self.caption_before.is_some() || self.caption_after.is_some()
+    }
+
+    #[cfg(feature = "experimental-block-parser")]
+    pub(crate) fn with_html_closer_row(mut self, closer: Option<usize>) -> Self {
+        self.html_closer_row = closer;
+        self
     }
 
     pub(crate) fn emit(
@@ -1008,6 +1020,15 @@ impl PreparedDashTable {
                 emit_dash_separator(builder, window, *separator);
                 let rows_end = self.body.end - usize::from(*has_closer);
                 for i in (*separator + 1)..rows_end {
+                    if self.html_closer_row == Some(i) {
+                        builder.start_node(SyntaxKind::TABLE_ROW.into());
+                        super::html_blocks::emit_standalone_close_tag(builder, window.raw()[i]);
+                        for _ in &self.columns {
+                            emit_table_cell(builder, "", config);
+                        }
+                        builder.finish_node();
+                        continue;
+                    }
                     emit_table_row(
                         builder,
                         window,
@@ -1714,7 +1735,14 @@ pub(crate) fn prepare_pipe_table(
         return None;
     }
 
-    let alignments = try_parse_pipe_separator(window.line(separator_pos))?;
+    let separator = window.line(separator_pos);
+    let alignments = try_parse_pipe_separator(separator)?;
+    if config.dialect == Dialect::CommonMark
+        && super::lists::try_parse_list_marker(separator, config, super::lists::OpenListHint::None)
+            .is_some()
+    {
+        return None;
+    }
 
     let header_cells = parse_pipe_table_row(&header_text, config);
 

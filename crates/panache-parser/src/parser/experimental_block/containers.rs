@@ -154,6 +154,7 @@ pub(super) enum Event<'a> {
     VitePressLeaf(&'a str, usize, VitePressLeaf),
     AtxWithPrefix(&'a str, usize, &'a str),
     Rule(&'a str, &'a str),
+    Metadata(usize, usize, super::YamlContentOutcome),
     Setext(InlineContent<'a>, Vec<Prefix<'a>>, &'a str),
     HeldSetext(InlineContent<'a>, usize, ContainerPrefix),
     GridTable(usize, ContainerPrefix, PreparedGridTable, &'a str, &'a str),
@@ -777,16 +778,25 @@ fn plan_reference<'a>(
     })
 }
 
+pub(super) struct Scope {
+    pub(super) outer_div_indent: Option<usize>,
+    pub(super) html_closer_line: Option<usize>,
+}
+
 pub(super) fn plan<'a>(
     lines: &'a [&'a str],
     options: &ParserOptions,
     jupyter_lines: &RefCell<LookaheadCache>,
-    outer_div_indent: Option<usize>,
+    scope: Scope,
     html_probe: html::ContinuationProbe,
 ) -> Result<(usize, Vec<Event<'a>>), UnsupportedLine<'a>> {
     if lines.is_empty() {
         return Ok((0, Vec::new()));
     }
+    let outer_div_indent = scope.outer_div_indent;
+    let html_closer = scope
+        .html_closer_line
+        .filter(|&line| lines[line].starts_with("</"));
     let mut planner = Planner {
         options,
         math: ParagraphMath::default(),
@@ -837,6 +847,9 @@ pub(super) fn plan<'a>(
         }
         let lines = &lines[..planner.line_limit];
         let Some(&line) = lines.get(pos) else { break };
+        if html_closer == Some(pos) {
+            break;
+        }
         let after_held_math = planner.math.jupyter_end.is_some_and(|end| end + 1 == pos);
         if matches!(planner.math.display, Some(OpenDisplayMath::Jupyter))
             && !matches!(planner.frames.last(), Some(Frame::Definition { .. }))
@@ -1210,8 +1223,12 @@ pub(super) fn plan<'a>(
             && options.extensions.fenced_divs
             && remaining.trim_start_matches(' ').starts_with(':')
             && is_div_closing_fence(remaining)
-            && let Some(depth) = planner.frames[..matched].iter().rposition(|frame| {
-                matches!(frame, Frame::Div { indent, .. } if leading_indent(remaining).0 <= *indent)
+            && let Some(depth) = (0..planner.frames.len()).rfind(|&depth| {
+                matches!(planner.frames[depth], Frame::Div { indent, .. } if leading_indent(remaining).0 <= indent)
+                    && (depth < matched
+                        || depth == matched + 1
+                            && sibling.is_none()
+                            && matches!(planner.frames[matched], Frame::Quote(_)))
             })
         {
             let unstripped = restore_trailing_indent(line, remaining, &mut prefixes);
@@ -1457,28 +1474,29 @@ pub(super) fn plan<'a>(
                     continue;
                 }
             }
-            if !commonmark
-                && matches!(planner.frames.get(matched), Some(Frame::Quote(_)))
-                && ((matches!(planner.frames.get(matched + 1), Some(Frame::List { .. }))
-                    && planner.paragraph_kind == K::PLAIN
-                    && !planner.paragraph.is_empty())
-                    || (matched == 0
-                        && leading_indent(remaining).0 > 0
-                        && planner.frames.len() == 1
-                        && planner.paragraph.is_empty()))
-            {
+            if !commonmark && matches!(planner.frames[matched], Frame::Quote(_)) {
                 let first = remaining.trim_start_matches([' ', '\t']);
                 let (_, bytes) = leading_indent(remaining);
                 if let Some(fence) = try_parse_fence_open(first, options.dialect)
                     .filter(|fence| fence_enabled(fence, options))
+                    && (bytes > 0 || fence.fence_char == '~')
                 {
-                    let prefix =
-                        ContainerPrefix::from_scalars(1, 0, true, 0, false, options.dialect);
+                    let ops = container_ops(&planner.frames[..=matched]);
+                    let mut prefix = ContainerPrefix::from_ops(&ops, false);
+                    prefix.lazy_blockquote_gobble = true;
                     let end = lines[pos + 1..]
                         .iter()
-                        .take_while(|raw| !is_blank_line(raw))
+                        .take_while(|raw| {
+                            !is_blank_line(raw)
+                                && ContainerPrefix::strip_required_ops(raw, &ops[..ops.len() - 1])
+                                    .is_some()
+                        })
                         .position(|raw| is_closing_fence(prefix.strip(raw), &fence));
-                    if let Some(close) = end {
+                    if let Some(close) = end
+                        && (fence.fence_char != '~'
+                            || planner.paragraph.is_empty()
+                            || matches!(planner.frames.get(matched + 1), Some(Frame::List { .. })))
+                    {
                         planner.close_to(matched + 1);
                         planner.structural_prefixes(prefixes);
                         if bytes > 0 {
@@ -1498,7 +1516,25 @@ pub(super) fn plan<'a>(
                         pos = end;
                         continue;
                     }
+                    if !planner.paragraph.is_empty() {
+                        planner.push_text(remaining, prefixes);
+                        pos += 1;
+                        continue;
+                    }
                 }
+            }
+            if !commonmark
+                && matches!(planner.frames.get(matched), Some(Frame::Item { .. }))
+                && !planner.paragraph.is_empty()
+                && let Some(fence) = try_parse_fence_open(remaining, options.dialect)
+                && fence_enabled(&fence, options)
+                && !lines[pos + 1..]
+                    .iter()
+                    .any(|raw| is_closing_fence(raw, &fence))
+            {
+                planner.push_text(remaining, prefixes);
+                pos += 1;
+                continue;
             }
             if vitepress_flavor
                 && matches!(
@@ -1625,10 +1661,13 @@ pub(super) fn plan<'a>(
                 && matches!(unmatched, Some(Frame::Quote(_)))
                 && matches!(planner.events.last(), Some(Event::Atx(..)))
                 && let (columns, indent) = leading_indent(remaining)
-                && columns >= 4
+                && (columns >= 4
+                    || is_quote_prose(remaining, options) && (columns > 0 || matched > 0))
             {
                 planner.structural_prefixes(prefixes);
-                planner.events.push(Event::Whitespace(&remaining[..indent]));
+                if indent > 0 {
+                    planner.events.push(Event::Whitespace(&remaining[..indent]));
+                }
                 planner.push_text(&remaining[indent..], Vec::new());
                 pos += 1;
                 continue;
@@ -1846,6 +1885,29 @@ pub(super) fn plan<'a>(
             && definition_marker(remaining, lines, pos, &planner.frames, options).is_some()
         {
             planner.flush();
+        }
+
+        if !commonmark
+            && options.extensions.yaml_metadata_block
+            && super::is_metadata_open_delim(remaining)
+            && planner.paragraph.is_empty()
+            && matches!(planner.frames.last(), Some(Frame::Item { .. }))
+            && !planner
+                .frames
+                .iter()
+                .any(|frame| matches!(frame, Frame::Quote(_)))
+        {
+            let ops = container_ops(&planner.frames);
+            if let Some(close) = super::find_yaml_block_closing_pos(lines, pos, false, |i| {
+                ContainerPrefix::strip_required_ops(lines[i], &ops)
+            }) && let Some(outcome) = super::prepare_yaml_content(
+                &super::collect_yaml_content(lines, pos, close),
+                options.flavor,
+            ) {
+                planner.events.push(Event::Metadata(pos, close, outcome));
+                pos = close + 1;
+                continue;
+            }
         }
 
         let mut opened_item = false;
@@ -2067,6 +2129,16 @@ pub(super) fn plan<'a>(
                     .flatten()
             }) {
                 let tail = &remaining[bytes + next.marker_len + next.spaces_after_bytes..];
+                if !commonmark
+                    && matches!(planner.frames.last(), Some(Frame::Item { .. }))
+                    && list_columns > 0
+                    && leading_indent(line).0 < 4
+                    && try_parse_setext_heading(&["text\n", remaining], 0).is_some()
+                    && planner.paragraph.text().lines().count() == 1
+                    && !planner.paragraph.text().trim().is_empty()
+                {
+                    break;
+                }
                 if !planner.paragraph.is_empty()
                     && !commonmark
                     && matches!(planner.frames.last(), Some(Frame::Footnote))
@@ -2535,7 +2607,9 @@ pub(super) fn plan<'a>(
                 if let Some(block) = block {
                     let interrupted = !planner.paragraph.is_empty();
                     if interrupted {
-                        planner.paragraph_kind = K::PLAIN;
+                        if scope.html_closer_line != Some(pos) {
+                            planner.paragraph_kind = K::PLAIN;
+                        }
                         if !in_body && (!in_list || !owns_indent) {
                             planner.push_text("", std::mem::take(&mut prefixes));
                         }
@@ -2789,7 +2863,13 @@ pub(super) fn plan<'a>(
             } else {
                 ""
             };
-            StrippedLines::new(lines, pos, prefix).with_dispatch_tail(remaining, indent)
+            let blank_at_closer = planner
+                .frames
+                .iter()
+                .any(|frame| matches!(frame, Frame::Quote(_) | Frame::Footnote));
+            StrippedLines::new(lines, pos, prefix)
+                .with_dispatch_tail(remaining, indent)
+                .with_run_end(html_closer.map(|line| (line, blank_at_closer)))
         });
         let on_list_marker =
             opened_item && matches!(planner.frames.last(), Some(Frame::Item { .. }));
@@ -2812,13 +2892,8 @@ pub(super) fn plan<'a>(
                     || opened_item
                         && matches!(
                             planner.frames.as_slice(),
-                            [
-                                ..,
-                                Frame::Item { .. },
-                                Frame::Quote(_),
-                                Frame::List { .. },
-                                Frame::Item { .. }
-                            ]
+                            [outer @ .., Frame::Quote(_), Frame::List { .. }, Frame::Item { .. }]
+                                if outer.iter().any(|frame| matches!(frame, Frame::Item { .. }))
                         ))
                     && !definition_opener
                     && (remaining.contains('|')
@@ -2862,7 +2937,13 @@ pub(super) fn plan<'a>(
             && let Some(next) = lines.get(pos + 1)
         {
             let ops = container_ops(&planner.frames);
-            let prefix = ContainerPrefix::from_ops(&ops, opened_item);
+            let prefix = block_prefix(
+                &ops,
+                &planner.frames,
+                opened_item,
+                outer_div_indent,
+                options,
+            );
             let dispatch = prefix.strip_dispatch_line(line);
             if (dispatch == remaining
                 || (!opened_item && straddling_tab_prefix(remaining, dispatch)))
@@ -2871,6 +2952,7 @@ pub(super) fn plan<'a>(
                         .is_some_and(|tail| try_parse_pipe_separator(tail).is_some()))
             {
                 let in_list = ops.iter().any(|op| matches!(op, StripOp::ListAdvance(_)));
+                let in_quote = ops.contains(&StripOp::BlockQuoteMarker);
                 let mut end = pos + 1;
                 let mut separator_seen = false;
                 while let Some(raw) = lines.get(end) {
@@ -2898,11 +2980,17 @@ pub(super) fn plan<'a>(
                         }
                         break;
                     }
-                    let Some(tail) = tail else { break };
+                    let Some(tail) = tail.or_else(|| {
+                        (in_list
+                            && !in_quote
+                            && separator_seen
+                            && !prefix.list_start_ends_line(raw))
+                        .then(|| prefix.strip(raw))
+                    }) else {
+                        break;
+                    };
                     let separator = try_parse_pipe_separator(tail).is_some();
-                    if (in_list && marker(tail, options).is_some() && !separator)
-                        || (separator_seen && !tail.contains('|') && !is_table_caption_start(tail))
-                    {
+                    if separator_seen && !tail.contains('|') && !is_table_caption_start(tail) {
                         break;
                     }
                     separator_seen |= separator;
@@ -2999,6 +3087,7 @@ pub(super) fn plan<'a>(
                 }
             }
         } else if !commonmark
+            && !note_opener
             && options.extensions.fenced_divs
             && planner.paragraph.is_empty()
             && remaining.trim_start_matches(' ').starts_with(':')
@@ -3393,6 +3482,10 @@ pub(super) fn plan<'a>(
                         .then(|| prefix.strip(raw))
                 } else if quotes_first {
                     quote_tail(raw, quote_depth).and_then(|line| list_tail(line, column))
+                } else if !commonmark && quote_depth > 0 {
+                    list_tail(raw, column)
+                        .filter(|tail| !is_blank_line(tail))
+                        .map(|_| prefix.strip(raw))
                 } else {
                     list_tail(raw, column).and_then(|line| quote_tail(line, quote_depth))
                 };
@@ -3468,6 +3561,7 @@ pub(super) fn plan<'a>(
         } else if !note_opener
             && (!matches!(planner.frames.last(), Some(Frame::Definition { .. }))
                 || opened_body
+                || !options.extensions.blank_before_header
                 || matches!(planner.math.display, Some(OpenDisplayMath::Jupyter))
                 || leading_indent(line).0 < 4
                 || (pos > 0 && is_blank_line(lines[pos - 1])))
@@ -4157,6 +4251,16 @@ pub(super) fn emit(
                 graft_node(builder, &heading, &mut prefix);
             }
             Event::Rule(line, prefix) => emit_horizontal_rule_with_prefix(builder, line, prefix),
+            Event::Metadata(pos, close, outcome) => {
+                super::emit_yaml_block(
+                    lines,
+                    start + pos,
+                    start + close,
+                    builder,
+                    diagnostics,
+                    &outcome,
+                );
+            }
             Event::Setext(buffer, prefixes, underline) => {
                 builder.start_node(K::HEADING.into());
                 buffer.emit_setext_heading_text(builder, options);

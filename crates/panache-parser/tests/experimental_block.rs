@@ -37,6 +37,90 @@ fn check_fragment(input: &str, options: &ParserOptions) -> SyntaxNode {
 }
 
 #[test]
+fn pandoc_list_item_setext_precedes_an_empty_nested_marker() {
+    let options = ParserOptions::default();
+    check("- Heading\n  -\n", &options);
+    check("- Item\n-\n", &options);
+}
+
+#[test]
+fn pandoc_list_item_metadata_keeps_source_and_diagnostic_offsets() {
+    let options = ParserOptions::default();
+    for content in ["title: x", "title: ["] {
+        let input = format!("Before\n\n- item\n\n  ---\n  {content}\n  ---\n\n  after\n");
+        let tree = check(&input, &options);
+        let metadata = tree
+            .descendants()
+            .find(|node| node.kind() == K::YAML_METADATA);
+        assert_eq!(metadata.unwrap().parent().unwrap().kind(), K::LIST_ITEM);
+    }
+}
+
+#[test]
+fn pandoc_pipe_table_keeps_nested_and_lazy_markers_as_rows() {
+    let options = ParserOptions::default();
+    for input in [
+        "- x\n\n  a | b\n  ---|---\n  c | d\n  - e | f\n",
+        "10.  item\n\n     a | b\n     ---|---\n     c | d\n    - e | f\n",
+    ] {
+        check(input, &options);
+    }
+}
+
+#[test]
+fn pandoc_marker_shaped_delimiter_in_a_twice_quoted_list_item() {
+    let input = "- > > - a | b\n  > >   - | -\n";
+    let (tree, errors) =
+        experimental_block::try_parse_with_errors(input, &ParserOptions::default()).unwrap();
+    assert_eq!(tree.to_string(), input);
+    assert!(errors.is_empty());
+    let table = tree
+        .descendants()
+        .find(|node| node.kind() == K::PIPE_TABLE)
+        .unwrap();
+    assert_eq!(
+        table
+            .ancestors()
+            .filter(|node| node.kind() == K::BLOCK_QUOTE)
+            .count(),
+        2
+    );
+    assert!(table.text().to_string().ends_with("- | -\n"));
+}
+
+#[test]
+fn gfm_table_delimiter_does_not_preempt_a_nested_list_marker() {
+    check(
+        "- a | b\n  - | -\n",
+        &ParserOptions::for_flavor(Flavor::Gfm),
+    );
+}
+
+#[test]
+fn pandoc_list_item_html_closer_obeys_the_table_run_boundary() {
+    let input = "- <div>\n\n  col1  col2\n  ----- -----\n  a     b\n  </div>\n  after\n";
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let (tree, errors) = experimental_block::try_parse_with_errors(input, &options).unwrap();
+    assert_eq!(tree.to_string(), input);
+    assert!(errors.is_empty());
+    let table = tree
+        .descendants()
+        .find(|node| node.kind() == K::SIMPLE_TABLE)
+        .unwrap();
+    assert!(table.text().to_string().ends_with("  </div>\n  after\n"));
+
+    let input = format!("{input}- next\n");
+    let (tree, errors) = experimental_block::try_parse_with_errors(&input, &options).unwrap();
+    assert_eq!(tree.to_string(), input);
+    assert!(errors.is_empty());
+    assert!(
+        !tree
+            .descendants()
+            .any(|node| node.kind() == K::SIMPLE_TABLE)
+    );
+}
+
+#[test]
 fn caller_selects_dialect_independently_of_flavor() {
     let input = "---\ntitle: Example\n---\n\n```\nbody\n";
     for flavor in [

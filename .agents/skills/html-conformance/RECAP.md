@@ -354,40 +354,26 @@
 
 --------------------------------------------------------------------------------
 
-## Latest session — 2026-11-26 (experimental block planner)
+## Latest session — 2026-11-30 (planner workspace validation)
 
-Ported Pandoc HTML block dispatch to the planner for Quarto. The planner
-resolves interruption and container ownership before assembling the document
-CST. It shares HTML tag recognition and body parsing with the incumbent.
+Checked Pandoc list-item HTML boundaries with the planner behind the public
+parsing and incremental APIs in a temporary checkout.
 
-Pandoc 3.12 corpus coverage moved from **603/609 → 605/611**. HTML blocks
-moved from **300/306 → 302/308** and inline HTML stayed at **49/49**.
-Fixtures 0610 and 0611 pin sibling-list boundaries and comment trailing
-soft breaks inside a quoted item. The parser and formatter goldens for that
-comment confirm lossless prefixes and idempotency.
-
-- HTML continuation uses the same list-start boundary check as tables.
-  A tag inside a quoted item cannot consume the next item's matching close.
-- Comment and PI trailing prose use the dispatch line's stripped content.
-  Fusion inside a quote captures the full list and quote prefix and stops
-  when it no longer continues that quote.
-- A distant closer can turn an earlier paragraph with an invalid div
-  opener into raw HTML. The shared reparser declines when an edit can
-  change the pairing.
-
-The workspace passed 7,216 tests with default features and 7,324 with all
-features. The six existing HTML typography cases remain in the blocked list.
-
-Review follow-ups raised coverage to **611/617**, including **307/313** HTML
-blocks. Cases 0612–0617 cover comment tails, multiline bodies, quoted fences,
-and list sibling boundaries. Fusion follows a trailing block through its
-closer and leaves prefix-only EOF lines to the enclosing quote. The planner
-verifies grafted bytes and keeps lazy headings inside their containers.
-Task projection emits the checkbox before a structural HTML block. The
-incremental guard finds possible multiline openers before scanning a suffix.
+- A simple table at the item's own level can consume the closing tag as a
+  row and continue to collect rows. A contiguous sibling can end the run
+  without the blank line a headered simple table needs.
+- An aligned close ends a nested run. Quotes supply the blank required by a
+  simple table. Nested list items end without that blank.
+- A close indented past the list content column can stay inside a lazy quote
+  as a raw HTML block. Grafting keeps list indentation outside table cells
+  so the cells and separator are measured from the same column.
+- Keep the existing planner expectations for the quoted paragraph and
+  table inside a list-item div. The formatter regression checks preserve
+  HTML source at these boundaries.
 
 ## Earlier sessions (compact log)
 
+- 2026-11-26 — planner HTML dispatch and subparses — HTML blocks 300/306 → 307/313; inline 49/49 — cases 0610–0617 pin list boundaries, comment fusion, quoted fences, and multiline bodies.
 - 2026-10-23 — consumer review fixes — html 349/355 unchanged — reference label identity, empty divs, figure captions, and explicit-anchor navigation.
 - 2026-10-23 — raw HTML boundary and reference identity — preserved multiline raw attributes, source prefixes, and raw reference label spelling.
 - 2026-10-23 — raw HTML review fixes — html 349/355 unchanged; workspace 6829 → 6844 — EOF prefixes, multiline attribute fragments, and cross-block literal-state memos.

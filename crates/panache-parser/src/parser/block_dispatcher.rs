@@ -556,7 +556,7 @@ impl BlockParser for YamlMetadataParser {
 
         let closing_pos =
             find_yaml_block_closing_pos(lines, line_pos, ctx.at_document_start, |i| {
-                stripped.detect_at(i)
+                Some(stripped.detect_at(i))
             })?;
 
         let content = collect_yaml_content(lines, line_pos, closing_pos);

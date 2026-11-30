@@ -330,7 +330,7 @@ the results with the previous checkpoint to spot regressions.
   Markdown bodies, content after a closing tag, and the bounded probe for
   trailing lines. Preserve reference labels, source prefixes, and container
   boundaries. Trace these paths to verify they use the planner throughout.
-- [ ] Run the workspace suite in a temporary checkout with the planner behind
+- [x] Run the workspace suite in a temporary checkout with the planner behind
   the normal document and fragment APIs and the incremental reparser.
   Resolve the remaining regressions in table and quote boundaries, list-item
   metadata, and the Setext heading that changes the empty-list-item lint

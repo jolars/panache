@@ -775,14 +775,27 @@ pub(crate) struct HtmlBlockContext<'a> {
     pub config: &'a ParserOptions,
 }
 
+#[cfg(feature = "experimental-block-parser")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ListItemHtmlCloser {
+    pub line: usize,
+    pub supplies_blank: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum HtmlSubparse {
     LiftedBody,
+    #[cfg(feature = "experimental-block-parser")]
+    LiftedListItemBody(ListItemHtmlCloser),
     ClosingTagTail,
     TrailingProbe,
 }
 
-type HtmlSubparser<E> = fn(&str, &ParserOptions, HtmlSubparse) -> Result<SyntaxNode, E>;
+pub(crate) struct HtmlSubparser<E> {
+    pub parse: fn(&str, &ParserOptions, HtmlSubparse) -> Result<SyntaxNode, E>,
+    #[cfg(feature = "experimental-block-parser")]
+    pub list_item_closer_supplies_blank: Option<bool>,
+}
 
 struct HtmlBlockParse<'a, E> {
     block: &'a HtmlBlockContext<'a>,
@@ -796,7 +809,7 @@ impl<E> HtmlBlockParse<'_, E> {
         if options.refdef_labels.is_none() {
             options.to_mut().refdef_labels = Some(Default::default());
         }
-        (self.subparse)(source, &options, kind)
+        (self.subparse.parse)(source, &options, kind)
     }
 }
 
@@ -809,6 +822,8 @@ fn parse_incumbent_html(
     Ok(match kind {
         HtmlSubparse::TrailingProbe => parser.parse_html_trailing_probe(),
         HtmlSubparse::LiftedBody | HtmlSubparse::ClosingTagTail => parser.parse(),
+        #[cfg(feature = "experimental-block-parser")]
+        HtmlSubparse::LiftedListItemBody(_) => parser.parse(),
     })
 }
 
@@ -1388,7 +1403,11 @@ pub(crate) fn parse_html_block_with_wrapper(
         context,
         first_line_content,
         myst_directive_closer,
-        parse_incumbent_html,
+        HtmlSubparser {
+            parse: parse_incumbent_html,
+            #[cfg(feature = "experimental-block-parser")]
+            list_item_closer_supplies_blank: None,
+        },
     )
     .unwrap_or_else(|never| match never {})
 }
@@ -2108,6 +2127,36 @@ pub(crate) fn parse_html_block_with_subparser<E>(
                     split_close_marker_end(close_part, close_tag_name).unwrap_or(close_part.len());
                 let close_marker = &close_part[..close_marker_end];
                 let close_trailing = &close_part[close_marker_end..];
+
+                #[cfg(feature = "experimental-block-parser")]
+                if let Some(closer_supplies_blank) =
+                    context.subparse.list_item_closer_supplies_blank
+                    && prefix.ops().is_empty()
+                    && wrapper_kind == SyntaxKind::HTML_BLOCK_DIV
+                    && body_leading.is_empty()
+                    && close_trailing.is_empty()
+                {
+                    // The item's own blocks may consume the closer. Give
+                    // the body planner the actual line so it can decide.
+                    let mut source = pre_content.clone();
+                    source.extend(content_lines.iter().copied());
+                    let body_len = source.len();
+                    let closer = ListItemHtmlCloser {
+                        line: source.bytes().filter(|&byte| byte == b'\n').count(),
+                        supplies_blank: closer_supplies_blank,
+                    };
+                    source.extend(lines[current_pos..].iter().copied());
+                    let root = context.parse(&source, HtmlSubparse::LiftedListItemBody(closer))?;
+                    let mut consumed = usize::from(root.text_range().len()) - body_len;
+                    graft_document_children(builder, &root, policy, &mut None);
+                    while let Some(line) = lines.get(current_pos)
+                        && consumed >= line.len()
+                    {
+                        consumed -= line.len();
+                        current_pos += 1;
+                    }
+                    break;
+                }
 
                 if prefix.ops().is_empty() {
                     emit_html_block_body_lifted(
@@ -3499,6 +3548,22 @@ fn emit_attr_region(builder: &mut GreenNodeBuilder<'static>, region: &str) {
     if !attrs_text.is_empty() {
         emit_html_attrs_node(builder, attrs_text);
     }
+}
+
+pub(in crate::parser) fn emit_standalone_close_tag(
+    builder: &mut GreenNodeBuilder<'static>,
+    line: &str,
+) {
+    let tag = line.trim_start_matches([' ', '\t']);
+    builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
+    if tag.len() < line.len() {
+        builder.token(
+            SyntaxKind::WHITESPACE.into(),
+            &line[..line.len() - tag.len()],
+        );
+    }
+    emit_html_block_line(builder, tag, 0);
+    builder.finish_node();
 }
 
 fn emit_html_block_line(builder: &mut GreenNodeBuilder<'static>, line: &str, bq_depth: usize) {

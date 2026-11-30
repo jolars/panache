@@ -204,6 +204,26 @@ fn assert_block_planner_parity(case_name: &str, input: &str, output: &str, confi
 }
 
 #[test]
+#[cfg(feature = "experimental-block-parser")]
+fn planner_preserves_html_closers_at_list_item_table_and_quote_boundaries() {
+    use panache::format_with_tree;
+    use panache_parser::parser::experimental_block::try_parse_with_errors;
+
+    let config = Config::default();
+    for input in [
+        "- <div>\n\n  col1  col2\n  ----- -----\n  a     b\n  </div>\n",
+        "- <div>\n\n  col1  col2\n  ----- -----\n  a     b\n  </div>\n  after\n",
+        "- <div>\n\n  col1  col2\n  ----- -----\n  a     b\n  </div>\n- next\n",
+        "- <div>\n\n  - sub\n\n    A    B\n    --- ---\n    x    y\n  </div>\n",
+        "- <div>\n\n  > a\n   </div>\n",
+    ] {
+        let (tree, errors) = try_parse_with_errors(input, &config.parser_options()).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(format_with_tree(input, &tree, &config, None), input);
+    }
+}
+
+#[test]
 fn raw_html_preserves_prefix_only_final_lines() {
     let config = Config {
         flavor: Flavor::CommonMark,

@@ -24,7 +24,8 @@ pub(crate) fn try_parse_yaml_block(
     diags: &Diagnostics,
     flavor: Flavor,
 ) -> Option<usize> {
-    let closing_pos = find_yaml_block_closing_pos(lines, pos, at_document_start, |i| lines[i])?;
+    let closing_pos =
+        find_yaml_block_closing_pos(lines, pos, at_document_start, |i| Some(lines[i]))?;
     let content = collect_yaml_content(lines, pos, closing_pos);
     let outcome = prepare_yaml_content(&content, flavor)?;
     emit_yaml_block(lines, pos, closing_pos, builder, diags, &outcome)
@@ -164,18 +165,19 @@ fn is_metadata_close_delim(line: &str) -> bool {
 /// `strip` maps an ABSOLUTE line index to that line with its container
 /// prefix removed; delimiter recognition is anchored at column 0 of the
 /// stripped text, so a metadata block nested in a list item is measured
-/// against the item's content column, not the document's.
+/// against the item's content column, not the document's. Returning
+/// `None` from `strip` ends the scan at the container boundary.
 pub(crate) fn find_yaml_block_closing_pos<'a>(
     lines: &[&'a str],
     pos: usize,
     at_document_start: bool,
-    strip: impl Fn(usize) -> &'a str,
+    strip: impl Fn(usize) -> Option<&'a str>,
 ) -> Option<usize> {
     if pos >= lines.len() {
         return None;
     }
 
-    if !is_metadata_open_delim(strip(pos)) {
+    if !is_metadata_open_delim(strip(pos)?) {
         return None;
     }
 
@@ -195,7 +197,9 @@ pub(crate) fn find_yaml_block_closing_pos<'a>(
         return None;
     }
 
-    (pos + 1..lines.len()).find(|&i| is_metadata_close_delim(strip(i)))
+    (pos + 1..lines.len())
+        .map_while(|i| strip(i).map(|line| (i, line)))
+        .find_map(|(i, line)| is_metadata_close_delim(line).then_some(i))
 }
 
 pub(crate) fn emit_yaml_block(
@@ -416,7 +420,7 @@ mod tests {
     #[test]
     fn test_find_yaml_block_closing_pos() {
         let lines = vec!["---", "title: Test", "---", "Content"];
-        let result = find_yaml_block_closing_pos(&lines, 0, true, |i| lines[i]);
+        let result = find_yaml_block_closing_pos(&lines, 0, true, |i| Some(lines[i]));
         assert_eq!(result, Some(2));
     }
 

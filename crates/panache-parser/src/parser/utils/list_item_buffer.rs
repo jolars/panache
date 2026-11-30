@@ -5,7 +5,8 @@
 
 use crate::options::{Dialect, ParserOptions};
 use crate::parser::blocks::container_prefix::{
-    ContainerPrefix, ContainerPrefixLine, ContainerPrefixState, emit_grafted_token,
+    ContainerPrefix, ContainerPrefixLine, ContainerPrefixState, emit_grafted_prefix,
+    emit_grafted_token,
 };
 use crate::parser::blocks::figures::paragraph_is_standalone_image;
 use crate::parser::blocks::headings::{emit_atx_heading, try_parse_atx_heading};
@@ -895,7 +896,7 @@ pub(crate) fn emit_html_block_lift_from_stripped(
         builder,
         &inner_root,
         TextSize::of(parse_text),
-        prefix_lines,
+        ContainerPrefixState::new(prefix_lines),
         use_paragraph,
         allow_unclosed_div,
     )
@@ -905,7 +906,7 @@ pub(crate) fn graft_html_block_lift(
     builder: &mut GreenNodeBuilder<'static>,
     inner_root: &SyntaxNode,
     source_len: TextSize,
-    prefix_lines: Vec<ContainerPrefixLine>,
+    mut prefix_state: Option<ContainerPrefixState>,
     use_paragraph: bool,
     allow_unclosed_div: bool,
 ) -> bool {
@@ -949,7 +950,6 @@ pub(crate) fn graft_html_block_lift(
         }
     }
 
-    let mut prefix_state = ContainerPrefixState::new(prefix_lines);
     graft_node(builder, first, &mut prefix_state);
     for block in trailing {
         if !use_paragraph && block.kind() == SyntaxKind::PARAGRAPH {
@@ -1125,6 +1125,19 @@ pub(crate) fn graft_node(
     prefix: &mut Option<ContainerPrefixState>,
 ) {
     builder.start_node(node.kind().into());
+    if let Some(state) = prefix.as_mut()
+        && state.keep_dash_table_prefixes
+        && matches!(
+            node.kind(),
+            SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_ROW
+        )
+        && node
+            .parent()
+            .is_some_and(|parent| parent.kind() == SyntaxKind::SIMPLE_TABLE)
+    {
+        // Keep container indent separate from the cells' alignment ranges.
+        emit_grafted_prefix(builder, state);
+    }
     for child in node.children_with_tokens() {
         match child {
             rowan::NodeOrToken::Node(n) => graft_node(builder, &n, prefix),

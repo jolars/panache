@@ -1351,3 +1351,33 @@ The planner's line-start edit p95 rose from 9.90 to 10.60 µs in the paired
 run. It was 11.20 µs in the preceding checkpoint. On `pandoc_manual.md`, the
 planner's line-start edit p95 went from 1,427.8 to 1,397.5 µs. The timed edits
 used cached reference labels.
+
+### Planner-routed workspace checkpoint
+
+The release `compare_block_parsers` reran the 136-workload matrix on logical
+CPU 4 of the AMD Ryzen 9 7900 with Rust 1.98.1. It used the same inputs and
+resolved options as the pre-cutover run. All 136 inputs passed full-parse
+preflight and reached timing. The same 93 inputs passed the edit-chain
+preflight with matching reparse strategies, replaced bytes, and fragment
+bytes. The other 43 inputs had too few blank lines for the line-start edit.
+
+Each cell gives the median across workloads of their median and p95 latencies,
+in microseconds.
+
+  | Operation              | Workloads | Previous incumbent | Previous planner | Incumbent     | Planner       |
+  | ---                    | ---:      | ---:               | ---:             | ---:          | ---:          |
+  | Full parse             |       136 |        8.20 / 8.50 |      5.50 / 5.90 | 11.20 / 12.30 |   8.25 / 9.30 |
+  | Line-start edit        |        93 |      13.70 / 14.30 |     9.40 / 10.60 | 20.00 / 20.90 | 12.00 / 14.30 |
+  | Typing edit            |        93 |        6.80 / 7.40 |      5.40 / 5.60 |   7.30 / 9.20 |   6.20 / 6.70 |
+  | Whole-file replacement |        93 |        1.80 / 1.90 |      0.90 / 1.00 |   2.80 / 3.20 |   1.50 / 1.60 |
+
+The previous columns come from the independent parser options checkpoint.
+Both engines recorded higher absolute latencies than in that run. The
+planner's full-parse and edit medians were within 0.30 µs of the earlier
+pre-cutover run. On `large_authoring.qmd`, its line-start median moved from
+214.4 to 211.0 µs and its p95 rose from 227.7 to 265.9 µs.
+
+The workspace suite passed 7,428 tests with the planner routed through the
+document and fragment APIs and the shared incremental reparser in a temporary
+checkout. That run used the reviewed planner expectations for three parser
+snapshots and the nested-list formatter fixture for issue 246.

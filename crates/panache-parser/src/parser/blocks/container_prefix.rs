@@ -1367,6 +1367,7 @@ pub(crate) struct StrippedLines<'a, 'p> {
     dispatch: usize,
     dispatch_override: Option<(&'a str, &'a str)>,
     strict_continuation: bool,
+    run_end: Option<(usize, bool)>,
     html_trailing_probe: bool,
     prefix: &'p ContainerPrefix,
     hugo_lookahead: Option<&'p std::cell::RefCell<super::hugo::LookaheadCache>>,
@@ -1383,6 +1384,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
             prefix,
             dispatch_override: None,
             strict_continuation: false,
+            run_end: None,
             html_trailing_probe: false,
             hugo_lookahead: None,
             jupyter_lookahead: None,
@@ -1405,6 +1407,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
             prefix,
             dispatch_override: None,
             strict_continuation: false,
+            run_end: None,
             html_trailing_probe: false,
             hugo_lookahead: None,
             jupyter_lookahead: None,
@@ -1434,6 +1437,19 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
 
     pub(crate) fn requires_continuation_prefix(&self) -> bool {
         self.strict_continuation
+    }
+
+    /// Bound a scan at a line owned by the enclosing block.
+    #[cfg(feature = "experimental-block-parser")]
+    pub(crate) fn with_run_end(mut self, run_end: Option<(usize, bool)>) -> Self {
+        self.run_end = run_end;
+        self
+    }
+
+    pub(crate) fn run_end_at(&self, line: usize) -> Option<bool> {
+        self.run_end
+            .filter(|&(end, _)| end == line)
+            .map(|(_, supplies_blank)| supplies_blank)
     }
 
     pub(crate) fn dispatch_override(&self) -> Option<(&'a str, &'a str)> {
@@ -1933,6 +1949,7 @@ pub(crate) struct ContainerPrefixState {
     pub prefixes: Vec<ContainerPrefixLine>,
     pub line_idx: usize,
     pub at_line_start: bool,
+    pub keep_dash_table_prefixes: bool,
 }
 
 impl ContainerPrefixState {
@@ -1947,8 +1964,21 @@ impl ContainerPrefixState {
                 prefixes,
                 line_idx: 0,
                 at_line_start: true,
+                keep_dash_table_prefixes: false,
             })
         }
+    }
+}
+
+pub(crate) fn emit_grafted_prefix(
+    builder: &mut GreenNodeBuilder<'static>,
+    state: &mut ContainerPrefixState,
+) {
+    if state.at_line_start {
+        if let Some(line_prefix) = state.prefixes.get(state.line_idx) {
+            emit_container_prefix_tokens(builder, line_prefix);
+        }
+        state.at_line_start = false;
     }
 }
 
@@ -2088,12 +2118,7 @@ pub(crate) fn emit_grafted_token(
         // Math uses MATH_NEWLINE, and opaque inline tokens can contain more
         // than one physical line. Restore prefixes by source line boundaries.
         for line in text.split_inclusive('\n') {
-            if state.at_line_start {
-                if let Some(line_prefix) = state.prefixes.get(state.line_idx) {
-                    emit_container_prefix_tokens(builder, line_prefix);
-                }
-                state.at_line_start = false;
-            }
+            emit_grafted_prefix(builder, state);
             builder.token(kind.into(), line);
             if line.ends_with('\n') {
                 state.line_idx += 1;

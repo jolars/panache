@@ -34,8 +34,8 @@ use super::blocks::headings::{
 };
 use super::blocks::horizontal_rules::{emit_horizontal_rule, try_parse_horizontal_rule};
 use super::blocks::html_blocks::{
-    HtmlBlockContext, HtmlBlockType, PreparedCommonMarkHtml, SoftbreakFusion, is_closing_marker,
-    prepare_commonmark_html_block, try_parse_html_block_start,
+    HtmlBlockContext, HtmlBlockType, ListItemHtmlCloser, PreparedCommonMarkHtml, SoftbreakFusion,
+    is_closing_marker, prepare_commonmark_html_block, try_parse_html_block_start,
 };
 use super::blocks::hugo::{self, PreparedShortcode};
 use super::blocks::indented_code::{
@@ -97,6 +97,7 @@ enum Block<'a> {
     IndentedCode(Range<usize>),
     Html(PreparedCommonMarkHtml<'a>),
     PandocHtml(html::PreparedHtml),
+    HtmlClose(usize),
     Code(Range<usize>, FenceInfo, bool),
     Metadata(usize, usize, YamlContentOutcome),
     TomlMetadata(Range<usize>),
@@ -231,6 +232,7 @@ fn plan<'a>(
     options: &ParserOptions,
     origin: ParseOrigin,
     html_probe: html::ContinuationProbe,
+    list_item_html_closer: Option<ListItemHtmlCloser>,
     jupyter_lines: &RefCell<super::blocks::jupyter::LookaheadCache>,
 ) -> Result<Vec<Block<'a>>, Unsupported> {
     let prefix = ContainerPrefix::from_ops(&[], false);
@@ -241,6 +243,10 @@ fn plan<'a>(
     let mut jupyter_math = None::<JupyterMathLookahead>;
     let mut pos = 0;
     let commonmark = options.dialect == Dialect::CommonMark;
+    let html_closer_line = list_item_html_closer.map(|closer| closer.line);
+    let table_run_end = list_item_html_closer
+        .filter(|closer| !closer.supplies_blank)
+        .map(|closer| (closer.line, false));
     while let Some(&line) = lines.get(pos) {
         let paragraph = matches!(blocks.last(), Some(Block::Paragraph(..)));
         let fresh = !paragraph;
@@ -290,6 +296,10 @@ fn plan<'a>(
             false
         };
 
+        if html_closer_line == Some(pos) {
+            blocks.push(Block::HtmlClose(pos));
+            break;
+        }
         if jupyter_continuation
             || math.holds(line, options)
                 && !(matches!(blocks.last(), Some(Block::Paragraph(range, _)) if commonmark || range.len() == 1)
@@ -317,7 +327,8 @@ fn plan<'a>(
         } else if options.extensions.yaml_metadata_block
             && is_metadata_open_delim(line)
             && (at_start || (!commonmark && fresh))
-            && let Some(close) = find_yaml_block_closing_pos(lines, pos, at_start, |i| lines[i])
+            && let Some(close) =
+                find_yaml_block_closing_pos(lines, pos, at_start, |i| Some(lines[i]))
             && let Some(outcome) =
                 prepare_yaml_content(&collect_yaml_content(lines, pos, close), options.flavor)
         {
@@ -348,7 +359,10 @@ fn plan<'a>(
                 options,
                 html_probe,
                 jupyter_lines,
-                divs.last().copied(),
+                containers::Scope {
+                    outer_div_indent: divs.last().copied(),
+                    html_closer_line,
+                },
                 &mut blocks,
             )?;
             continue;
@@ -551,7 +565,7 @@ fn plan<'a>(
             && options.extensions.multiline_tables
             && dash_candidate()
             && let Some(table) = prepare_dash_table_at(
-                &StrippedLines::new(lines, pos, table_prefix),
+                &StrippedLines::new(lines, pos, table_prefix).with_run_end(table_run_end),
                 options,
                 DashTableKind::Multiline,
             )
@@ -584,12 +598,15 @@ fn plan<'a>(
             && options.extensions.simple_tables
             && dash_candidate()
             && let Some(table) = prepare_dash_table_at(
-                &StrippedLines::new(lines, pos, table_prefix),
+                &StrippedLines::new(lines, pos, table_prefix).with_run_end(table_run_end),
                 options,
                 DashTableKind::Simple,
             )
         {
             let consumed = table.lines_consumed;
+            let table = table.with_html_closer_row(
+                html_closer_line.filter(|&closer| (pos..pos + consumed).contains(&closer)),
+            );
             blocks.push(Block::DashTable(pos, table));
             pos += consumed;
             continue;
@@ -646,7 +663,10 @@ fn plan<'a>(
                 options,
                 html_probe,
                 jupyter_lines,
-                divs.last().copied(),
+                containers::Scope {
+                    outer_div_indent: divs.last().copied(),
+                    html_closer_line,
+                },
                 &mut blocks,
             )?;
             continue;
@@ -668,7 +688,10 @@ fn plan<'a>(
                 options,
                 html_probe,
                 jupyter_lines,
-                divs.last().copied(),
+                containers::Scope {
+                    outer_div_indent: divs.last().copied(),
+                    html_closer_line,
+                },
                 &mut blocks,
             )?;
             continue;
@@ -734,7 +757,10 @@ fn plan<'a>(
                 options,
                 html_probe,
                 jupyter_lines,
-                divs.last().copied(),
+                containers::Scope {
+                    outer_div_indent: divs.last().copied(),
+                    html_closer_line,
+                },
                 &mut blocks,
             )?;
             continue;
@@ -774,14 +800,17 @@ fn plan_containers<'a>(
     options: &ParserOptions,
     html_probe: html::ContinuationProbe,
     jupyter_lines: &RefCell<super::blocks::jupyter::LookaheadCache>,
-    outer_div_indent: Option<usize>,
+    mut scope: containers::Scope,
     blocks: &mut Vec<Block<'a>>,
 ) -> Result<(), Unsupported> {
+    scope.html_closer_line = scope
+        .html_closer_line
+        .and_then(|line| line.checked_sub(*pos));
     let (consumed, events) = containers::plan(
         &lines[*pos..],
         options,
         jupyter_lines,
-        outer_div_indent,
+        scope,
         html_probe.at(*pos),
     )
     .map_err(|(unhandled, construct)| Unsupported {
@@ -803,6 +832,7 @@ pub fn try_parse_with_errors(
         options,
         ParseOrigin::Document,
         html::ContinuationProbe::Anywhere,
+        None,
     )
 }
 
@@ -819,6 +849,7 @@ pub fn try_parse_fragment_with_errors(
         options,
         ParseOrigin::Fragment,
         html::ContinuationProbe::Anywhere,
+        None,
     )
 }
 
@@ -827,6 +858,7 @@ fn parse_at(
     options: &ParserOptions,
     origin: ParseOrigin,
     html_probe: html::ContinuationProbe,
+    list_item_html_closer: Option<ListItemHtmlCloser>,
 ) -> Result<(SyntaxNode, Vec<SyntaxError>), Unsupported> {
     let collect_refdefs = origin == ParseOrigin::Document && options.refdef_labels.is_none();
     let mut options = Cow::Borrowed(options);
@@ -835,7 +867,15 @@ fn parse_at(
     }
     let lines = split_lines_inclusive(input);
     let jupyter_lines = RefCell::default();
-    let blocks = plan(input, &lines, &options, origin, html_probe, &jupyter_lines)?;
+    let blocks = plan(
+        input,
+        &lines,
+        &options,
+        origin,
+        html_probe,
+        list_item_html_closer,
+        &jupyter_lines,
+    )?;
     // The scan can miss definitions after list markers. Complete only the
     // parser's own map so callers keep control of reference resolution.
     if collect_refdefs && options.dialect == Dialect::CommonMark {
@@ -918,6 +958,9 @@ fn parse_at(
             }
             Block::Html(block) => block.emit(&mut builder),
             Block::PandocHtml(block) => block.emit(&mut builder),
+            Block::HtmlClose(pos) => {
+                super::blocks::html_blocks::emit_standalone_close_tag(&mut builder, lines[pos]);
+            }
             Block::Code(range, fence, closed) => {
                 let window = StrippedLines::new(&lines[..range.end], range.start, &prefix);
                 if options.extensions.tex_math_gfm && is_gfm_math_fence(&fence) {
@@ -1054,7 +1097,14 @@ fn parse_fragment(
     options: &ParserOptions,
     origin: ParseOrigin,
 ) -> Option<(SyntaxNode, Vec<SyntaxError>)> {
-    parse_at(text, options, origin, html::ContinuationProbe::Anywhere).ok()
+    parse_at(
+        text,
+        options,
+        origin,
+        html::ContinuationProbe::Anywhere,
+        None,
+    )
+    .ok()
 }
 
 /// Compare fragment work outside timed benchmark samples. The count includes

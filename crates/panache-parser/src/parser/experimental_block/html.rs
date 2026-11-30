@@ -3,9 +3,11 @@
 use rowan::GreenNodeBuilder;
 
 use super::super::block_dispatcher::html_block_cannot_interrupt;
-use super::super::blocks::container_prefix::ContainerPrefixLine;
+use super::super::blocks::container_prefix::{ContainerPrefixLine, ContainerPrefixState};
 pub(super) use super::super::blocks::html_blocks::pandoc_html_block_start_is_valid as valid_start;
-use super::super::blocks::html_blocks::{HtmlSubparse, parse_html_block_with_subparser};
+use super::super::blocks::html_blocks::{
+    HtmlSubparse, HtmlSubparser, parse_html_block_with_subparser,
+};
 use super::super::blocks::tables::LineView;
 use super::super::utils::helpers::is_blank_line;
 use super::super::utils::list_item_buffer::graft_html_block_lift;
@@ -45,9 +47,22 @@ fn parse_markdown(
 ) -> Result<SyntaxNode, Unsupported> {
     let probe = match kind {
         HtmlSubparse::TrailingProbe => ContinuationProbe::FirstLine,
-        HtmlSubparse::LiftedBody | HtmlSubparse::ClosingTagTail => ContinuationProbe::Anywhere,
+        HtmlSubparse::LiftedBody
+        | HtmlSubparse::LiftedListItemBody(_)
+        | HtmlSubparse::ClosingTagTail => ContinuationProbe::Anywhere,
     };
-    super::parse_at(source, options, super::ParseOrigin::Document, probe).map(|(root, _)| root)
+    let list_item_html_closer = match kind {
+        HtmlSubparse::LiftedListItemBody(closer) => Some(closer),
+        _ => None,
+    };
+    super::parse_at(
+        source,
+        options,
+        super::ParseOrigin::Document,
+        probe,
+        list_item_html_closer,
+    )
+    .map(|(root, _)| root)
 }
 
 pub(super) struct PreparedHtml {
@@ -100,6 +115,17 @@ pub(super) fn prepare(
     fusion: SoftbreakFusion,
     first_line_content: Option<&str>,
 ) -> Result<Option<PreparedHtml>, Unsupported> {
+    prepare_with_closer(window, kind, options, fusion, first_line_content, None)
+}
+
+fn prepare_with_closer(
+    window: StrippedLines<'_, '_>,
+    kind: HtmlBlockType,
+    options: &ParserOptions,
+    fusion: SoftbreakFusion,
+    first_line_content: Option<&str>,
+    list_item_closer_supplies_blank: Option<bool>,
+) -> Result<Option<PreparedHtml>, Unsupported> {
     let pos = window.pos();
     let lines = window.raw();
     let prefix = window.prefix();
@@ -129,7 +155,10 @@ pub(super) fn prepare(
         },
         first_line_content,
         None,
-        parse_markdown,
+        HtmlSubparser {
+            parse: parse_markdown,
+            list_item_closer_supplies_blank,
+        },
     )?;
     builder.finish_node();
     Ok((end > pos).then(|| PreparedHtml {
@@ -208,7 +237,7 @@ pub(super) fn prepare_body(
     if let Some(blank_start) = blank_start {
         content.truncate(blank_start);
     }
-    let Some(inner) = prepare(
+    let Some(inner) = prepare_with_closer(
         StrippedLines::new(&content, 0, &ContainerPrefix::default()),
         kind,
         options,
@@ -223,6 +252,7 @@ pub(super) fn prepare_body(
             })
         },
         None,
+        (mode == BodyHtml::ListItem).then_some(!ended_at_boundary),
     )?
     else {
         return Ok(None);
@@ -264,13 +294,24 @@ pub(super) fn prepare_body(
         }
         prefixes.push(captured);
     }
+    let mut prefix_state = ContainerPrefixState::new(prefixes);
+    if let Some(state) = prefix_state.as_mut() {
+        state.keep_dash_table_prefixes = mode == BodyHtml::ListItem;
+    }
+    let list_item_div_ends_at_closer = mode == BodyHtml::ListItem
+        && matches!(
+            try_parse_html_block_start(content[inner.end - 1].trim_start(), false),
+            Some(HtmlBlockType::BlockTag { is_closing: true, tag_name, .. }) if tag_name == "div"
+        );
     let ok = graft_html_block_lift(
         &mut builder,
         &root,
         rowan::TextSize::of(normalized_source.as_str()),
-        prefixes,
+        prefix_state,
         use_paragraph || mode == BodyHtml::FootnoteStart,
-        mode == BodyHtml::Indented || (mode == BodyHtml::ListItem && !ended_at_boundary),
+        mode == BodyHtml::Indented
+            || (mode == BodyHtml::ListItem && !ended_at_boundary)
+            || list_item_div_ends_at_closer,
     );
     builder.finish_node();
     if !ok {
