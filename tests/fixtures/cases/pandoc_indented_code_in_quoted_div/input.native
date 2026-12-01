@@ -1,0 +1,6 @@
+[ BlockQuote
+    [ Div
+        ( "" , [ "note" ] , [] )
+        [ CodeBlock ( "" , [] , [] ) "code\nmore" ]
+    ]
+]

@@ -1,0 +1,11 @@
+[ BulletList
+    [ [ BulletList
+          [ [ Plain [ Str "prose" ]
+            , RawBlock
+                (Format "tex")
+                "\\begin{verbatim}\nbody\n lazy\n    indented\n\\end{verbatim}"
+            ]
+          ]
+      ]
+    ]
+]

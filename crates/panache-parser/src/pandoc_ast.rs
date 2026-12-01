@@ -21,9 +21,9 @@ use std::collections::{HashMap, HashSet};
 use crate::SyntaxNode;
 use crate::parser::utils::attributes::decode_html_attr_entities;
 use crate::syntax::{
-    AstNode, ExampleListMarker, LinkDest, List, ListItem, SyntaxKind, SyntaxToken,
-    code_span_payload, separator_column_segments, separator_marker_tokens,
-    text_without_line_prefixes,
+    AstNode, ExampleListMarker, LinkDest, List, ListItem, SyntaxKind, SyntaxToken, TexBlock,
+    code_span_payload, quote_tab_indent, separator_column_segments, separator_marker_tokens,
+    source_column, text_without_line_prefixes,
 };
 use rowan::NodeOrToken;
 use serde_json::{Value, json};
@@ -48,6 +48,7 @@ struct RefsCtx {
     /// explicit `{#id}`. Off for `commonmark` and `myst`, where pandoc leaves
     /// every heading with an empty id.
     auto_identifiers: bool,
+    four_space_rule: bool,
     refs: HashMap<String, (String, String)>,
     heading_ids: HashSet<String>,
     /// Heading text-range start → final disambiguated id. Lets
@@ -203,6 +204,7 @@ fn build_refs_ctx(tree: &SyntaxNode, options: &crate::ParserOptions) -> RefsCtx 
         None,
         options.extensions.auto_identifiers,
         options.effective_pandoc_compat(),
+        options.extensions.four_space_rule,
     )
 }
 
@@ -211,10 +213,12 @@ fn build_refs_ctx_inherited(
     parent: Option<&RefsCtx>,
     auto_identifiers: bool,
     pandoc_compat: crate::PandocCompat,
+    four_space_rule: bool,
 ) -> RefsCtx {
     let mut ctx = RefsCtx {
         auto_identifiers,
         pandoc_compat,
+        four_space_rule,
         ..RefsCtx::default()
     };
     collect_cite_note_nums(tree, &mut ctx);
@@ -223,6 +227,7 @@ fn build_refs_ctx_inherited(
     REFS_CTX.with(|c| {
         let mut borrowed = c.borrow_mut();
         borrowed.pandoc_compat = ctx.pandoc_compat;
+        borrowed.four_space_rule = four_space_rule;
         borrowed.cite_note_num_by_offset = ctx.cite_note_num_by_offset.clone();
         borrowed.example_label_to_num = ctx.example_label_to_num.clone();
         borrowed.example_list_start_by_offset = ctx.example_list_start_by_offset.clone();
@@ -488,7 +493,12 @@ fn code_block_with_extra_strip(node: &SyntaxNode, extra: usize) -> Block {
 /// own tokens — which is why callers take the larger of this and the host
 /// indent they already know about, rather than summing.
 fn pre_fence_indent_columns(node: &SyntaxNode) -> usize {
-    let mut cols = 0usize;
+    let mut cols = node
+        .first_token()
+        .and_then(|token| token.prev_token())
+        .filter(|token| token.text() == "\t")
+        .and_then(|token| quote_tab_indent(&token))
+        .unwrap_or(0);
     for el in node.children_with_tokens() {
         match el {
             NodeOrToken::Token(t)
@@ -1139,9 +1149,14 @@ fn code_content_text(node: &SyntaxNode, drop_indent: bool) -> String {
         .filter(|c| c.kind() == SyntaxKind::CODE_CONTENT)
     {
         let elements: Vec<crate::syntax::SyntaxElement> = content.children_with_tokens().collect();
-        let mut col = 0usize;
+        // The first indented line's quote marker is outside CODE_CONTENT.
+        // Start tab expansion at the whitespace token's actual source column.
+        let first_indent = content
+            .first_token()
+            .filter(|token| token.kind() == SyntaxKind::WHITESPACE && token.text().contains('\t'));
+        let mut col = first_indent.as_ref().map_or(0, source_column);
         let mut in_prefix = true;
-        let mut saw_bq = false;
+        let mut saw_bq = first_indent.as_ref().and_then(quote_tab_indent).is_some();
         for (i, el) in elements.iter().enumerate() {
             let Some(token) = el.as_token() else {
                 let text = el.as_node().expect("element is a node").text().to_string();
@@ -1164,7 +1179,7 @@ fn code_content_text(node: &SyntaxNode, drop_indent: bool) -> String {
                 continue;
             }
             if is_marker_piece(el) {
-                saw_bq = true;
+                saw_bq = token.text().ends_with('>');
                 continue;
             }
             match token.kind() {
@@ -1184,7 +1199,11 @@ fn code_content_text(node: &SyntaxNode, drop_indent: bool) -> String {
                 }
                 _ => {
                     in_prefix = false;
-                    out.push_str(&expanded);
+                    if saw_bq && token.text().starts_with('\t') {
+                        out.push_str(&expanded[1..]);
+                    } else {
+                        out.push_str(&expanded);
+                    }
                 }
             }
         }
@@ -1914,7 +1933,11 @@ fn parse_pandoc_blocks(text: &str) -> Vec<Block> {
         return Vec::new();
     }
     let mut options = pandoc_flavor_options();
-    options.pandoc_compat = REFS_CTX.with(|c| c.borrow().pandoc_compat);
+    REFS_CTX.with(|c| {
+        let parent = c.borrow();
+        options.pandoc_compat = parent.pandoc_compat;
+        options.extensions.four_space_rule = parent.four_space_rule;
+    });
     let doc = crate::parse(text, Some(options));
     let outer = REFS_CTX.with(|c| std::mem::take(&mut *c.borrow_mut()));
     let inner_ctx = build_refs_ctx_inherited(
@@ -1922,6 +1945,7 @@ fn parse_pandoc_blocks(text: &str) -> Vec<Block> {
         Some(&outer),
         outer.auto_identifiers,
         outer.pandoc_compat,
+        outer.four_space_rule,
     );
     REFS_CTX.with(|c| *c.borrow_mut() = inner_ctx);
     let mut out = Vec::new();
@@ -1933,7 +1957,11 @@ fn parse_pandoc_blocks(text: &str) -> Vec<Block> {
 }
 
 fn tex_block(node: &SyntaxNode) -> Block {
-    let mut content = crate::syntax::text_without_line_prefixes(node).replace("\r\n", "\n");
+    let four_space_rule = REFS_CTX.with(|c| c.borrow().four_space_rule);
+    let mut content = TexBlock::cast(node.clone())
+        .expect("TeX block")
+        .content(four_space_rule)
+        .replace("\r\n", "\n");
     while content.ends_with('\n') {
         content.pop();
     }
@@ -1953,10 +1981,24 @@ fn fenced_div(node: &SyntaxNode) -> Block {
             }
         })
         .unwrap_or_default();
+    let list_indent = node
+        .ancestors()
+        .skip(1)
+        .find(|ancestor| ancestor.kind() != SyntaxKind::FENCED_DIV)
+        .filter(|parent| ListItem::can_cast(parent.kind()))
+        .map(|item| list_item_content_offset(&item));
     let mut blocks = Vec::new();
     for child in node.children() {
         match child.kind() {
             SyntaxKind::DIV_FENCE_OPEN | SyntaxKind::DIV_FENCE_CLOSE => {}
+            SyntaxKind::CODE_BLOCK
+                if list_indent.is_some()
+                    && !child
+                        .children()
+                        .any(|node| node.kind() == SyntaxKind::CODE_FENCE_OPEN) =>
+            {
+                blocks.push(code_block_with_extra_strip(&child, list_indent.unwrap()));
+            }
             _ => collect_block(&child, &mut blocks),
         }
     }
@@ -3990,7 +4032,9 @@ fn inline_from_node(node: &SyntaxNode) -> Inline {
         SyntaxKind::LATEX_COMMAND => latex_command_inline(node),
         SyntaxKind::BRACKETED_SPAN => bracketed_span_inline(node),
         SyntaxKind::INLINE_HTML_SPAN => inline_html_span_inline(node),
-        SyntaxKind::INLINE_HTML => Inline::Raw("html".to_string(), node.text().to_string()),
+        SyntaxKind::INLINE_HTML => {
+            Inline::Raw("html".to_string(), text_without_line_prefixes(node))
+        }
         SyntaxKind::FOOTNOTE_REFERENCE => footnote_reference_inline(node),
         SyntaxKind::INLINE_FOOTNOTE => inline_footnote_inline(node),
         other => Inline::Unsupported(format!("{other:?}")),

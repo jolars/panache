@@ -266,8 +266,14 @@ macro_rules! golden_test_cases {
 // 2. Add the directory name to this list
 golden_test_cases!(
     pandoc_raw_html_in_list_div,
+    pandoc_verbatim_in_list_div,
+    pandoc_verbatim_after_nested_list_prose,
+    pandoc_quoted_tab_code,
+    pandoc_indented_code_in_quoted_div,
     commonmark_empty_nested_list_at_eof,
     commonmark_fence_after_list_reference,
+    commonmark_unclosed_fence_after_list_quote,
+    commonmark_unclosed_fence_on_list_marker,
     commonmark_html_comment_after_list_tab,
     commonmark_list_item_reference_definition,
     commonmark_quoted_reference_definition,
@@ -1130,6 +1136,16 @@ fn reviewed_container_blocks_preserve_meaning_when_formatted() {
 #[test]
 fn reviewed_nested_blocks_format_idempotently() {
     for (flavor, input, expected) in [
+        (
+            Flavor::CommonMark,
+            "- > - # Heading\n  >     ```\n  >     code\n",
+            Some("- > - # Heading\n  >\n  >     ```\n  >     code\n"),
+        ),
+        (
+            Flavor::CommonMark,
+            "- # Heading\n\t```\n\tcode\n",
+            Some("- # Heading\n\n  ```\n   code\n"),
+        ),
         (
             Flavor::Pandoc,
             "- Top\n\n    > a | b\n    > --|--\n",

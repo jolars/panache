@@ -197,8 +197,9 @@ impl Formatter {
                     }
                 }
                 SyntaxKind::CODE_BLOCK => {
-                    let leading_indent = (!super::code_blocks::preserve_vitepress_fence(child))
-                        .then(|| Self::code_block_leading_indent(child));
+                    let leading_indent =
+                        (!super::code_blocks::is_unclosed_fenced_code_block(child))
+                            .then(|| Self::code_block_leading_indent(child));
                     let code_output = self.render_to_buffer(child, indent, 0);
 
                     self.append_blockquote_prefixed_block(

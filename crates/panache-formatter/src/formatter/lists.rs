@@ -1122,9 +1122,9 @@ impl Formatter {
             }
             let block_start = self.output.len();
             if leading_block.kind() == SyntaxKind::CODE_BLOCK
-                && super::code_blocks::preserve_vitepress_fence(leading_block)
+                && super::code_blocks::is_unclosed_fenced_code_block(leading_block)
             {
-                self.format_container_code_block(leading_block, "", hanging, true, None, true);
+                self.format_container_code_block(leading_block, "", hanging, false, None, false);
             } else if leading_block.kind() == SyntaxKind::CODE_BLOCK {
                 let raw = self.format_code_block_to_string(leading_block);
                 let raw = raw.strip_suffix('\n').unwrap_or(&raw);

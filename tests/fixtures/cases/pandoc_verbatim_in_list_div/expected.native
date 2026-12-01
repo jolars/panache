@@ -1,0 +1,11 @@
+[ BulletList
+    [ [ Para [ Str "item" ]
+      , Div
+          ( "" , [ "note" ] , [] )
+          [ RawBlock
+              (Format "tex")
+              "\\begin{verbatim}\nbody\n lazy\n  tabbed\n  indented\n\\end{verbatim}"
+          ]
+      ]
+    ]
+]

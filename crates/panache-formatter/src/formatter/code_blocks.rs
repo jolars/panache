@@ -1,7 +1,8 @@
 use crate::config::{Config, Flavor};
 use crate::syntax::{
     AstNode, CellOptionResolution, CodeBlock, MystDirective, Paragraph, SyntaxKind, SyntaxNode,
-    YamlMetadata, YamlNode, parse_yaml_document, text_without_line_prefixes,
+    YamlMetadata, YamlNode, parse_yaml_document, quote_tab_indent, source_column,
+    text_without_line_prefixes,
 };
 use panache_parser::parser::blocks::code_blocks::{CodeBlockType, InfoString};
 use rowan::NodeOrToken;
@@ -105,11 +106,25 @@ pub(super) fn format_code_block(
     output: &mut String,
 ) {
     if is_unclosed_fenced_code_block(node) {
-        if in_vitepress_container(node) {
-            output.push_str(&text_without_line_prefixes(node));
-        } else {
-            output.push_str(&node.text().to_string());
+        if config.dialect() == panache_parser::Dialect::CommonMark
+            && config.flavor != Flavor::VitePress
+            && let Some(open) = node
+                .children()
+                .find(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN)
+        {
+            let indent = node
+                .text()
+                .slice(..open.text_range().start() - node.text_range().start())
+                .to_string();
+            if commonmark_tabbed_fence_indent(node, &indent).is_some() {
+                // Removing the container's tab also removes the columns
+                // it lent to the fence. Recover the payload before reindenting.
+                output.push_str(&text_without_line_prefixes(&open));
+                output.push_str(&extract_code_block_parts(node, config.flavor).2);
+                return;
+            }
         }
+        output.push_str(&text_without_line_prefixes(node));
         return;
     }
 
@@ -197,17 +212,7 @@ pub(super) fn format_code_block(
     output.push('\n');
 }
 
-// An outer colon fence can end a nested code block before its own closer.
-pub(super) fn preserve_vitepress_fence(node: &SyntaxNode) -> bool {
-    is_unclosed_fenced_code_block(node) && in_vitepress_container(node)
-}
-
-fn in_vitepress_container(node: &SyntaxNode) -> bool {
-    node.ancestors()
-        .any(|ancestor| ancestor.kind() == SyntaxKind::VITEPRESS_CONTAINER)
-}
-
-fn is_unclosed_fenced_code_block(node: &SyntaxNode) -> bool {
+pub(super) fn is_unclosed_fenced_code_block(node: &SyntaxNode) -> bool {
     let has_open = node
         .children()
         .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN);
@@ -352,31 +357,6 @@ fn commonmark_tabbed_fence_indent(node: &SyntaxNode, indent: &str) -> Option<(us
     None
 }
 
-fn source_column(token: &crate::syntax::SyntaxToken) -> usize {
-    let mut parts = Vec::new();
-    let mut previous = token.prev_token();
-    while let Some(token) = previous {
-        let text = token.text();
-        if let Some((_, tail)) = text.rsplit_once('\n') {
-            parts.push(tail.to_owned());
-            break;
-        }
-        parts.push(text.to_owned());
-        previous = token.prev_token();
-    }
-    parts
-        .iter()
-        .rev()
-        .flat_map(|part| part.chars())
-        .fold(0, |column, ch| {
-            if ch == '\t' {
-                column + 4 - column % 4
-            } else {
-                column + 1
-            }
-        })
-}
-
 fn extract_code_block_parts(
     node: &SyntaxNode,
     flavor: Flavor,
@@ -390,6 +370,15 @@ fn extract_code_block_parts(
     let mut tabbed_fence_start = None;
     let commonmark =
         panache_parser::Dialect::for_flavor(flavor) == panache_parser::Dialect::CommonMark;
+    let opening_quote_tab = if commonmark {
+        None
+    } else {
+        node.first_token()
+            .and_then(|token| token.prev_token())
+            .filter(|token| token.text() == "\t")
+            .and_then(|token| quote_tab_indent(&token))
+    };
+    let pandoc_quote = !commonmark && crate::syntax::BlockQuote::contains_node(node);
     // VitePress emits whole list and quote prefixes as LINE_PREFIX.
     // Only the code block's own indentation can dedent its payload.
     let vitepress = flavor == Flavor::VitePress;
@@ -412,7 +401,8 @@ fn extract_code_block_parts(
             NodeOrToken::Node(n) => match n.kind() {
                 SyntaxKind::CODE_FENCE_OPEN => {
                     has_fence = true;
-                    fence_indent_cols = indent_columns(&fence_indent);
+                    fence_indent_cols =
+                        indent_columns(&fence_indent) + opening_quote_tab.unwrap_or(0);
                     if commonmark
                         && let Some((start, columns)) =
                             commonmark_tabbed_fence_indent(node, &fence_indent)
@@ -449,15 +439,22 @@ fn extract_code_block_parts(
                                 SyntaxKind::LINE_PREFIX
                                     if at_line_start && !t.text().trim().is_empty() =>
                                 {
-                                    if commonmark {
-                                        line_indent.clear();
-                                    }
-                                    saw_blockquote_marker = true;
+                                    line_indent.clear();
+                                    saw_blockquote_marker = t.text().ends_with('>');
                                 }
                                 SyntaxKind::WHITESPACE | SyntaxKind::LINE_PREFIX
                                     if at_line_start =>
                                 {
                                     if drop_container_indent {
+                                        saw_blockquote_marker = false;
+                                    } else if pandoc_quote && !has_fence && t.text().contains('\t')
+                                    {
+                                        let columns =
+                                            indent_columns_from(t.text(), source_column(&t))
+                                                .saturating_sub(usize::from(
+                                                    quote_tab_indent(&t).is_some(),
+                                                ));
+                                        line_indent.push_str(&" ".repeat(columns));
                                         saw_blockquote_marker = false;
                                     } else if saw_blockquote_marker {
                                         let ws = t.text();
@@ -472,12 +469,20 @@ fn extract_code_block_parts(
                                     }
                                 }
                                 SyntaxKind::TEXT => {
-                                    saw_blockquote_marker = false;
                                     if at_line_start && t.text().is_empty() {
                                         continue;
                                     }
                                     let mut text = t.text();
                                     if at_line_start {
+                                        if has_fence && pandoc_quote && text.starts_with('\t') {
+                                            let columns =
+                                                indent_columns_from(text, source_column(&t))
+                                                    .saturating_sub(usize::from(
+                                                        saw_blockquote_marker,
+                                                    ));
+                                            line_indent.push_str(&" ".repeat(columns));
+                                            text = text.trim_start_matches([' ', '\t']);
+                                        }
                                         if let Some(start) = tabbed_fence_start
                                             && line_indent.contains('\t')
                                         {
@@ -495,6 +500,7 @@ fn extract_code_block_parts(
                                         line_indent.clear();
                                         at_line_start = false;
                                     }
+                                    saw_blockquote_marker = false;
                                     line_content.push_str(text);
                                 }
                                 SyntaxKind::NEWLINE => {

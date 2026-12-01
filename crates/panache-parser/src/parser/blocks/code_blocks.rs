@@ -733,6 +733,14 @@ pub(crate) fn commonmark_quote_fence_padding<'a>(raw: &str, tail: &'a str) -> &'
     tail
 }
 
+pub(crate) fn pandoc_quote_tab_padding<'a>(raw: &str, tail: &'a str) -> Option<&'a str> {
+    let prefix = &raw[..raw.len() - tail.len()];
+    (tail.starts_with('\t')
+        && prefix.ends_with('>')
+        && super::vitepress_containers::frame_indent(tail, prefix).0 < 4)
+        .then(|| &tail[1..])
+}
+
 /// Check if a line is a valid closing fence for the given fence info.
 pub(crate) fn is_closing_fence(content: &str, fence: &FenceInfo) -> bool {
     let trimmed = strip_leading_spaces(content);
@@ -1129,18 +1137,22 @@ fn emit_fence_content_prefix<'a>(
     builder: &mut GreenNodeBuilder<'static>,
     window: &StrippedLines<'a, '_>,
     pos: usize,
-    tab_quote_padding: bool,
+    tab_quote_dialect: Option<crate::options::Dialect>,
 ) -> &'a str {
     let tail = window.emit_prefix_at(builder, pos);
-    if tab_quote_padding {
-        let content = commonmark_quote_fence_padding(window.raw()[pos], tail);
-        if content.len() != tail.len() {
-            builder.token(SyntaxKind::LINE_PREFIX.into(), &tail[..1]);
+    let content = match tab_quote_dialect {
+        Some(crate::options::Dialect::CommonMark) => {
+            commonmark_quote_fence_padding(window.raw()[pos], tail)
         }
-        content
-    } else {
-        tail
+        Some(crate::options::Dialect::Pandoc) => {
+            pandoc_quote_tab_padding(window.raw()[pos], tail).unwrap_or(tail)
+        }
+        None => tail,
+    };
+    if content.len() != tail.len() {
+        builder.token(SyntaxKind::LINE_PREFIX.into(), &tail[..1]);
     }
+    content
 }
 
 pub(crate) fn emit_planned_fenced_code_block(
@@ -1199,7 +1211,9 @@ pub(crate) fn emit_planned_fenced_code_block(
     }
     builder.finish_node(); // CodeFenceOpen
 
-    let tab_quote_padding = options.dialect == crate::options::Dialect::CommonMark && bq_depth > 0;
+    let tab_quote_dialect = (bq_depth > 0).then_some(options.dialect);
+    let content_quote_dialect =
+        tab_quote_dialect.filter(|&dialect| dialect == crate::options::Dialect::CommonMark);
     let current_pos = lines.len();
     let content_lines = &lines[start_pos + 1..current_pos - usize::from(found_closing)];
 
@@ -1275,8 +1289,12 @@ pub(crate) fn emit_planned_fenced_code_block(
         }
 
         for k in line_idx..content_lines.len() {
-            let after_indent =
-                emit_fence_content_prefix(builder, window, start_pos + 1 + k, tab_quote_padding);
+            let after_indent = emit_fence_content_prefix(
+                builder,
+                window,
+                start_pos + 1 + k,
+                content_quote_dialect,
+            );
             let (line_without_newline, newline_str) = strip_newline(after_indent);
 
             if !line_without_newline.is_empty() {
@@ -1292,7 +1310,7 @@ pub(crate) fn emit_planned_fenced_code_block(
 
     if found_closing {
         let closing_stripped =
-            emit_fence_content_prefix(builder, window, current_pos - 1, tab_quote_padding);
+            emit_fence_content_prefix(builder, window, current_pos - 1, tab_quote_dialect);
         let (closing_without_newline, newline_str) = strip_newline(closing_stripped);
         let closing_trimmed_start = strip_leading_spaces(closing_without_newline);
         let leading_ws_len = closing_without_newline.len() - closing_trimmed_start.len();
@@ -1361,8 +1379,9 @@ pub(crate) fn emit_planned_fenced_math_block(
 
     // Keep contiguous math text together, but emit each container prefix
     // between the text of the preceding line and the text it prefixes.
-    let tab_quote_padding =
-        dialect == crate::options::Dialect::CommonMark && window.prefix().bq_depth() > 0;
+    let tab_quote_dialect = (window.prefix().bq_depth() > 0).then_some(dialect);
+    let content_quote_dialect =
+        tab_quote_dialect.filter(|&dialect| dialect == crate::options::Dialect::CommonMark);
     let mut content = String::new();
     for pos in window.pos() + 1..end - usize::from(found_closing) {
         if window.peek_prefix_at(pos).len() != window.raw()[pos].len() && !content.is_empty() {
@@ -1373,7 +1392,7 @@ pub(crate) fn emit_planned_fenced_math_block(
             builder,
             window,
             pos,
-            tab_quote_padding,
+            content_quote_dialect,
         ));
     }
     if !content.is_empty() {
@@ -1382,7 +1401,7 @@ pub(crate) fn emit_planned_fenced_math_block(
 
     if found_closing {
         let closing_stripped =
-            emit_fence_content_prefix(builder, window, end - 1, tab_quote_padding);
+            emit_fence_content_prefix(builder, window, end - 1, tab_quote_dialect);
         let (closing_without_newline, newline_str) = strip_newline(closing_stripped);
         let closing_trimmed_start = strip_leading_spaces(closing_without_newline);
         let leading_ws_len = closing_without_newline.len() - closing_trimmed_start.len();

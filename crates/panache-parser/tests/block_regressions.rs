@@ -4294,3 +4294,253 @@ fn nested_html_keeps_container_prefixes_out_of_the_payload() {
         );
     }
 }
+
+#[test]
+fn pandoc_quoted_code_keeps_tab_bytes() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for input in [
+        ">\t```python\n> 1\n> ```\n",
+        "> Prose.\n>\n>\t```python\n> 1\n> ```\n",
+        ">\t```python\n>\t  1\n>\t```\n",
+        ">\t    code\n>\t    more\n",
+        ">\t   code\n",
+        "  >\t    code\n  >\t    more\n",
+    ] {
+        let tree = check(input, &options);
+        assert!(tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+    }
+    let tree = check("> Prose.\n>\t```python\n> 1\n> ```\n", &options);
+    assert!(!tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+}
+
+#[test]
+fn pandoc_indented_code_stays_inside_fenced_divs() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for input in [
+        "> ::: {.note}\n>\n>     code\n>     more\n> :::\n",
+        "> - ::: {.note}\n>\n>       code\n>   :::\n",
+        "- item\n\n  ::: {.note}\n\n      code\n  :::\n",
+    ] {
+        let tree = check(input, &options);
+        let div = tree
+            .descendants()
+            .find(|node| node.kind() == K::FENCED_DIV)
+            .unwrap();
+        assert!(div.children().any(|child| child.kind() == K::CODE_BLOCK));
+    }
+}
+
+#[test]
+fn pandoc_tab_indented_underline_after_atx_is_code() {
+    let tree = check("# Heading\n\t---\n", &ParserOptions::default());
+    let blocks: Vec<_> = tree.children().map(|node| node.kind()).collect();
+    assert_eq!(blocks, [K::HEADING, K::CODE_BLOCK]);
+}
+
+#[test]
+fn pandoc_setext_precedes_other_blocks_at_the_start_of_a_div() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for input in [
+        "::: {.note}\n| A\n---\n:::\n",
+        "::: {.note}\n<!-- comment -->\n---\n:::\n",
+        "> ::: {.note}\n> | A\n> ---\n> :::\n",
+        "::: {.note}\n# A\n---\n:::\n",
+    ] {
+        let tree = check(input, &options);
+        let div = tree
+            .descendants()
+            .find(|node| node.kind() == K::FENCED_DIV)
+            .unwrap();
+        let heading = div
+            .children()
+            .find(|node| node.kind() == K::HEADING)
+            .unwrap();
+        assert!(heading.text().to_string().ends_with("---\n"), "{tree:#?}");
+    }
+}
+
+#[test]
+fn pandoc_blocks_follow_a_marked_blank_in_the_quote() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for input in ["> - a\n>\n- b\n", "> - a\n>\n    - b\n"] {
+        let tree = check(input, &options);
+        let quote = tree.first_child().unwrap();
+        let list = quote
+            .children()
+            .find(|child| child.kind() == K::LIST)
+            .unwrap();
+        assert_eq!(
+            list.children()
+                .filter(|child| child.kind() == K::LIST_ITEM)
+                .count(),
+            2
+        );
+        assert!(list.children().any(|child| child.kind() == K::BLANK_LINE));
+    }
+
+    for (input, kind) in [
+        (">\n# Heading\n", K::HEADING),
+        ("> a\n>\n***\n", K::HORIZONTAL_RULE),
+    ] {
+        let tree = check(input, &options);
+        let quote = tree.first_child().unwrap();
+        assert!(
+            quote.children().any(|child| child.kind() == kind),
+            "{tree:#?}"
+        );
+    }
+
+    for input in ["> a\n>\n\n# Heading\n", "> a\n>\n```\ncode\n```\n"] {
+        let tree = check(input, &options);
+        assert_eq!(
+            tree.children()
+                .filter(|child| child.kind() != K::BLANK_LINE)
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn commonmark_straddling_list_tabs_leave_room_for_block_markers() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for (input, kind) in [
+        ("1. # Heading\n\t> quote\n", K::BLOCK_QUOTE),
+        ("- - # Heading\n\t> quote\n", K::BLOCK_QUOTE),
+        ("> - # Heading\n> \t> quote\n", K::BLOCK_QUOTE),
+        ("- > a\n\t---\n", K::HORIZONTAL_RULE),
+    ] {
+        let tree = check(input, &options);
+        assert!(
+            tree.descendants().any(|node| node.kind() == kind
+                && node
+                    .parent()
+                    .is_some_and(|parent| parent.kind() == K::LIST_ITEM)),
+            "{tree:#?}"
+        );
+    }
+}
+
+#[test]
+fn commonmark_indented_text_can_continue_a_reference_definition_paragraph() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for input in ["[r]: /url\n    body\n", "- > [r]: /url\n  >     body\n"] {
+        let tree = check(input, &options);
+        assert!(
+            tree.descendants()
+                .any(|node| node.kind() == K::REFERENCE_DEFINITION)
+        );
+        assert!(tree.descendants().any(|node| node.kind() == K::PARAGRAPH));
+        assert!(!tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+    }
+    let tree = check("- > [r]: /url\n  >\n  >     body\n", &options);
+    assert!(tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+}
+
+#[test]
+fn commonmark_fence_retains_all_marker_bytes_in_a_quoted_sublist() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("- > - # Heading\n  >     ```\n  >     code\n", &options);
+    assert!(
+        tree.descendants()
+            .any(|node| node.kind() == K::CODE_FENCE_OPEN)
+    );
+}
+
+#[test]
+fn pandoc_comments_stay_inline_after_task_checkboxes() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for input in [
+        "- [x] <!-- note --> text\n",
+        "- [x] <!-- note\n  - still\n  --> text\n",
+    ] {
+        let tree = check(input, &options);
+        let item = tree
+            .descendants()
+            .find(|node| node.kind() == K::LIST_ITEM)
+            .unwrap();
+        let contents: Vec<_> = item.children().collect();
+        assert_eq!(contents.len(), 1, "{tree:#?}");
+        assert!(
+            contents[0]
+                .children()
+                .any(|node| node.kind() == K::INLINE_HTML),
+            "{tree:#?}"
+        );
+    }
+    let tree = check("- [x] <!--\n  one\n\n  # two\n", &options);
+    let item = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST_ITEM)
+        .unwrap();
+    assert!(item.children().any(|node| node.kind() == K::HEADING));
+}
+
+#[test]
+fn pandoc_unclosed_comment_can_form_a_setext_heading() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("<!--\n---\n\n# Heading\n", &options);
+    assert_eq!(
+        tree.children()
+            .filter(|node| node.kind() == K::HEADING)
+            .count(),
+        2
+    );
+    let tree = check("<!--\n---\n\n--> suffix\n", &options);
+    assert_eq!(tree.first_child().unwrap().kind(), K::HTML_BLOCK_RAW);
+    let tree = check(
+        "> <!--\n> ---\n>\n> <!--\n> ---\n\n> <!--\n> ---\n> -->\n",
+        &options,
+    );
+    assert_eq!(
+        tree.descendants()
+            .filter(|node| node.kind() == K::HEADING)
+            .count(),
+        2
+    );
+    assert!(
+        tree.descendants()
+            .any(|node| node.kind() == K::HTML_BLOCK_RAW)
+    );
+}
+
+#[test]
+fn pandoc_quoted_sublists_respect_the_start_number_restriction() {
+    let mut options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for input in ["- > - 2. b\n", "- > 2. b\n"] {
+        let tree = check(input, &options);
+        assert_eq!(
+            tree.descendants()
+                .filter(|node| node.kind() == K::LIST)
+                .count(),
+            input.matches("- ").count(),
+            "{tree:#?}"
+        );
+    }
+    let tree = check("> 2. b\n", &options);
+    assert!(tree.descendants().any(|node| node.kind() == K::LIST));
+    options.pandoc_compat = panache_parser::PandocCompat::V3_9;
+    let tree = check("- > - 2. b\n", &options);
+    assert_eq!(
+        tree.descendants()
+            .filter(|node| node.kind() == K::LIST)
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn pandoc_lifted_html_keeps_a_prefix_only_last_line() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for input in [
+        "term\n: - item\n<div>\n ",
+        "term\n: - item\n<div>\n  text\n ",
+    ] {
+        let tree = check(input, &options);
+        let div = tree
+            .descendants()
+            .find(|node| node.kind() == K::HTML_BLOCK_DIV)
+            .unwrap();
+        assert_eq!(div.last_token().unwrap().text(), " ");
+    }
+}

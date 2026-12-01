@@ -368,6 +368,10 @@ impl Formatter {
         indent_blank_content_lines: bool,
     ) {
         let formatted = self.format_code_block_to_string(node);
+        if code_blocks::is_unclosed_fenced_code_block(node) {
+            self.append_indented_literal(&formatted, first_line_prefix, continuation_indent);
+            return;
+        }
 
         let mut lines = formatted.lines();
         if let Some(first_line) = lines.next() {
@@ -414,6 +418,27 @@ impl Formatter {
         self.output.push('\n');
     }
 
+    /// Add container indentation to literal lines while preserving their
+    /// whitespace, including whitespace-only payload lines.
+    pub(super) fn append_indented_literal(
+        &mut self,
+        text: &str,
+        first_prefix: &str,
+        continuation_indent: usize,
+    ) {
+        let continuation = " ".repeat(continuation_indent);
+        for (index, line) in text.split_inclusive('\n').enumerate() {
+            if !matches!(line, "\n" | "\r\n") {
+                self.output.push_str(if index == 0 {
+                    first_prefix
+                } else {
+                    &continuation
+                });
+            }
+            self.output.push_str(line);
+        }
+    }
+
     /// Format a code block that is a continuation of a definition or list item.
     /// Adds indentation prefix to each line of the fenced code block.
     pub(super) fn format_indented_code_block(&mut self, node: &SyntaxNode, indent: usize) {
@@ -448,7 +473,7 @@ impl Formatter {
             indent,
             false,
             strip_content_columns,
-            code_blocks::preserve_vitepress_fence(node),
+            false,
         );
 
         if !self.output.ends_with('\n') {
@@ -470,9 +495,9 @@ impl Formatter {
             return 0;
         };
         match parent.kind() {
-            SyntaxKind::MYST_DIRECTIVE | SyntaxKind::VITEPRESS_CONTAINER => {
-                self.container_content_offset(&parent)
-            }
+            SyntaxKind::FENCED_DIV
+            | SyntaxKind::MYST_DIRECTIVE
+            | SyntaxKind::VITEPRESS_CONTAINER => self.container_content_offset(&parent),
             SyntaxKind::DEFINITION => {
                 self.marker_content_offset(&parent, SyntaxKind::DEFINITION_MARKER)
             }

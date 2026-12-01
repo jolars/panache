@@ -82,7 +82,7 @@ const INLINE_STRIP_OPS: usize = 8;
 /// semantics for adjacent nested lists). FootnoteDefinition and
 /// Definition each push one `ContentIndent`. BlockQuote pushes one
 /// `BlockQuoteMarker`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ContainerPrefix {
     ops: SmallVec<[StripOp; INLINE_STRIP_OPS]>,
     /// True iff the line at dispatch position (`lines[start_pos]`) is

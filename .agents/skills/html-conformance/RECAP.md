@@ -39,8 +39,9 @@
   TEXT`); use source-byte slices (`&rest[..4]`), never literals, for
   case-insensitive prefix matches.
   Raw HTML fragment boundaries must keep each attribute range whole. Flush
-  `MarkerInjectingSink` at EOF; prefix-only final lines need formatter emission
-  even after their container prefixes are stripped.
+  `MarkerInjectingSink` at EOF. After grafting a lifted HTML body, emit any
+  pending container prefix. A prefix-only final line can have no inner token
+  to trigger emission. The formatter also needs to account for prefix-only lines.
 - **Same-line `<div>foo</div>` is ONE `HTML_BLOCK_TAG`** — close lives
   in a TEXT child; scan to first **unquoted** `>` (naive
   `strip_suffix('>')` grabs the close's). Quote-aware scanners thread

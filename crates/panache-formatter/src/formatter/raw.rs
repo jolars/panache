@@ -1,7 +1,8 @@
 use crate::directives::extract_directive_from_node;
 use crate::formatter::Formatter;
 use crate::syntax::{
-    AstNode, MystDirective, SyntaxKind, SyntaxNode, TomlMetadata, text_without_line_prefixes,
+    AstNode, MystDirective, SyntaxKind, SyntaxNode, TexBlock, TomlMetadata,
+    text_without_line_prefixes,
 };
 use rowan::NodeOrToken;
 
@@ -122,11 +123,9 @@ impl Formatter {
 
     pub(super) fn format_tex_block(&mut self, node: &SyntaxNode, indent: usize) {
         log::trace!("Formatting TeX block");
-        let mut text = text_without_line_prefixes(node);
-        if node
-            .parent()
-            .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
-        {
+        let block = TexBlock::cast(node.clone()).expect("TeX block");
+        let text = block.content(self.config.parser_extensions.four_space_rule);
+        if block.list_item().is_some() {
             if node
                 .prev_sibling()
                 .is_some_and(|prev| prev.kind() == SyntaxKind::LINE_BLOCK)
@@ -134,15 +133,10 @@ impl Formatter {
             {
                 self.output.push('\n');
             }
-            if node
-                .first_token()
-                .is_some_and(|token| token.kind() == SyntaxKind::LINE_PREFIX)
-                && let Some(indented) = reindent_lines(&text, 0, indent, false)
-            {
-                text = indented;
-            }
+            self.append_indented_literal(&text, &" ".repeat(indent), indent);
+        } else {
+            self.output.push_str(&text);
         }
-        self.output.push_str(&text);
         if !self.output.ends_with('\n') {
             self.output.push('\n');
         }

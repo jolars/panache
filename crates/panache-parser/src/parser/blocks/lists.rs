@@ -222,7 +222,7 @@ fn single_char_roman_shadowed_by_alpha(
 /// container-prefix line-run terminator) can capture them up front.
 /// Never reconstruct a synthetic `ParserOptions` for this: a future
 /// config read inside marker detection would silently see defaults.
-#[derive(Copy, Clone, Debug, Default)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ListMarkerDetect {
     pub(crate) fancy_lists: bool,
     pub(crate) example_lists: bool,

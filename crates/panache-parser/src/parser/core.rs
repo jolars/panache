@@ -4,7 +4,13 @@ mod containers;
 pub(super) mod html;
 mod inline;
 
-use std::{borrow::Cow, cell::RefCell, collections::HashSet, ops::Range, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::{LazyCell, RefCell},
+    collections::HashSet,
+    ops::Range,
+    sync::Arc,
+};
 
 use rowan::GreenNodeBuilder;
 
@@ -29,7 +35,7 @@ use super::blocks::headings::{
 use super::blocks::horizontal_rules::{emit_horizontal_rule, try_parse_horizontal_rule};
 use super::blocks::html_blocks::{
     HtmlBlockContext, HtmlBlockType, ListItemHtmlCloser, PreparedCommonMarkHtml, SoftbreakFusion,
-    is_closing_marker, prepare_commonmark_html_block, try_parse_html_block_start,
+    prepare_commonmark_html_block, try_parse_html_block_start,
 };
 use super::blocks::hugo::{self, PreparedShortcode};
 use super::blocks::indented_code::{
@@ -200,23 +206,37 @@ fn is_quote_prose(text: &str, options: &ParserOptions, paragraph_open: bool) -> 
 }
 
 // These lines can start either a block or a Setext heading in Pandoc.
-fn pandoc_setext_block_candidate(line: &str, options: &ParserOptions) -> bool {
+fn pandoc_setext_block_candidate(
+    line: &str,
+    options: &ParserOptions,
+    has_later_html_close: impl FnOnce(&str) -> bool,
+) -> bool {
     let (columns, indent) = leading_indent(line);
     if columns >= 4 {
         return false;
     }
     match line.as_bytes().get(indent) {
-        Some(b'<') if options.extensions.raw_html => try_parse_html_block_start(line, false)
-            .is_some_and(|kind| {
-                matches!(
-                    kind,
-                    HtmlBlockType::Comment | HtmlBlockType::ProcessingInstruction
-                ) && is_closing_marker(line, &kind)
-            }),
+        Some(b'<') if options.extensions.raw_html => {
+            let closer = match try_parse_html_block_start(line, false) {
+                Some(HtmlBlockType::Comment) => "-->",
+                Some(HtmlBlockType::ProcessingInstruction) => ">",
+                _ => return false,
+            };
+            // A complete multiline tag owns its interior, including any
+            // line that looks like an underline.
+            line.contains(closer) || !has_later_html_close(closer)
+        }
         Some(b'\\') if options.extensions.raw_tex => raw_blocks::can_start_raw_command(line),
         Some(b'|') if options.extensions.line_blocks => try_parse_line_block_start(line).is_some(),
         _ => false,
     }
+}
+
+fn root_setext_heading(lines: &[&str], pos: usize) -> bool {
+    lines
+        .get(pos + 1)
+        .is_some_and(|line| leading_indent(line).0 < 4)
+        && try_parse_setext_heading(lines, pos).is_some()
 }
 
 fn source_span<'a>(input: &'a str, lines: &[&str], range: Range<usize>) -> &'a str {
@@ -305,6 +325,8 @@ fn plan<'a>(
 ) -> Vec<Block<'a>> {
     let prefix = ContainerPrefix::from_ops(&[], false);
     let hugo_lookahead = RefCell::default();
+    let last_comment_close = LazyCell::new(|| lines.iter().rposition(|line| line.contains("-->")));
+    let last_pi_close = LazyCell::new(|| lines.iter().rposition(|line| line.contains('>')));
     let mut blocks = Vec::new();
     let mut divs = Vec::new();
     let mut math = ParagraphMath::default();
@@ -371,7 +393,7 @@ fn plan<'a>(
         if jupyter_continuation
             || math.holds(line, options)
                 && !(matches!(blocks.last(), Some(Block::Paragraph(range, _)) if commonmark || range.len() == 1)
-                    && try_parse_setext_heading(lines, pos - 1).is_some())
+                    && root_setext_heading(lines, pos - 1))
                 && (marker != Some(b'>') || options.extensions.blank_before_blockquote)
         {
             push_paragraph(&mut blocks, pos);
@@ -478,7 +500,7 @@ fn plan<'a>(
         {
             divs.push(indent);
             blocks.push(Block::OpenDiv(pos, fence));
-        } else if (!commonmark || indent < 4)
+        } else if indent < 4
             && !(options.extensions.tex_math_gfm && math.closed_display)
             && matches!(marker, Some(b'=' | b'-'))
             && let Some(Block::Paragraph(range, _)) = blocks.last_mut()
@@ -519,8 +541,12 @@ fn plan<'a>(
                 continue;
             }
             if !commonmark
-                && (at_start || matches!(blocks.last(), Some(Block::Blank(_) | Block::Setext(..))))
-                && try_parse_setext_heading(lines, pos).is_some()
+                && (pos == 0
+                    || matches!(
+                        blocks.last(),
+                        Some(Block::Blank(_) | Block::Setext(..) | Block::OpenDiv(..))
+                    ))
+                && root_setext_heading(lines, pos)
             {
                 blocks.push(Block::Setext(pos..pos + 1, pos + 1));
                 pos += 2;
@@ -552,7 +578,7 @@ fn plan<'a>(
         {
             let setext_takes_precedence = !commonmark
                 || (spans.url.start >= line.len() && leading_indent(lines[pos + 1]).0 < 4);
-            if setext_takes_precedence && try_parse_setext_heading(lines, pos).is_some() {
+            if setext_takes_precedence && root_setext_heading(lines, pos) {
                 blocks.push(Block::Setext(pos..pos + 1, pos + 1));
                 pos += 2;
                 continue;
@@ -573,10 +599,21 @@ fn plan<'a>(
             pos = end;
             continue;
         } else if !commonmark
-            && (pos == 0 || matches!(blocks.last(), Some(Block::Blank(_) | Block::Setext(..))))
+            && (pos == 0
+                || matches!(
+                    blocks.last(),
+                    Some(Block::Blank(_) | Block::Setext(..) | Block::OpenDiv(..))
+                ))
             && matches!(marker, Some(b'<' | b'\\' | b'|'))
-            && try_parse_setext_heading(lines, pos).is_some()
-            && pandoc_setext_block_candidate(line, options)
+            && root_setext_heading(lines, pos)
+            && pandoc_setext_block_candidate(line, options, |closer| {
+                let last = if closer == "-->" {
+                    *last_comment_close
+                } else {
+                    *last_pi_close
+                };
+                last.is_some_and(|end| end > pos)
+            })
         {
             blocks.push(Block::Setext(pos..pos + 1, pos + 1));
             pos += 2;
@@ -606,9 +643,7 @@ fn plan<'a>(
         } else if marker == Some(b'{')
             && options.extensions.svelte_template
             && let Some(block) = SvelteBlockInfo::prepare(line)
-            && !lines
-                .get(pos + 1)
-                .is_some_and(|next| try_parse_setext_heading(&[line, next], 0).is_some())
+            && !root_setext_heading(lines, pos)
         {
             blocks.push(Block::Svelte(pos, block));
         } else if marker == Some(b'{')
@@ -620,10 +655,7 @@ fn plan<'a>(
                 None,
             )
             && block.is_standalone()
-            && (block.line_count > 1
-                || !lines
-                    .get(pos + 1)
-                    .is_some_and(|next| try_parse_setext_heading(&[line, next], 0).is_some()))
+            && (block.line_count > 1 || !root_setext_heading(lines, pos))
         {
             pos += block.line_count;
             blocks.push(Block::Hugo(block));
@@ -692,20 +724,13 @@ fn plan<'a>(
             && (commonmark || fresh)
             && try_parse_horizontal_rule(line).is_some()
         {
-            if !commonmark && try_parse_setext_heading(lines, pos).is_some() {
+            if !commonmark && root_setext_heading(lines, pos) {
                 blocks.push(Block::Setext(pos..pos + 1, pos + 1));
                 pos += 2;
                 continue;
             }
             blocks.push(Block::Rule(pos));
-        } else if !commonmark
-            && fresh
-            && indent >= 4
-            && lines
-                .get(pos + 1)
-                .is_some_and(|next| leading_indent(next).0 < 4)
-            && try_parse_setext_heading(lines, pos).is_some()
-        {
+        } else if !commonmark && fresh && indent >= 4 && root_setext_heading(lines, pos) {
             blocks.push(Block::Setext(pos..pos + 1, pos + 1));
             pos += 2;
             continue;
@@ -713,6 +738,9 @@ fn plan<'a>(
             && fresh
             && (commonmark
                 || !matches!(blocks.last(), Some(Block::PandocHtml(_) | Block::RawTex(_))))
+            // In CommonMark a reference definition is removed from the
+            // paragraph. Indented text can still continue that paragraph.
+            && !(commonmark && matches!(blocks.last(), Some(Block::Reference(..))))
             && !line.trim().is_empty()
         {
             if options.flavor == Flavor::VitePress {
@@ -741,7 +769,7 @@ fn plan<'a>(
             && lines
                 .get(pos + 1)
                 .is_some_and(|next| count_blockquote_markers(next).0 == 0)
-            && try_parse_setext_heading(lines, pos).is_some()
+            && root_setext_heading(lines, pos)
         {
             blocks.push(Block::Setext(pos..pos + 1, pos + 1));
             pos += 2;
@@ -830,10 +858,7 @@ fn plan<'a>(
             && fresh
             && marker == Some(b'[')
             && containers::footnote_marker(line, options).is_some()
-            && lines
-                .get(pos + 1)
-                .is_some_and(|line| leading_indent(line).0 < 4)
-            && try_parse_setext_heading(lines, pos).is_some()
+            && root_setext_heading(lines, pos)
         {
             blocks.push(Block::Setext(pos..pos + 1, pos + 1));
             pos += 2;

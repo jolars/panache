@@ -1,7 +1,24 @@
 //! Block quote AST node wrappers.
 
 use super::ast::{AstChildren, support};
-use super::{AstNode, PanacheLanguage, SyntaxKind, SyntaxNode};
+use super::{AstNode, PanacheLanguage, SyntaxKind, SyntaxNode, SyntaxToken, source_column};
+
+/// Indent left by a tab after a blockquote marker once the marker takes its
+/// optional padding column.
+pub fn quote_tab_indent(token: &SyntaxToken) -> Option<usize> {
+    if token.text().starts_with('\t')
+        && token.prev_token().is_some_and(|prev| {
+            matches!(
+                prev.kind(),
+                SyntaxKind::BLOCK_QUOTE_MARKER | SyntaxKind::LINE_PREFIX
+            ) && prev.text().ends_with('>')
+        })
+    {
+        Some(3 - source_column(token) % 4)
+    } else {
+        None
+    }
+}
 
 pub struct BlockQuote(SyntaxNode);
 

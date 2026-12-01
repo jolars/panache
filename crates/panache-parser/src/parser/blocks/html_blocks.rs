@@ -10,7 +10,8 @@ use rowan::GreenNodeBuilder;
 
 use super::blockquotes::{count_blockquote_markers, strip_n_blockquote_markers};
 use super::container_prefix::{
-    ContainerPrefix, ContainerPrefixLine, ContainerPrefixState, StrippedLines, emit_grafted_token,
+    ContainerPrefix, ContainerPrefixLine, ContainerPrefixState, StrippedLines, emit_grafted_prefix,
+    emit_grafted_token,
 };
 use super::tables::LineView;
 use crate::parser::utils::attributes::{emit_html_attrs_node, pandoc_html_attribute_names_valid};
@@ -2628,6 +2629,11 @@ fn emit_html_block_body_lifted_inner(
 
     let inner_root = context.parse(&inner_text, HtmlSubparse::LiftedBody);
     graft_document_children(builder, &inner_root, demote_policy, bq);
+    // Stripping can leave an empty final line with a nonempty prefix.
+    // An empty inner line has no token to trigger grafting the prefix.
+    if let Some(state) = bq {
+        emit_grafted_prefix(builder, state);
+    }
 }
 
 fn graft_document_children(

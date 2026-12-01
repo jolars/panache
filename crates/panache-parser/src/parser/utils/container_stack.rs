@@ -93,7 +93,14 @@ pub(crate) fn gobbled_indent_prefix_len(line: &str, content_col: usize) -> usize
 
 /// Return byte index at a given column (tabs = 4).
 pub(crate) fn byte_index_at_column(line: &str, target_col: usize) -> usize {
-    let mut col = 0usize;
+    byte_index_at_column_from(line, target_col, 0)
+}
+
+/// Peel the leading whitespace that reaches a budget of columns from
+/// `start_col`, retaining a whole tab when it crosses the boundary.
+pub(crate) fn byte_index_at_column_from(line: &str, columns: usize, start_col: usize) -> usize {
+    let target_col = start_col + columns;
+    let mut col = start_col;
     let mut idx = 0usize;
     for (i, b) in line.bytes().enumerate() {
         if col >= target_col {

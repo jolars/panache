@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use rowan::GreenNodeBuilder;
 
 use super::super::blocks::container_prefix::{ContainerPrefixLine, ContainerPrefixState};
-use super::super::blocks::html_blocks::html_block_cannot_interrupt;
 pub(super) use super::super::blocks::html_blocks::pandoc_html_block_start_is_valid as valid_start;
 use super::super::blocks::html_blocks::{HtmlSubparse, parse_html_block};
+use super::super::blocks::html_blocks::{html_block_cannot_interrupt, is_closing_marker};
 use super::super::blocks::tables::LineView;
 use super::super::utils::graft::graft_html_block_lift;
 use super::super::utils::helpers::is_blank_line;
@@ -127,6 +127,57 @@ pub(super) fn detect(content: &str, after_blank: bool) -> Option<HtmlBlockType> 
     Some(kind)
 }
 
+struct UnclosedRun {
+    prefix: ContainerPrefix,
+    end: usize,
+    line_limit: usize,
+}
+
+#[derive(Default)]
+pub(super) struct MultilineClosers {
+    comment: Option<UnclosedRun>,
+    processing_instruction: Option<UnclosedRun>,
+}
+
+impl MultilineClosers {
+    pub(super) fn find(&mut self, window: &StrippedLines<'_, '_>, marker: &str) -> Option<usize> {
+        let cached = if marker == "-->" {
+            &mut self.comment
+        } else {
+            &mut self.processing_instruction
+        };
+        let lines = window.raw();
+        let prefix = window.prefix();
+        // Several candidates in a quote can share the same unclosed run.
+        // Check the boundary once so a sequence of them stays linear.
+        if cached.as_ref().is_some_and(|run| {
+            run.line_limit == lines.len() && window.pos() < run.end && run.prefix == *prefix
+        }) {
+            return None;
+        }
+        let mut end = lines.len();
+        let quoted = prefix.bq_depth() > 0;
+        for (pos, &line) in lines.iter().enumerate().skip(window.pos() + 1) {
+            if window.ends_container_lines(pos)
+                || (quoted && is_blank_line(line))
+                || (is_blank_line(lines[pos - 1]) && !window.starts_in_frame(pos))
+            {
+                end = pos;
+                break;
+            }
+            if prefix.strip(line).contains(marker) {
+                return Some(pos);
+            }
+        }
+        *cached = Some(UnclosedRun {
+            prefix: prefix.clone(),
+            end,
+            line_limit: lines.len(),
+        });
+        None
+    }
+}
+
 // A split tag may contribute siblings, and a lifted body needs its own
 // Markdown parse. Retain its children and the boundary chosen during planning.
 pub(super) fn prepare<'a>(
@@ -234,7 +285,7 @@ pub(super) fn prepare_body<'a>(
     let raw_close_on_first = matches!(
         kind,
         HtmlBlockType::Comment | HtmlBlockType::ProcessingInstruction
-    ) && super::is_closing_marker(first, &kind);
+    ) && is_closing_marker(first, &kind);
     let mut content = vec![first];
     let mut blank_start = None;
     let mut ended_at_boundary = false;
@@ -414,6 +465,6 @@ fn closes_on_first_line(first: &str, kind: &HtmlBlockType) -> bool {
             let (opens, closes) = count_tag_balance(first, tag_name);
             opens > 0 && opens <= closes
         }
-        _ => super::is_closing_marker(first, kind),
+        _ => is_closing_marker(first, kind),
     }
 }

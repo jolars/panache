@@ -112,7 +112,13 @@ impl Formatter {
                 continue;
             }
             previous_was_blank = false;
-            if child.kind() == SyntaxKind::CODE_BLOCK && indent > 0 {
+            if child.kind() == SyntaxKind::CODE_BLOCK
+                && (indent > 0
+                    || in_list_item
+                        && !child
+                            .children()
+                            .any(|node| node.kind() == SyntaxKind::CODE_FENCE_OPEN))
+            {
                 self.format_indented_code_block(child, indent);
                 if let Some(next) = body[leading..end].get(index + 1)
                     && (next.kind() == SyntaxKind::FENCED_DIV
