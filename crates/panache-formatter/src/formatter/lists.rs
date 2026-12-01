@@ -1686,14 +1686,16 @@ impl Formatter {
                             self.output.push_str(cb);
                             self.output.push(' ');
                         }
+                        let html_offset = self.html_content_offset(&child);
                         if self.config.dialect() == panache_parser::Dialect::CommonMark
                             || (child.kind() == SyntaxKind::HTML_BLOCK_DIV
-                                && child
-                                    .ancestors()
-                                    .any(|node| node.kind() == SyntaxKind::BLOCK_QUOTE))
+                                && (html_offset != self.container_content_offset(&child)
+                                    || child
+                                        .ancestors()
+                                        .any(|node| node.kind() == SyntaxKind::BLOCK_QUOTE)))
                         {
                             let content_indent = list_indent.hanging_indent(total_indent);
-                            let reindent = (self.html_content_offset(&child), content_indent);
+                            let reindent = (html_offset, content_indent);
                             self.format_html_block_reindented(&child, Some(reindent));
                         } else {
                             let block_text = child.text().to_string();

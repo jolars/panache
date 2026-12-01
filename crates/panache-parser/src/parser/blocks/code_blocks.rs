@@ -8,7 +8,8 @@ use rowan::{GreenNodeBuilder, TextRange};
 
 use super::blockquotes::{count_blockquote_markers, strip_n_blockquote_markers};
 use super::container_prefix::{
-    StrippedLines, advance_emitted_marker_columns, content_line_prefix_tail,
+    ContainerPrefix, StripOp, StrippedLines, advance_emitted_marker_columns,
+    content_line_prefix_tail,
 };
 use super::myst_directives::DirectiveCloser;
 use crate::options::{Flavor, ParserOptions};
@@ -1103,16 +1104,27 @@ pub(crate) fn fenced_code_end(
     let bq_outer = bq_outer_of_list(prefix);
     let bq_depth = prefix.bq_depth();
     let list_column = prefix.list_content_col();
+    let ops = prefix.ops();
+    let quote_in_list = ops
+        .iter()
+        .position(|op| matches!(op, StripOp::ListAdvance(_)))
+        .is_some_and(|index| ops[index + 1..].contains(&StripOp::BlockQuoteMarker));
     let mut end = window.pos() + 1;
     for &line in &window.raw()[end..] {
-        let probe = if bq_outer {
-            line
+        let has_quotes = if quote_in_list {
+            // The list indent can sit between two quote markers.
+            ContainerPrefix::strip_required_ops(line, ops).is_some()
         } else {
-            strip_list_indent(line, list_column)
+            let probe = if bq_outer {
+                line
+            } else {
+                strip_list_indent(line, list_column)
+            };
+            count_blockquote_markers(probe).0 >= bq_depth
         };
         let lazy =
             dialect == crate::options::Dialect::Pandoc && bq_depth > 0 && !line.trim().is_empty();
-        if count_blockquote_markers(probe).0 < bq_depth && !lazy {
+        if !has_quotes && !lazy {
             break;
         }
         // The outer directive limits the code block, including unfinished code.

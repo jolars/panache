@@ -43,7 +43,7 @@ use super::super::blocks::html_blocks::{
 use super::super::blocks::hugo::{self, PreparedShortcode};
 use super::super::blocks::indented_code::{
     emit_indented_code_line, emit_planned_indented_code_block, emit_vitepress_indented_code,
-    vitepress_indented_code_end,
+    indented_code_quote_tail, vitepress_indented_code_end,
 };
 use super::super::blocks::jupyter::LookaheadCache;
 use super::super::blocks::line_blocks::{PreparedLineBlock, try_parse_line_block_start};
@@ -975,6 +975,7 @@ pub(super) fn plan<'a>(
         let mut sibling = None;
         let mut list_columns = 0;
         let mut list_frame_start = line;
+        let mut indented_quote_tail = None;
         let mut myst_close = None;
         let commonmark_list_indent = |start: &str, columns: usize| {
             vitepress::frame_indent(start, &line[..line.len() - start.len()])
@@ -1051,6 +1052,7 @@ pub(super) fn plan<'a>(
                     }
                     prefixes.push(prefix);
                     remaining = tail;
+                    indented_quote_tail = Some(tail);
                     if !commonmark && let Some(content) = pandoc_quote_tab_padding(line, tail) {
                         prefixes.push(Prefix::Indent(&tail[..1]));
                         remaining = content;
@@ -2405,6 +2407,7 @@ pub(super) fn plan<'a>(
                 list_frame_start = tail;
                 list_columns = 0;
                 remaining = tail;
+                indented_quote_tail = Some(tail);
                 if !commonmark && let Some(content) = pandoc_quote_tab_padding(line, tail) {
                     planner.events.push(Event::Whitespace(&tail[..1]));
                     remaining = content;
@@ -2418,6 +2421,21 @@ pub(super) fn plan<'a>(
             }) {
                 if matches!(next.marker, ListMarker::Ordered(_))
                     && is_quoted_pipe_table_header(&planner, remaining)
+                    && !next_line
+                        .and_then(|raw| {
+                            let tail = ContainerPrefix::strip_required_ops(
+                                raw,
+                                &container_ops(&planner.frames),
+                            )?;
+                            let column = list_item_content_col(
+                                indent,
+                                next.marker_len,
+                                next.spaces_after_cols,
+                                options,
+                            );
+                            list_tail(tail, column)
+                        })
+                        .is_some_and(|tail| try_parse_pipe_separator(tail).is_some())
                 {
                     break;
                 }
@@ -3635,7 +3653,7 @@ pub(super) fn plan<'a>(
             };
             let mut end = pos + 1;
             for (index, raw) in lines.iter().enumerate().skip(end) {
-                let Some(tail) = quote_tail(raw, quote_depth) else {
+                let Some(tail) = indented_code_quote_tail(raw, quote_depth, options.dialect) else {
                     break;
                 };
                 if !is_blank_line(tail) {
@@ -3653,11 +3671,16 @@ pub(super) fn plan<'a>(
                     }
                 }
             }
-            planner.events.push(Event::IndentedCode(
-                pos..end,
-                quote_depth,
-                opened_item.then_some(remaining),
-            ));
+            let first = if opened_item {
+                Some(remaining)
+            } else if quote_depth > 0 {
+                indented_quote_tail
+            } else {
+                None
+            };
+            planner
+                .events
+                .push(Event::IndentedCode(pos..end, quote_depth, first));
             pos = end;
             continue;
         } else if let Some((fence_line, fence)) = {
@@ -3753,7 +3776,7 @@ pub(super) fn plan<'a>(
                         pos..end,
                         fence,
                         prefix,
-                        direct_item.then_some(first),
+                        opened_item.then_some(first),
                         closed,
                         false,
                     ));
@@ -4722,6 +4745,7 @@ pub(super) fn emit(
                     &lines[start + range.start..start + range.end],
                     quotes,
                     first,
+                    options.dialect,
                 );
             }
             Event::PlannedIndentedCode(code) => {

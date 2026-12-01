@@ -4774,3 +4774,51 @@ fn commonmark_empty_ordered_item_keeps_indented_sibling() {
     );
     assert_eq!(tree.children().count(), 1);
 }
+
+#[test]
+fn vitepress_quoted_list_fence_emits_the_planned_opener() {
+    let options = ParserOptions::for_flavor(Flavor::VitePress);
+    let tree = check("> -\t> ~~~\n", &options);
+    let marker = tree
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .find(|token| token.kind() == K::CODE_FENCE_MARKER)
+        .unwrap();
+    assert_eq!(marker.text(), "~~~");
+
+    let closed = check("> -\t> ~~~\n>     > x\n>     > ~~~\n", &options);
+    assert!(
+        closed
+            .descendants()
+            .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
+    );
+}
+
+#[test]
+fn pandoc_indented_code_does_not_repeat_tab_separated_quote_markers() {
+    let options = ParserOptions::default();
+    let tree = check(">\t>\t\tx\n>\t>\t\ty\n", &options);
+    let code = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_BLOCK)
+        .unwrap();
+    assert_eq!(
+        code.descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == K::TEXT)
+            .map(|token| token.text().to_owned())
+            .collect::<Vec<_>>(),
+        ["x", "y"]
+    );
+}
+
+#[test]
+fn pandoc_pipe_separator_can_belong_to_a_quoted_ordered_item() {
+    let options = ParserOptions::default();
+    let tree = check("> 12. | a |\n>     |---|\n>     | b |\n", &options);
+    let table = tree
+        .descendants()
+        .find(|node| node.kind() == K::PIPE_TABLE)
+        .unwrap();
+    assert_eq!(table.parent().unwrap().kind(), K::LIST_ITEM);
+}

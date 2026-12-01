@@ -516,9 +516,6 @@ impl Formatter {
 
     pub(super) fn html_content_offset(&self, node: &SyntaxNode) -> usize {
         let mut offset = self.container_content_offset(node);
-        if self.config.dialect() != panache_parser::Dialect::CommonMark {
-            return offset;
-        }
         // Raw HTML retains the source columns through the enclosing list.
         // An inline nested list starts after its parent's marker, so its
         // own marker and padding account for only part of those columns.

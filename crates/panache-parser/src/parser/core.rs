@@ -1049,7 +1049,13 @@ fn parse_at(
                     let window = StrippedLines::new(&lines, range.start, &prefix);
                     emit_vitepress_indented_code(&mut builder, &window, range.end);
                 } else {
-                    emit_planned_indented_code_block(&mut builder, &lines[range], 0, None);
+                    emit_planned_indented_code_block(
+                        &mut builder,
+                        &lines[range],
+                        0,
+                        None,
+                        options.dialect,
+                    );
                 }
             }
             Block::Html(block) => block.emit(&mut builder),

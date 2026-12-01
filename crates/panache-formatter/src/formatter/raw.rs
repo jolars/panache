@@ -12,7 +12,11 @@ use super::math;
 impl Formatter {
     pub(super) fn html_starts_on_marker_line(&self, node: &SyntaxNode) -> bool {
         let mut previous = node.first_token().and_then(|token| token.prev_token());
-        if self.config.dialect() == panache_parser::Dialect::CommonMark {
+        if self.config.dialect() == panache_parser::Dialect::CommonMark
+            || node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::FENCED_DIV)
+        {
             // A continuation can have quote-prefix tokens immediately before
             // the HTML opener. The preceding newline still starts a new line.
             while let Some(prefix) = previous
@@ -41,6 +45,9 @@ impl Formatter {
     ) {
         self.process_format_directive(node);
 
+        let nested_div_reindent = node.kind() == SyntaxKind::HTML_BLOCK_DIV
+            && reindent.is_some_and(|(from, _)| from > self.container_content_offset(node))
+            && !self.directive_tracker.is_formatting_ignored();
         let mut text = String::new();
         let mut after_marker = false;
         let mut prefix_start = 0;
@@ -53,6 +60,10 @@ impl Formatter {
                 // prefix belongs to the enclosing container, which emits it.
                 if node.kind() == SyntaxKind::HTML_BLOCK_RAW
                     || self.config.dialect() == panache_parser::Dialect::CommonMark
+                    || (nested_div_reindent
+                        && token
+                            .parent()
+                            .is_some_and(|parent| parent.kind() == SyntaxKind::BLANK_LINE))
                 {
                     continue;
                 }

@@ -12,6 +12,24 @@ use rowan::GreenNodeBuilder;
 use super::{container_prefix::StrippedLines, vitepress_containers::frame_indent};
 use crate::parser::utils::helpers::{is_blank_line, strip_newline};
 
+/// Keep the final quote's padding in the code indent while peeling tabs
+/// between quote markers the same way the Pandoc planner does.
+pub(crate) fn indented_code_quote_tail(
+    line: &str,
+    count: usize,
+    dialect: crate::Dialect,
+) -> Option<&str> {
+    let mut tail = line;
+    for index in 0..count {
+        let (_, start) = crate::parser::utils::marker_utils::try_parse_blockquote_marker(tail)?;
+        tail = &tail[start..];
+        if dialect == crate::Dialect::Pandoc && index + 1 < count {
+            tail = super::code_blocks::pandoc_quote_tab_padding(line, tail).unwrap_or(tail);
+        }
+    }
+    Some(tail)
+}
+
 pub(crate) fn vitepress_indented_code_end(lines: &StrippedLines<'_, '_>) -> usize {
     let start = lines.pos();
     let prefix = lines.prefix();
@@ -68,15 +86,14 @@ pub(crate) fn emit_planned_indented_code_block(
     lines: &[&str],
     bq_depth: usize,
     first: Option<&str>,
+    dialect: crate::Dialect,
 ) {
-    use super::blockquotes::strip_n_blockquote_markers;
-
     builder.start_node(SyntaxKind::CODE_BLOCK.into());
     builder.start_node(SyntaxKind::CODE_CONTENT.into());
     for (index, &line) in lines.iter().enumerate() {
         let inner = first
             .filter(|_| index == 0)
-            .unwrap_or_else(|| strip_n_blockquote_markers(line, bq_depth));
+            .unwrap_or_else(|| indented_code_quote_tail(line, bq_depth, dialect).unwrap_or(line));
         emit_indented_code_line_with_prefix(builder, line, inner, bq_depth, index == 0);
     }
     builder.finish_node();
@@ -94,11 +111,13 @@ fn emit_indented_code_line_with_prefix(
         use super::blockquotes::emit_one_line_prefix_marker;
         use crate::parser::utils::marker_utils::parse_blockquote_marker_info;
 
-        for info in parse_blockquote_marker_info(line)
-            .into_iter()
-            .take(bq_depth)
-        {
-            emit_one_line_prefix_marker(builder, info.leading_spaces, info.has_trailing_space);
+        let prefix = &line[..line.len() - inner.len()];
+        if prefix.contains('\t') {
+            builder.token(SyntaxKind::LINE_PREFIX.into(), prefix);
+        } else {
+            for info in parse_blockquote_marker_info(prefix) {
+                emit_one_line_prefix_marker(builder, info.leading_spaces, info.has_trailing_space);
+            }
         }
     }
     emit_indented_code_line(builder, inner);

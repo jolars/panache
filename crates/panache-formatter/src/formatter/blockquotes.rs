@@ -39,6 +39,27 @@ impl Formatter {
                 SyntaxKind::BLOCK_QUOTE_MARKER => continue,
 
                 SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN => {
+                    if self.config.dialect() == panache_parser::Dialect::Pandoc
+                        && let Some(first) = child.first_token()
+                        && let Some(padding) = first.prev_token()
+                        && padding
+                            .prev_token()
+                            .is_some_and(|marker| marker.kind() == SyntaxKind::BLOCK_QUOTE_MARKER)
+                        && ((padding.text() == "\t" && first.text().starts_with(' '))
+                            || (padding.text() == " " && first.text().starts_with("\t ")))
+                    {
+                        // Pandoc can read tab-indented quote text as code
+                        // when tabs are preserved. Keep the padding and the
+                        // original line breaks to preserve the input's
+                        // meaning in either Pandoc reader mode.
+                        self.output.push_str(&blank_prefix);
+                        self.output.push_str(padding.text());
+                        self.output.push_str(&child.text().to_string());
+                        if !self.output.ends_with('\n') {
+                            self.output.push('\n');
+                        }
+                        continue;
+                    }
                     let para_start = self.output.len();
                     match wrap_mode {
                         WrapMode::Preserve => {

@@ -66,14 +66,21 @@ impl Formatter {
         }
         self.output.push_str(&" ".repeat(indent));
         let rule = self.horizontal_rule_text(self.config.line_width.saturating_sub(indent));
-        // A dashed rule touches the previous line here and would become its
-        // Setext underline if the list div cannot take a blank separator.
-        self.output
-            .push_str(if follows_line_block_in_list_div && rule.starts_with('-') {
+        // These rules may touch preceding text and become a Setext underline.
+        let follows_footnote_text = self.config.dialect() == panache_parser::Dialect::CommonMark
+            && node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::FOOTNOTE_DEFINITION)
+            && node.prev_sibling().is_some_and(|prev| {
+                matches!(prev.kind(), SyntaxKind::PLAIN | SyntaxKind::PARAGRAPH)
+            });
+        self.output.push_str(
+            if (follows_line_block_in_list_div || follows_footnote_text) && rule.starts_with('-') {
                 "* * *"
             } else {
                 &rule
-            });
+            },
+        );
         self.output.push('\n');
 
         if !follows_line_block_in_list_div
