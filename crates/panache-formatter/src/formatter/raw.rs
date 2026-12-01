@@ -10,6 +10,21 @@ use super::code_blocks::{determine_fence_length, strip_leading_spaces_budget};
 use super::math;
 
 impl Formatter {
+    pub(super) fn html_starts_on_marker_line(&self, node: &SyntaxNode) -> bool {
+        let mut previous = node.first_token().and_then(|token| token.prev_token());
+        if self.config.dialect() == panache_parser::Dialect::CommonMark {
+            // A continuation can have quote-prefix tokens immediately before
+            // the HTML opener. The preceding newline still starts a new line.
+            while let Some(prefix) = previous
+                .as_ref()
+                .filter(|token| token.kind() == SyntaxKind::LINE_PREFIX)
+            {
+                previous = prefix.prev_token();
+            }
+        }
+        previous.is_some_and(|token| !token.text().ends_with('\n'))
+    }
+
     /// Format an HTML block, optionally moving its container indentation.
     ///
     /// An HTML block that continues a list item or definition keeps its source
@@ -80,10 +95,7 @@ impl Formatter {
         let starts_on_marker_line = node
             .parent()
             .is_none_or(|parent| parent.kind() != SyntaxKind::VITEPRESS_CONTAINER)
-            && node
-                .first_token()
-                .and_then(|token| token.prev_token())
-                .is_some_and(|prev| !prev.text().ends_with('\n'));
+            && self.html_starts_on_marker_line(node);
         if let Some((from, to)) = reindent
             && !self.directive_tracker.is_formatting_ignored()
         {

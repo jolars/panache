@@ -544,7 +544,12 @@ fn plan<'a>(
                 && (pos == 0
                     || matches!(
                         blocks.last(),
-                        Some(Block::Blank(_) | Block::Setext(..) | Block::OpenDiv(..))
+                        Some(
+                            Block::Blank(_)
+                                | Block::Setext(..)
+                                | Block::OpenDiv(..)
+                                | Block::Rule(_)
+                        )
                     ))
                 && root_setext_heading(lines, pos)
             {
@@ -567,7 +572,12 @@ fn plan<'a>(
                             .iter()
                             .take_while(|line| {
                                 !is_blank_line(line)
-                                    && (!commonmark || count_blockquote_markers(line).0 == 0)
+                                    && (!commonmark
+                                        || (count_blockquote_markers(line).0 == 0
+                                            && !try_parse_fence_open(line, options.dialect)
+                                                .is_some_and(|fence| {
+                                                    fence_enabled(&fence, options)
+                                                })))
                             })
                             .count(),
                 ),
@@ -741,7 +751,7 @@ fn plan<'a>(
             // In CommonMark a reference definition is removed from the
             // paragraph. Indented text can still continue that paragraph.
             && !(commonmark && matches!(blocks.last(), Some(Block::Reference(..))))
-            && !line.trim().is_empty()
+            && !is_blank_line(line)
         {
             if options.flavor == Flavor::VitePress {
                 let end = vitepress_indented_code_end(&StrippedLines::new(lines, pos, &prefix));
@@ -752,7 +762,7 @@ fn plan<'a>(
             let mut end = pos + 1;
             let mut cursor = end;
             while let Some(line) = lines.get(cursor) {
-                if !line.trim().is_empty() {
+                if !is_blank_line(line) {
                     if leading_indent(line).0 < 4 {
                         break;
                     }

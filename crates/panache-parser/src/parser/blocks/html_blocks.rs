@@ -3229,7 +3229,7 @@ fn find_multiline_open_end(
     let prefix_len = 1 + tag_name.len();
     if !trimmed.starts_with('<')
         || trimmed.len() < prefix_len
-        || !trimmed[1..prefix_len].eq_ignore_ascii_case(tag_name)
+        || !trimmed.as_bytes()[1..prefix_len].eq_ignore_ascii_case(tag_name.as_bytes())
     {
         return None;
     }

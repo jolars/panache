@@ -1885,13 +1885,13 @@ fn is_raw_text_element_open(s: &str) -> bool {
     if bytes.is_empty() || bytes[0] != b'<' {
         return false;
     }
-    let rest = &s[1..];
+    let rest = &bytes[1..];
     for tag in ["script", "style", "pre", "textarea"] {
         if rest.len() < tag.len() {
             continue;
         }
-        if rest[..tag.len()].eq_ignore_ascii_case(tag) {
-            let after = rest.as_bytes().get(tag.len()).copied();
+        if rest[..tag.len()].eq_ignore_ascii_case(tag.as_bytes()) {
+            let after = rest.get(tag.len()).copied();
             match after {
                 None => return true,
                 Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'>') | Some(b'/') => {

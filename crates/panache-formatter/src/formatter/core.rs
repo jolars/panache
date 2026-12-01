@@ -514,6 +514,40 @@ impl Formatter {
         }
     }
 
+    pub(super) fn html_content_offset(&self, node: &SyntaxNode) -> usize {
+        let mut offset = self.container_content_offset(node);
+        if self.config.dialect() != panache_parser::Dialect::CommonMark {
+            return offset;
+        }
+        // Raw HTML retains the source columns through the enclosing list.
+        // An inline nested list starts after its parent's marker, so its
+        // own marker and padding account for only part of those columns.
+        let mut block = node.clone();
+        while let Some(list) = block
+            .parent()
+            .filter(|item| ListItem::can_cast(item.kind()))
+            .and_then(|item| item.parent())
+            .filter(|list| list.kind() == SyntaxKind::LIST)
+        {
+            let previous = list
+                .prev_sibling_or_token()
+                .and_then(NodeOrToken::into_token);
+            let marker = previous.and_then(|token| {
+                if token.kind() == SyntaxKind::WHITESPACE {
+                    token.prev_token()
+                } else {
+                    Some(token)
+                }
+            });
+            if !marker.is_some_and(|token| token.kind() == SyntaxKind::LIST_MARKER) {
+                break;
+            }
+            offset += self.container_content_offset(&list);
+            block = list;
+        }
+        offset
+    }
+
     fn marker_content_offset(&self, container: &SyntaxNode, marker: SyntaxKind) -> usize {
         let mut col = 0usize;
         let mut saw_marker = false;
@@ -875,13 +909,10 @@ impl Formatter {
                     parent.kind() == SyntaxKind::VITEPRESS_CONTAINER
                         || ((ListItem::can_cast(parent.kind())
                             || Definition::can_cast(parent.kind()))
-                            && node
-                                .first_token()
-                                .and_then(|token| token.prev_token())
-                                .is_some_and(|prev| prev.text().ends_with('\n')))
+                            && !self.html_starts_on_marker_line(node))
                 });
                 let reindent = continues_container
-                    .then(|| (self.container_content_offset(node), indent))
+                    .then(|| (self.html_content_offset(node), indent))
                     .filter(|(from, to)| {
                         from != to
                             || node

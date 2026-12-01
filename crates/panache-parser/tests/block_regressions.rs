@@ -4544,3 +4544,125 @@ fn pandoc_lifted_html_keeps_a_prefix_only_last_line() {
         assert_eq!(div.last_token().unwrap().text(), " ");
     }
 }
+
+#[test]
+fn raw_tex_openers_keep_exact_container_prefix_bytes() {
+    let options = ParserOptions::default();
+    for input in [">\t\\newpage\n", "- >\n  \\newpage\n", ">\n>\t\\newpage\n"] {
+        let tree = check(input, &options);
+        assert!(tree.descendants().any(|node| node.kind() == K::TEX_BLOCK));
+    }
+}
+
+#[test]
+fn pandoc_headings_keep_their_container_continuations() {
+    let options = ParserOptions::default();
+    for (input, content, parent) in [
+        ("- Heading\n  ---\nNext\n", K::PLAIN, K::LIST_ITEM),
+        ("> # Heading\n1. item\n", K::LIST, K::BLOCK_QUOTE),
+        ("> # Heading\n# Second\n", K::HEADING, K::BLOCK_QUOTE),
+        ("- # Heading\n# Second\n", K::HEADING, K::LIST_ITEM),
+    ] {
+        let tree = check(input, &options);
+        let continuation = tree
+            .descendants()
+            .filter(|node| node.kind() == content)
+            .last()
+            .unwrap();
+        assert_eq!(continuation.parent().unwrap().kind(), parent, "{input:?}");
+    }
+}
+
+#[test]
+fn pandoc_setext_uses_the_list_content_column_and_can_follow_a_rule() {
+    let options = ParserOptions::default();
+    for (input, heading_text) in [
+        ("-\tTitle\n\t===\n", "Title"),
+        ("***\n# Heading\n---\n", "# Heading"),
+    ] {
+        let tree = check(input, &options);
+        let contents: Vec<_> = tree
+            .descendants()
+            .filter(|node| node.kind() == K::HEADING_CONTENT)
+            .map(|node| node.text().to_string())
+            .collect();
+        assert_eq!(contents, [heading_text], "{input:?}");
+    }
+}
+
+#[test]
+fn commonmark_fences_interrupt_incomplete_reference_definitions() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for input in ["- [r]:\n  ```text\n  ```\n", "[r]:\n```text\n```\n"] {
+        let tree = check(input, &options);
+        assert!(
+            !tree
+                .descendants()
+                .any(|node| node.kind() == K::REFERENCE_DEFINITION)
+        );
+        assert!(
+            tree.descendants()
+                .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
+        );
+    }
+}
+
+#[test]
+fn commonmark_a_quoted_reference_can_precede_lazy_prose() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("- > [r]: /x\nContinued.\n", &options);
+    let quote = tree
+        .descendants()
+        .find(|node| node.kind() == K::BLOCK_QUOTE)
+        .unwrap();
+    assert_eq!(
+        quote.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::REFERENCE_DEFINITION, K::PARAGRAPH]
+    );
+}
+
+#[test]
+fn commonmark_nonbreaking_space_is_indented_code_content() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for input in ["    \u{a0}\n    x\n", "    x\n    \u{a0}\n"] {
+        let tree = check(input, &options);
+        let code = tree.first_child().unwrap();
+        assert_eq!(code.kind(), K::CODE_BLOCK);
+        assert_eq!(code.text(), input);
+        assert!(
+            code.descendants_with_tokens()
+                .any(|el| el.kind() == K::TEXT && el.as_token().unwrap().text() == "\u{a0}")
+        );
+    }
+}
+
+#[test]
+fn quoted_multiline_reference_destinations_and_titles_stop_at_the_next_definition() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let input = "> [a]:\n> /a\n> [b]:\n> /b\n> \"a title\n> over two lines\"\n> [c]:\n> /c\n";
+    let tree = check(input, &options);
+    let definitions: Vec<_> = tree
+        .descendants()
+        .filter(|node| node.kind() == K::REFERENCE_DEFINITION)
+        .map(|node| node.text().to_string())
+        .collect();
+    assert_eq!(
+        definitions,
+        [
+            "[a]:\n> /a\n",
+            "[b]:\n> /b\n> \"a title\n> over two lines\"\n",
+            "[c]:\n> /c\n"
+        ]
+    );
+}
+
+#[test]
+fn jupyter_html_with_utf8_continuation_projects_as_raw_html() {
+    let options = ParserOptions::for_flavor(Flavor::Jupyter);
+    let tree = check("1. a\n  <div>\né\n", &options);
+    let native = panache_parser::to_pandoc_ast_with_options(&tree, &options);
+    assert!(
+        native.contains("RawBlock ( Format \"html\" ) \"<div>\""),
+        "{native}"
+    );
+}

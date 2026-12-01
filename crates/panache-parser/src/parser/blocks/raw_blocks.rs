@@ -209,7 +209,7 @@ pub(super) fn tex_line_has_closer(mut line: &str, closer: &str) -> bool {
     false
 }
 
-fn raw_tex_first<'a>(window: &StrippedLines<'a, '_>) -> &'a str {
+pub(in crate::parser) fn raw_tex_first<'a>(window: &StrippedLines<'a, '_>) -> &'a str {
     if let Some((tail, _)) = window.dispatch_override() {
         return tail;
     }
