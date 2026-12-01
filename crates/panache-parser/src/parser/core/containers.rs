@@ -1485,7 +1485,15 @@ pub(super) fn plan<'a>(
             let parents = &ops[..ops.len() - lazy_quotes];
             let mut prefix = block_prefix(&ops, &planner.frames, false, outer_div_indent, options);
             prefix.lazy_blockquote_gobble = true;
-            let header = prefix.strip_dispatch_line(line);
+            let content = prefix.strip_dispatch_line(line);
+            let bullet = marker(content, options)
+                .filter(|marker| matches!(marker.marker, ListMarker::Bullet(_)));
+            let header = if let Some(marker) = &bullet {
+                let (_, indent) = leading_indent(content);
+                &content[indent + marker.marker_len + marker.spaces_after_bytes..]
+            } else {
+                content
+            };
             if (matched < planner.frames.len()
                 || ContainerPrefix::strip_required_ops(next, &ops).is_none())
                 && ContainerPrefix::strip_required_ops(next, parents).is_some()
@@ -1493,11 +1501,9 @@ pub(super) fn plan<'a>(
                 && try_parse_atx_heading(header).is_none()
                 && !try_parse_fence_open(header, options.dialect)
                     .is_some_and(|fence| fence_enabled(&fence, options))
-                && !header.trim_start().starts_with([':', '>'])
-                && !marker(header, options)
-                    .is_some_and(|next| matches!(next.marker, ListMarker::Bullet(_)))
+                && !header.trim_start().starts_with(':')
                 && (!options.extensions.raw_html || html::detect(header, true).is_none())
-                && let Some(indent) = remaining.strip_suffix(header)
+                && let Some(indent) = remaining.strip_suffix(content)
             {
                 // The quote can omit markers on table lines, but all
                 // enclosing containers still need their prefixes.
@@ -1511,17 +1517,40 @@ pub(super) fn plan<'a>(
                         })
                         .count();
                 let window = StrippedLines::new(&lines[..end], pos, &prefix)
-                    .with_dispatch_tail(header, indent)
+                    .with_dispatch_tail(header, if bullet.is_some() { "" } else { indent })
                     .with_jupyter_lookahead(jupyter_lines);
                 if let Some(table) = prepare_pipe_table(&window, options) {
                     planner.structural_prefixes(prefixes);
+                    let in_list = bullet.is_some();
+                    if let Some(bullet) = bullet {
+                        planner.events.push(Event::Open(K::LIST));
+                        if !indent.is_empty() {
+                            planner.events.push(Event::Whitespace(indent));
+                        }
+                        let (marker_indent, _) = leading_indent(content);
+                        let column = list_item_content_col(
+                            marker_indent,
+                            bullet.marker_len,
+                            bullet.spaces_after_cols,
+                            options,
+                        );
+                        planner.frames.push(Frame::List {
+                            marker: bullet.marker.clone(),
+                            indent: marker_indent,
+                        });
+                        planner.frames.push(Frame::Item {
+                            column,
+                            empty_opener: false,
+                        });
+                        planner.events.push(Event::Item(content, bullet, false));
+                    }
                     let end = pos + table.lines_consumed;
                     planner.events.push(Event::BodyPipeTable(
                         pos..end,
                         prefix,
                         table,
                         header,
-                        indent,
+                        if in_list { "" } else { indent },
                     ));
                     pos = end;
                     continue;
@@ -1876,7 +1905,14 @@ pub(super) fn plan<'a>(
                         }));
             let continues_after_quote_fence = !commonmark
                 && matches!(unmatched, Some(Frame::Quote(_)))
-                && matches!(planner.events.last(), Some(Event::Fence(_, _, _, _, true)))
+                && matches!(
+                    planner.events.last(),
+                    Some(
+                        Event::Fence(_, _, _, _, true)
+                            | Event::IndentedCode(..)
+                            | Event::PlannedIndentedCode(..)
+                    )
+                )
                 && is_quote_prose(remaining, options, false);
             let continues_after_special_block = after_line_or_tex_block
                 && matches!(unmatched, Some(Frame::Quote(_) | Frame::Item { .. }));
@@ -2238,7 +2274,14 @@ pub(super) fn plan<'a>(
             && options.extensions.yaml_metadata_block
             && super::is_metadata_open_delim(remaining)
             && planner.paragraph.is_empty()
-            && matches!(planner.frames.last(), Some(Frame::Item { .. }))
+            && matches!(
+                planner
+                    .frames
+                    .iter()
+                    .rev()
+                    .find(|frame| !matches!(frame, Frame::Div { .. })),
+                Some(Frame::Item { .. })
+            )
             && !planner
                 .frames
                 .iter()
@@ -2268,7 +2311,7 @@ pub(super) fn plan<'a>(
         let is_quoted_pipe_table_header = |planner: &Planner<'_, '_>, remaining: &str| {
             !commonmark
                 && options.extensions.pipe_tables
-                && matches!(planner.frames.last(), Some(Frame::Quote(_)))
+                && (matches!(planner.frames.last(), Some(Frame::Quote(_))) || bare_item_block)
                 && planner.paragraph.is_empty()
                 && remaining.contains('|')
                 && next_line
@@ -2577,7 +2620,6 @@ pub(super) fn plan<'a>(
                     planner.close_to(planner.frames.len() - 1);
                     div_closed_by_list = true;
                 }
-                task_body = is_task_checkbox(tail);
                 let nested_start_restricted = !commonmark
                     && !matches!(planner.frames.last(), Some(Frame::List { .. }))
                     && planner
@@ -2704,12 +2746,19 @@ pub(super) fn plan<'a>(
                         tabbed_pipe_header = true;
                     }
                 }
-                planner.events.push(Event::Item(item_line, next, true));
                 nested_item_on_marker_line = opened_item;
                 planner.frames.push(Frame::Item {
                     column,
                     empty_opener: is_blank_line(tail),
                 });
+                let checkbox = is_task_checkbox(tail);
+                let checkbox_in_term = checkbox
+                    && !commonmark
+                    && definition_term(lines, pos, &planner.frames, options).is_some();
+                task_body = checkbox && !checkbox_in_term;
+                planner
+                    .events
+                    .push(Event::Item(item_line, next, !checkbox_in_term));
                 remaining = tail;
                 list_frame_start = tail;
                 list_columns = 0;
@@ -2962,6 +3011,11 @@ pub(super) fn plan<'a>(
             if let Some(tail) = ContainerPrefix::strip_required_ops(next, &ops)
                 && vitepress::frame_indent(tail, &next[..next.len() - tail.len()]).0 < 4
                 && try_parse_setext_heading(&[remaining, tail], 0).is_some()
+                && !(opened_item
+                    && remaining.trim_start().starts_with("<!--")
+                    && remaining.trim_end().ends_with("-->")
+                    && leading_indent(tail).0 > 0
+                    && try_parse_horizontal_rule(tail).is_some())
                 && (super::pandoc_setext_block_candidate(remaining, options, |closer| {
                     let mut prefix = block_prefix(
                         &ops,
@@ -3556,8 +3610,10 @@ pub(super) fn plan<'a>(
                                 [quotes @ .., Frame::List { .. }, Frame::Item { .. }]
                                     if quotes.iter().all(|frame| matches!(frame, Frame::Quote(_)))
                             ))
-                        .then(|| count_blockquote_markers(line).1)
-                        .filter(|tail| is_quote_prose(tail, options, false))
+                        .then(|| {
+                            ContainerPrefix::strip_required_ops(line, &ops[..ops.len() - 1])
+                                .unwrap_or_else(|| count_blockquote_markers(line).1)
+                        })
                     })
                 });
                 if !commonmark
@@ -3568,6 +3624,7 @@ pub(super) fn plan<'a>(
                                 .get(pos + 2)
                                 .and_then(|line| ContainerPrefix::strip_required_ops(line, &ops))
                                 .is_some_and(|line| try_parse_pipe_separator(line).is_some()))
+                            || try_parse_atx_heading(tail).is_some()
                             || (!is_blank_line(tail)
                                 && definition_term(lines, pos + 1, &planner.frames, options)
                                     .is_some())
@@ -3662,6 +3719,7 @@ pub(super) fn plan<'a>(
         } else if !opener_as_text
             && planner.paragraph.is_empty()
             && !vitepress_flavor
+            && !after_html
             && (if commonmark && list_columns > 0 && !in_body {
                 commonmark_list_indent(list_frame_start, list_columns)
             } else if (commonmark && in_body)
@@ -3828,6 +3886,8 @@ pub(super) fn plan<'a>(
                 } else {
                     prefix
                 };
+                let mut prefix = prefix;
+                prefix.allow_tabbed_quote_indent = true;
                 let window = StrippedLines::new(lines, pos, &prefix);
                 let (end, closed) =
                     fenced_code_end(&window, &fence, options.dialect, myst_closer.as_ref());
@@ -3850,11 +3910,15 @@ pub(super) fn plan<'a>(
                         false,
                     ));
                 } else {
+                    let tabbed_quote = matches!(planner.frames.last(), Some(Frame::Quote(_)))
+                        && line[..line.len() - remaining.len()].contains('\t')
+                        && prefix.strip_line_0_for_emission(line) != first;
+                    let first = (opened_item || tabbed_quote).then_some(first);
                     planner.events.push(Event::PlannedFence(
                         pos..end,
                         fence,
                         prefix,
-                        opened_item.then_some(first),
+                        first,
                         closed,
                         false,
                     ));
@@ -4278,6 +4342,12 @@ pub(super) fn plan<'a>(
                 || leading_indent(line).0 < 4
                 || leading_indent(line).0 == list_columns)
             && try_parse_setext_heading(&["text\n", remaining], 0).is_some()
+            && (commonmark
+                || !matches!(planner.frames.last(), Some(Frame::Definition { .. }))
+                || leading_indent(count_blockquote_markers(line).1).0 < list_columns + 4)
+            && !(options.extensions.mmd_link_attributes
+                && matches!(planner.frames.last(), Some(Frame::Quote(_)))
+                && count_blockquote_markers(line).1.starts_with('\t'))
             && (!vitepress_flavor || {
                 let (depth, tail) = count_blockquote_markers(line);
                 let prefix = ContainerPrefix::from_ops(&container_ops(&planner.frames), false);
@@ -4399,6 +4469,18 @@ pub(super) fn plan<'a>(
             && options.extensions.raw_html
             && let Some(kind) = try_parse_html_block_start(remaining, true).or_else(|| {
                 let (columns, bytes) = leading_indent(line);
+                let quote_tab = remaining.starts_with('\t')
+                    && prefixes
+                        .iter()
+                        .any(|part| matches!(part, Prefix::Quote(..)))
+                    && vitepress::frame_indent(remaining, &line[..line.len() - remaining.len()]).0
+                        < 4;
+                if quote_tab {
+                    return try_parse_html_block_start(
+                        remaining.trim_start_matches([' ', '\t']),
+                        true,
+                    );
+                }
                 (list_columns > 0
                     && columns >= list_columns
                     && columns - list_columns < 4

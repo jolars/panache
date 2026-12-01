@@ -107,6 +107,8 @@ pub(crate) struct ContainerPrefix {
     /// reads its body straight out of `lines[..]` through this prefix, so
     /// without the gobble here only its first line is de-indented.
     pub lazy_blockquote_gobble: bool,
+    /// Resolve tabs before an explicit quote marker at their physical columns.
+    pub allow_tabbed_quote_indent: bool,
     /// True when a fenced div is open anywhere on the stack. Pandoc
     /// bounds the block a scan tracks at a bare `:::` through two
     /// guards, and one of them always applies while a div is open: a
@@ -245,6 +247,7 @@ impl ContainerPrefix {
             ops,
             list_marker_consumed_on_line_0: false,
             lazy_blockquote_gobble: false,
+            allow_tabbed_quote_indent: false,
             div_closer_indent: None,
             note_marker_op_bound: None,
             list_start_detect: None,
@@ -301,6 +304,7 @@ impl ContainerPrefix {
             ops,
             list_marker_consumed_on_line_0,
             lazy_blockquote_gobble: dialect == Dialect::Pandoc,
+            allow_tabbed_quote_indent: false,
             div_closer_indent: None,
             note_marker_op_bound: None,
             list_start_detect: None,
@@ -424,6 +428,7 @@ impl ContainerPrefix {
             ops: SmallVec::from_slice(ops_slice),
             list_marker_consumed_on_line_0,
             lazy_blockquote_gobble: false,
+            allow_tabbed_quote_indent: false,
             div_closer_indent: None,
             note_marker_op_bound: None,
             list_start_detect: None,
@@ -539,10 +544,27 @@ impl ContainerPrefix {
         line
     }
 
-    pub fn strip_required_ops<'a>(mut line: &'a str, ops: &[StripOp]) -> Option<&'a str> {
+    pub fn strip_required_ops<'a>(line: &'a str, ops: &[StripOp]) -> Option<&'a str> {
+        Self::strip_required_ops_with_quote_tabs(line, ops, false)
+    }
+
+    pub(crate) fn strip_required_fence_prefix<'a>(&self, line: &'a str) -> Option<&'a str> {
+        Self::strip_required_ops_with_quote_tabs(line, self.ops(), self.allow_tabbed_quote_indent)
+    }
+
+    fn strip_required_ops_with_quote_tabs<'a>(
+        raw: &'a str,
+        ops: &[StripOp],
+        allow_tabbed_quote_indent: bool,
+    ) -> Option<&'a str> {
+        let mut line = raw;
         for &op in ops {
             match op {
                 StripOp::BlockQuoteMarker => {
+                    if allow_tabbed_quote_indent {
+                        let bytes = tabbed_quote_indent(raw, line);
+                        line = &line[bytes..];
+                    }
                     let (tail, count) = strip_blockquote_markers_counted(line, 1);
                     if count == 0 {
                         return None;
@@ -619,6 +641,7 @@ impl ContainerPrefix {
             ops,
             list_marker_consumed_on_line_0: self.list_marker_consumed_on_line_0,
             lazy_blockquote_gobble: self.lazy_blockquote_gobble,
+            allow_tabbed_quote_indent: self.allow_tabbed_quote_indent,
             div_closer_indent: self.div_closer_indent,
             note_marker_op_bound,
             list_start_detect: self.list_start_detect,
@@ -1559,6 +1582,16 @@ enum RawPieceKind {
 
 type RawPieces = SmallVec<[(RawPieceKind, Range<usize>); 4]>;
 
+fn tabbed_quote_indent(raw: &str, tail: &str) -> usize {
+    let (columns, bytes) =
+        super::vitepress_containers::frame_indent(tail, &raw[..raw.len() - tail.len()]);
+    if columns < 4 && tail[..bytes].contains('\t') && tail[bytes..].starts_with('>') {
+        bytes
+    } else {
+        0
+    }
+}
+
 fn prefix_pieces<'a>(prefix: &ContainerPrefix, content_line: &'a str) -> (RawPieces, &'a str) {
     let ops = prefix.ops();
     let mut pieces = RawPieces::new();
@@ -1577,6 +1610,13 @@ fn prefix_pieces<'a>(prefix: &ContainerPrefix, content_line: &'a str) -> (RawPie
             }
             StripOp::BlockQuoteMarker => {
                 let run = blockquote_run_len(&ops[i..]);
+                if prefix.allow_tabbed_quote_indent {
+                    let bytes = tabbed_quote_indent(content_line, s);
+                    if bytes > 0 {
+                        pieces.push((RawPieceKind::Indent, offset(s)..offset(s) + bytes));
+                        s = &s[bytes..];
+                    }
+                }
                 let (stripped, consumed) = strip_blockquote_markers_counted(s, run);
                 pieces.push((RawPieceKind::BqRun, offset(s)..offset(stripped)));
                 s = stripped;

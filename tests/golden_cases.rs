@@ -1279,3 +1279,98 @@ fn list_and_quote_boundary_regressions_format_idempotently() {
         assert_eq!(format(&output, Some(config), None), output, "{input:?}");
     }
 }
+
+#[test]
+fn reviewed_parser_precedence_formats_idempotently() {
+    for (flavor, input, expected) in [
+        (Flavor::Pandoc, "1. 2. [x] done\n", "1. 2. [x] done\n"),
+        (
+            Flavor::VitePress,
+            "- Item\n  \t> ```\n  \t> code\n  \t> ```\n",
+            "- Item\n  > ```\n  > code\n  > ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            ">    999. \t```\n> ***\n",
+            ">   999.    ```\n> ------------------------------------------------------------------------------\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "> - Item\n>\t<!-- comment\n> Body -->\n",
+            "> - Item\n> \t<!-- comment\n> Body -->\n",
+        ),
+        (Flavor::Pandoc, "-\n# Heading\n", "- # Heading\n"),
+        (
+            Flavor::Pandoc,
+            "-\n> A | B\n  --|--\n  a | b\n",
+            "- | > A | B   |\n  | --- | --- |\n  | a   | b   |\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> <hr>\n- A | B\n--|--\na | b\n",
+            "> <hr>\n> - | A   | B   |\n>   | --- | --- |\n>   | a   | b   |\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> <hr>\n- A | B\n--|--\na | b\n- sibling\n",
+            "> <hr>\n> - | A   | B   |\n>   | --- | --- |\n>   | a   | b   |\n> - sibling\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> <hr>\n> > A | B\n--|--\na | b\n",
+            "> <hr>\n> | > A | B   |\n> | --- | --- |\n> | a   | b   |\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- ::: {.c}\n\n  ---\n  title: Example\n  ---\n\n  :::\n",
+            "- ::: {.c}\n\n  ---\n  title: Example\n  ---\n\n  :::\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "[repo]\n\n[repo]: /link\n: The repo path.\n",
+            "[repo]\n\n[repo]: /link\n:   The repo path.\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- [x] Task title\n  :   The task description.\n",
+            "- [x] Task title\n  :   The task description.\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "<hr>\n\t***\n",
+            "<hr>\n\n--------------------------------------------------------------------------------\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> > <hr>\n> > \tText\n",
+            "> > <hr>\n> > Text\n",
+        ),
+        (Flavor::Pandoc, "<hr>\n| A\n===\n", "<hr>\n# | A\n"),
+        (
+            Flavor::Pandoc,
+            "- <!-- note -->\n    ---\n",
+            "- <!-- note -->\n\n  ------------------------------------------------------------------------------\n",
+        ),
+        (Flavor::Pandoc, "Term\n: a\n    ===\n", "Term\n:   a ===\n"),
+        (
+            Flavor::MultiMarkdown,
+            "> Heading [id]  \n>\t---\n",
+            "> Heading [id]  \n> \\---\n",
+        ),
+        (
+            Flavor::Pandoc,
+            ">     code\nprose\n",
+            "> ```\n> code\n> ```\n>\n> prose\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}

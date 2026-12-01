@@ -1138,7 +1138,17 @@ impl Formatter {
             {
                 // Outdenting ends an unclosed fence. Preserve the list
                 // boundary so a following block cannot become its content.
-                let source_indent = total_indent + self.container_content_offset(leading_block);
+                let source_indent = total_indent
+                    + node
+                        .first_token()
+                        .zip(leading_block.first_token())
+                        .map_or_else(
+                            || self.container_content_offset(leading_block),
+                            |(item, block)| {
+                                crate::syntax::source_column(&block)
+                                    .saturating_sub(crate::syntax::source_column(&item))
+                            },
+                        );
                 let extra = source_indent.saturating_sub(hanging);
                 // CommonMark accepts at most four spaces of marker padding
                 // before a fence. Keep any excess before the marker.

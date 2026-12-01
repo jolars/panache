@@ -4897,3 +4897,134 @@ fn pandoc_pipe_separator_can_belong_to_a_quoted_ordered_item() {
         .unwrap();
     assert_eq!(table.parent().unwrap().kind(), K::LIST_ITEM);
 }
+
+#[test]
+fn pandoc_rejected_ordered_sublist_keeps_checkbox_text() {
+    let tree = check(
+        "1. 2. [x] done\n",
+        &ParserOptions::for_flavor(Flavor::Pandoc),
+    );
+    assert_eq!(
+        tree.descendants()
+            .filter(|node| node.kind() == K::LIST_ITEM)
+            .count(),
+        1
+    );
+    assert!(
+        !tree
+            .descendants_with_tokens()
+            .any(|element| element.kind() == K::TASK_CHECKBOX)
+    );
+}
+
+#[test]
+fn vitepress_tab_indented_list_quote_keeps_the_entire_fence() {
+    let tree = check(
+        "- Item\n  \t> ```\n  \t> code\n  \t> ```\n",
+        &ParserOptions::for_flavor(Flavor::VitePress),
+    );
+    let fence = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_BLOCK)
+        .unwrap();
+    assert_eq!(fence.parent().unwrap().kind(), K::BLOCK_QUOTE);
+    assert!(
+        fence
+            .children()
+            .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
+    );
+    assert_eq!(
+        fence
+            .descendants_with_tokens()
+            .filter(|element| element.kind() == K::CODE_FENCE_MARKER)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn pandoc_block_precedence_keeps_nested_structure() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for (input, kind, parent) in [
+        ("-\n# Heading\n", K::HEADING, K::LIST_ITEM),
+        (
+            "-\n> A | B\n  --|--\n  a | b\n",
+            K::PIPE_TABLE,
+            K::LIST_ITEM,
+        ),
+        (
+            "> <hr>\n- A | B\n--|--\na | b\n",
+            K::PIPE_TABLE,
+            K::LIST_ITEM,
+        ),
+        (
+            "> <hr>\n> > A | B\n--|--\na | b\n",
+            K::PIPE_TABLE,
+            K::BLOCK_QUOTE,
+        ),
+        (
+            "- ::: {.c}\n\n  ---\n  title: Example\n  ---\n\n  :::\n",
+            K::YAML_METADATA,
+            K::FENCED_DIV,
+        ),
+        (
+            "[repo]: /link\n: The repo path.\n",
+            K::DEFINITION_LIST,
+            K::DOCUMENT,
+        ),
+        (
+            "- [x] Task title\n  :   The task description.\n",
+            K::DEFINITION_LIST,
+            K::LIST_ITEM,
+        ),
+        ("<hr>\n\t***\n", K::HORIZONTAL_RULE, K::DOCUMENT),
+        ("<hr>\n| A\n===\n", K::HEADING, K::DOCUMENT),
+        (
+            "- <!-- note -->\n    ---\n",
+            K::HORIZONTAL_RULE,
+            K::LIST_ITEM,
+        ),
+        ("Term\n: a\n    ===\n", K::PLAIN, K::DEFINITION),
+        (">     code\nprose\n", K::PARAGRAPH, K::BLOCK_QUOTE),
+        ("> > <hr>\n> > \tText\n", K::PARAGRAPH, K::BLOCK_QUOTE),
+    ] {
+        let tree = check(input, &options);
+        assert!(
+            tree.descendants().any(|node| node.kind() == kind
+                && node.parent().is_some_and(|node| node.kind() == parent)),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn multimarkdown_tabbed_underline_keeps_the_quote_hard_break() {
+    let tree = check(
+        "> Heading [id]  \n>\t---\n",
+        &ParserOptions::for_flavor(Flavor::MultiMarkdown),
+    );
+    assert!(!tree.descendants().any(|node| node.kind() == K::HEADING));
+    assert!(
+        tree.descendants_with_tokens()
+            .any(|element| element.kind() == K::HARD_LINE_BREAK)
+    );
+}
+
+#[test]
+fn pandoc_lazy_table_in_quoted_list_keeps_following_item() {
+    let tree = check(
+        "> <hr>\n- A | B\n--|--\na | b\n- sibling\n",
+        &ParserOptions::for_flavor(Flavor::Pandoc),
+    );
+    let list = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST)
+        .unwrap();
+    assert_eq!(list.parent().unwrap().kind(), K::BLOCK_QUOTE);
+    assert_eq!(
+        list.children()
+            .filter(|node| node.kind() == K::LIST_ITEM)
+            .count(),
+        2
+    );
+}

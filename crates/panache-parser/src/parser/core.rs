@@ -560,6 +560,7 @@ fn plan<'a>(
             && options.extensions.reference_links
             && marker == Some(b'[')
             && !content.starts_with("[^")
+            && (commonmark || !containers::root_definition_term(lines, pos, options))
             && let Some(spans) = reference_definition_spans(
                 source_span(
                     input,
@@ -609,7 +610,12 @@ fn plan<'a>(
             && (pos == 0
                 || matches!(
                     blocks.last(),
-                    Some(Block::Blank(_) | Block::Setext(..) | Block::OpenDiv(..))
+                    Some(
+                        Block::Blank(_)
+                            | Block::Setext(..)
+                            | Block::OpenDiv(..)
+                            | Block::PandocHtml(_)
+                    )
                 ))
             && matches!(marker, Some(b'<' | b'\\' | b'|'))
             && root_setext_heading(lines, pos)
@@ -726,7 +732,10 @@ fn plan<'a>(
             blocks.push(Block::DashTable(pos, table));
             pos += consumed;
             continue;
-        } else if indent < 4
+        } else if (indent < 4
+            || (!commonmark
+                && line[..indent_bytes].contains('\t')
+                && matches!(blocks.last(), Some(Block::PandocHtml(_)))))
             && matches!(marker, Some(b'*' | b'-' | b'_'))
             && (commonmark || fresh)
             && try_parse_horizontal_rule(line).is_some()

@@ -71,40 +71,37 @@ impl Formatter {
                         continue;
                     }
                     let para_start = self.output.len();
-                    match wrap_mode {
-                        WrapMode::Preserve => {
-                            let escaped = self.config.formatter_extensions.escaped_line_breaks;
-                            for line in preserve_lines_unprefixed(child, escaped) {
-                                if line.is_empty() {
-                                    self.output.push_str(content_prefix.trim_end());
-                                } else {
-                                    self.output.push_str(&content_prefix);
-                                    self.output.push_str(&line);
-                                }
-                                self.output.push('\n');
-                            }
-                        }
+                    let lines = match wrap_mode {
+                        WrapMode::Preserve => preserve_lines_unprefixed(
+                            child,
+                            self.config.formatter_extensions.escaped_line_breaks,
+                        ),
                         WrapMode::Reflow => {
                             let width = self.config.line_width.saturating_sub(content_prefix.len());
-                            let lines = self.wrapped_lines_for_paragraph(child, width);
-                            for line in lines {
-                                self.output.push_str(&content_prefix);
-                                self.output.push_str(&line);
-                                self.output.push('\n');
-                            }
+                            self.wrapped_lines_for_paragraph(child, width)
                         }
-                        WrapMode::Sentence | WrapMode::Semantic => {
-                            let lines = if matches!(wrap_mode, WrapMode::Semantic) {
-                                self.semantic_lines_for_paragraph(child)
-                            } else {
-                                self.sentence_lines_for_paragraph(child)
-                            };
-                            for line in lines {
-                                self.output.push_str(&content_prefix);
-                                self.output.push_str(&line);
-                                self.output.push('\n');
+                        WrapMode::Sentence => self.sentence_lines_for_paragraph(child),
+                        WrapMode::Semantic => self.semantic_lines_for_paragraph(child),
+                    };
+                    for (index, line) in lines.iter().enumerate() {
+                        if matches!(wrap_mode, WrapMode::Preserve) && line.is_empty() {
+                            self.output.push_str(&blank_prefix);
+                        } else {
+                            self.output.push_str(&content_prefix);
+                            // Removing indentation can expose a literal
+                            // underline after a MultiMarkdown hard break.
+                            if self.config.parser_extensions.mmd_link_attributes
+                                && index > 0
+                                && line.starts_with(['-', '='])
+                                && panache_parser::parser::blocks::headings::try_parse_setext_heading(
+                                    &["text\n", line], 0,
+                                ).is_some()
+                            {
+                                self.output.push('\\');
                             }
+                            self.output.push_str(line);
                         }
+                        self.output.push('\n');
                     }
                     self.guard_definition_marker_start(para_start, 0);
                 }

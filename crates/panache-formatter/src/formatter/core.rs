@@ -580,7 +580,7 @@ impl Formatter {
         col
     }
 
-    fn advance_col(start: usize, s: &str) -> usize {
+    pub(super) fn advance_col(start: usize, s: &str) -> usize {
         let mut col = start;
         for c in s.chars() {
             if c == '\t' {

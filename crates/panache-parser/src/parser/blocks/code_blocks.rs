@@ -8,8 +8,7 @@ use rowan::{GreenNodeBuilder, TextRange};
 
 use super::blockquotes::{count_blockquote_markers, strip_n_blockquote_markers};
 use super::container_prefix::{
-    ContainerPrefix, StripOp, StrippedLines, advance_emitted_marker_columns,
-    content_line_prefix_tail,
+    StripOp, StrippedLines, advance_emitted_marker_columns, content_line_prefix_tail,
 };
 use super::myst_directives::DirectiveCloser;
 use crate::options::{Flavor, ParserOptions};
@@ -1113,7 +1112,7 @@ pub(crate) fn fenced_code_end(
     for &line in &window.raw()[end..] {
         let has_quotes = if quote_in_list {
             // The list indent can sit between two quote markers.
-            ContainerPrefix::strip_required_ops(line, ops).is_some()
+            prefix.strip_required_fence_prefix(line).is_some()
         } else {
             let probe = if bq_outer {
                 line

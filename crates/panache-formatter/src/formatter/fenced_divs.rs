@@ -112,7 +112,23 @@ impl Formatter {
                 continue;
             }
             previous_was_blank = false;
-            if child.kind() == SyntaxKind::CODE_BLOCK
+            if in_list_item && child.kind() == SyntaxKind::YAML_METADATA {
+                // A metadata opener needs a blank line. The CST retains its
+                // original list indent, which the containing item adds back.
+                if !self.output.ends_with("\n\n") {
+                    self.output.push('\n');
+                }
+                let text = child.text().to_string();
+                let delimiter = text.trim_start_matches([' ', '\t']);
+                let source = Self::advance_col(0, &text[..text.len() - delimiter.len()]);
+                let text = super::raw::reindent_lines(&text, source, indent, false).unwrap_or(text);
+                self.output.push_str(&text);
+                if !self.output.ends_with('\n') {
+                    self.output.push('\n');
+                }
+                self.output.push('\n');
+                previous_was_blank = true;
+            } else if child.kind() == SyntaxKind::CODE_BLOCK
                 && (indent > 0
                     || in_list_item
                         && !child
