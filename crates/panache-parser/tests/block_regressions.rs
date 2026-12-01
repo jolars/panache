@@ -5028,3 +5028,102 @@ fn pandoc_lazy_table_in_quoted_list_keeps_following_item() {
         2
     );
 }
+
+#[test]
+fn pandoc_bare_nested_bullet_keeps_lazy_prose() {
+    for input in ["- a\n  *\n  b\n", "- a\n  * b\n    +\n    b\n"] {
+        let tree = check(input, &ParserOptions::default());
+        let item = tree
+            .descendants()
+            .filter(|node| node.kind() == K::LIST_ITEM)
+            .last()
+            .unwrap();
+        assert!(
+            item.children()
+                .any(|node| node.kind() == K::PLAIN && node.text().to_string().contains('b')),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn commonmark_does_not_accept_an_indented_setext_underline_inside_a_list() {
+    let tree = check(
+        "- a\n    \t===\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    assert!(!tree.descendants().any(|node| node.kind() == K::HEADING));
+}
+
+#[test]
+fn pandoc_unmarked_blank_separates_quotes_inside_a_body() {
+    for input in [
+        "Term\n:   > Intro\n\n    > ### Heading\n",
+        "[^id]: > Intro\n\n    > ### Heading\n",
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        let quotes: Vec<_> = tree
+            .descendants()
+            .filter(|node| node.kind() == K::BLOCK_QUOTE)
+            .collect();
+        assert_eq!(quotes.len(), 2, "{input:?}");
+        assert_eq!(quotes[0].parent(), quotes[1].parent(), "{input:?}");
+        assert!(
+            quotes[1].children().any(|node| node.kind() == K::HEADING),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn pandoc_setext_heading_takes_precedence_after_atx_heading() {
+    let tree = check("# Heading\n| verse\n===\n", &ParserOptions::default());
+    assert_eq!(
+        tree.children()
+            .filter(|node| node.kind() == K::HEADING)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn pandoc_indented_pipe_after_list_html_is_prose() {
+    let tree = check("- <!-- x -->\n   | A\n", &ParserOptions::default());
+    let item = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST_ITEM)
+        .unwrap();
+    assert!(item.children().any(|node| node.kind() == K::PLAIN));
+    assert!(!tree.descendants().any(|node| node.kind() == K::LINE_BLOCK));
+}
+
+#[test]
+fn quarto_html_tags_in_closed_fence_allow_distant_token_reuse() {
+    let options = ParserOptions::for_flavor(Flavor::Quarto);
+    let input = format!(
+        "```html\n{}```\n\nA person cant finish yet.\n",
+        "<div></div>\n".repeat(100)
+    );
+    let tree = check(&input, &options);
+    let start = input.find("cant").unwrap() + 3;
+    let edit = Edit {
+        range: start..start,
+        insert: "'".into(),
+    };
+    let updated = edit.apply(&input);
+    let result = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options).unwrap();
+    assert_eq!(result.strategy, ReparseStrategy::Token);
+    assert_eq!(result.green, check(&updated, &options).green().to_owned());
+}
+
+#[test]
+fn commonmark_quote_reference_keeps_adjacent_html_inline() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for input in ["> [r]: /x\n<span>\n", "> [r]: /x\n> <span>\n"] {
+        let tree = check(input, &options);
+        assert!(tree.descendants().any(|node| node.kind() == K::INLINE_HTML));
+        assert!(!tree.descendants().any(|node| node.kind() == K::HTML_BLOCK));
+    }
+    let tree = check("> [r]: /x\n>\n> <span>\n", &options);
+    assert!(tree.descendants().any(|node| node.kind() == K::HTML_BLOCK));
+}

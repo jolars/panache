@@ -114,6 +114,15 @@ impl Formatter {
             && is_block_element(next.kind())
             && next.kind() != SyntaxKind::REFERENCE_DEFINITION
             && next.kind() != SyntaxKind::FOOTNOTE_DEFINITION
+            // A blank would let a standalone tag start a raw HTML block.
+            && !(self.config.dialect() == panache_parser::Dialect::CommonMark
+                && matches!(next.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN)
+                && next
+                    .first_child()
+                    .is_some_and(|child| child.kind() == SyntaxKind::INLINE_HTML)
+                && node
+                    .parent()
+                    .is_some_and(|parent| parent.kind() == SyntaxKind::BLOCK_QUOTE))
             && !self.output.ends_with("\n\n")
         {
             self.output.push('\n');

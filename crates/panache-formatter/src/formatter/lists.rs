@@ -4,7 +4,7 @@ use crate::formatter::inline_layout::{self, WrapStrategy};
 use crate::formatter::tables;
 use crate::syntax::{AstNode, DefinitionItem, FencedDiv, SyntaxKind, SyntaxNode};
 use panache_parser::parser::blocks::definition_lists::try_parse_definition_marker;
-use panache_parser::parser::blocks::headings::try_parse_atx_heading;
+use panache_parser::parser::blocks::headings::{try_parse_atx_heading, try_parse_setext_heading};
 use panache_parser::parser::blocks::horizontal_rules::try_parse_horizontal_rule;
 use rowan::NodeOrToken;
 
@@ -12,6 +12,10 @@ use super::Formatter;
 use super::paragraphs::trim_prose_indent;
 use super::preserve::{preserve_lines, preserve_lines_unprefixed};
 use super::utils::is_block_element;
+
+fn is_literal_setext_underline(line: &str) -> bool {
+    line.starts_with(['=', '-']) && try_parse_setext_heading(&["text\n", line], 0).is_some()
+}
 
 impl Formatter {
     pub(super) fn format_definition_list(&mut self, node: &SyntaxNode, indent: usize) {
@@ -597,9 +601,15 @@ impl Formatter {
         match wrap_mode {
             WrapMode::Preserve => {
                 let escaped = self.config.formatter_extensions.escaped_line_breaks;
-                for line in preserve_lines_unprefixed(node, escaped) {
+                for (index, line) in preserve_lines_unprefixed(node, escaped).iter().enumerate() {
                     self.output.push_str(&" ".repeat(indent));
-                    self.output.push_str(&line);
+                    if self.config.dialect() == panache_parser::Dialect::CommonMark
+                        && index > 0
+                        && is_literal_setext_underline(line)
+                    {
+                        self.output.push('\\');
+                    }
+                    self.output.push_str(line);
                     self.output.push('\n');
                 }
             }
@@ -625,6 +635,17 @@ impl Formatter {
             }
         }
 
+        // A paragraph following a block can start with an indented literal
+        // pipe. Normalizing the indent would let Pandoc read it as a line block.
+        let content_start = para_start + indent;
+        if self.config.parser_extensions.line_blocks
+            && self
+                .output
+                .get(content_start..)
+                .is_some_and(|text| text.starts_with("| ") || text.starts_with("|\n"))
+        {
+            self.output.insert(content_start, '\\');
+        }
         self.guard_definition_marker_start(para_start, indent);
     }
 
@@ -1423,6 +1444,13 @@ impl Formatter {
                     }
                 } else {
                     self.output.push_str(&" ".repeat(text_continuation));
+                }
+                if matches!(wrap_mode, WrapMode::Preserve)
+                    && self.config.dialect() == panache_parser::Dialect::CommonMark
+                    && i > 0
+                    && is_literal_setext_underline(line)
+                {
+                    self.output.push('\\');
                 }
                 self.output
                     .push_str(if matches!(wrap_mode, WrapMode::Preserve) {

@@ -1230,7 +1230,7 @@ pub(super) fn plan<'a>(
                 if is_blank_line(line) && matches!(planner.frames.first(), Some(Frame::Quote(_))) {
                     0
                 } else {
-                    body_blank_depth(&planner.frames, lines, blank_lookahead.0, options)
+                    body_blank_depth(&planner.frames, matched, lines, blank_lookahead.0, options)
                 };
             // A marked blank belongs to the quote even when the next
             // nonblank line will continue it without a marker.
@@ -3604,16 +3604,22 @@ pub(super) fn plan<'a>(
                 let ops = container_ops(&planner.frames);
                 let continuation = lines.get(pos + 1).and_then(|line| {
                     ContainerPrefix::strip_required_ops(line, &ops).or_else(|| {
-                        (!commonmark
-                            && matches!(
-                                planner.frames.as_slice(),
-                                [quotes @ .., Frame::List { .. }, Frame::Item { .. }]
-                                    if quotes.iter().all(|frame| matches!(frame, Frame::Quote(_)))
-                            ))
-                        .then(|| {
-                            ContainerPrefix::strip_required_ops(line, &ops[..ops.len() - 1])
-                                .unwrap_or_else(|| count_blockquote_markers(line).1)
-                        })
+                        let [parents @ .., Frame::List { .. }, Frame::Item { .. }] =
+                            planner.frames.as_slice()
+                        else {
+                            return None;
+                        };
+                        if commonmark {
+                            return None;
+                        }
+                        ContainerPrefix::strip_required_ops(line, &container_ops(parents)).or_else(
+                            || {
+                                parents
+                                    .iter()
+                                    .all(|frame| matches!(frame, Frame::Quote(_)))
+                                    .then(|| count_blockquote_markers(line).1)
+                            },
+                        )
                     })
                 });
                 if !commonmark
@@ -4342,6 +4348,14 @@ pub(super) fn plan<'a>(
                 || leading_indent(line).0 < 4
                 || leading_indent(line).0 == list_columns)
             && try_parse_setext_heading(&["text\n", remaining], 0).is_some()
+            && (!commonmark || {
+                let (columns, bytes) = leading_indent(remaining);
+                if remaining[..bytes].contains('\t') {
+                    commonmark_list_indent(list_frame_start, list_columns) < 4
+                } else {
+                    columns < 4
+                }
+            })
             && (commonmark
                 || !matches!(planner.frames.last(), Some(Frame::Definition { .. }))
                 || leading_indent(count_blockquote_markers(line).1).0 < list_columns + 4)
@@ -4491,7 +4505,10 @@ pub(super) fn plan<'a>(
                 .then(|| try_parse_html_block_start(&line[bytes..], true))
                 .flatten()
             })
-            && (planner.paragraph.is_empty() || !matches!(kind, HtmlBlockType::Type7))
+            // References are removed from the paragraph after block recognition.
+            && (!matches!(kind, HtmlBlockType::Type7)
+                || (planner.paragraph.is_empty()
+                    && !matches!(planner.events.last(), Some(Event::Reference(..)))))
         {
             let ops = container_ops(&planner.frames);
             let prefix = ContainerPrefix::from_ops(&ops, false);
@@ -4618,6 +4635,7 @@ pub(super) fn plan<'a>(
             && !definition_opener
             && planner.paragraph.is_empty()
             && try_parse_line_block_start(remaining).is_some()
+            && (opened_item || list_columns == 0 || remaining.starts_with('|'))
             && (remaining.starts_with('|')
                 || !matches!(planner.events.last(), Some(Event::LineBlock(..))))
             && (opened_item

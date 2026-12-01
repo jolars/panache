@@ -612,6 +612,7 @@ fn plan<'a>(
                     blocks.last(),
                     Some(
                         Block::Blank(_)
+                            | Block::Atx(..)
                             | Block::Setext(..)
                             | Block::OpenDiv(..)
                             | Block::PandocHtml(_)

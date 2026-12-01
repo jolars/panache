@@ -124,6 +124,32 @@ pub(super) fn format_code_block(
                 return;
             }
         }
+        if config.dialect() == panache_parser::Dialect::CommonMark
+            && config.flavor != Flavor::VitePress
+            && let Some(content_column) = list_item_content_column(node)
+        {
+            for token in node
+                .descendants_with_tokens()
+                .filter_map(NodeOrToken::into_token)
+            {
+                if token.kind() != SyntaxKind::LINE_PREFIX {
+                    output.push_str(token.text());
+                } else if token.text().contains('\t')
+                    && token
+                        .next_token()
+                        .is_some_and(|next| next.kind() == SyntaxKind::TEXT)
+                {
+                    // A continuation prefix can consume a whole tab even when
+                    // part of it falls inside the code payload.
+                    let start = source_column(&token);
+                    let end = start + indent_columns_from(token.text(), start);
+                    if start < content_column {
+                        output.extend(std::iter::repeat_n(' ', end.saturating_sub(content_column)));
+                    }
+                }
+            }
+            return;
+        }
         output.push_str(&text_without_line_prefixes(node));
         return;
     }
@@ -324,11 +350,7 @@ fn fenced_in_blockquote(node: &SyntaxNode, has_fence: bool) -> bool {
     has_fence && node.parent().map(|p| p.kind()) == Some(SyntaxKind::BLOCK_QUOTE)
 }
 
-// A tab that straddles the list content column stays whole in the CST.
-fn commonmark_tabbed_fence_indent(node: &SyntaxNode, indent: &str) -> Option<(usize, usize)> {
-    if !indent.contains('\t') {
-        return None;
-    }
+fn list_item_content_column(node: &SyntaxNode) -> Option<usize> {
     let item = node.parent().and_then(crate::syntax::ListItem::cast)?;
     let marker = item
         .syntax()
@@ -339,7 +361,15 @@ fn commonmark_tabbed_fence_indent(node: &SyntaxNode, indent: &str) -> Option<(us
     let padding = marker
         .next_token()
         .filter(|token| token.kind() == SyntaxKind::WHITESPACE)?;
-    let content_column = marker_end + indent_columns_from(padding.text(), marker_end);
+    Some(marker_end + indent_columns_from(padding.text(), marker_end))
+}
+
+// A tab that straddles the list content column stays whole in the CST.
+fn commonmark_tabbed_fence_indent(node: &SyntaxNode, indent: &str) -> Option<(usize, usize)> {
+    if !indent.contains('\t') {
+        return None;
+    }
+    let content_column = list_item_content_column(node)?;
     let start = source_column(&node.first_token()?);
     let mut column = start;
     for (index, byte) in indent.bytes().enumerate() {

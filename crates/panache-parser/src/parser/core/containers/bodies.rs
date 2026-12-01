@@ -88,6 +88,7 @@ pub(super) fn body_column(frame: &Frame) -> Option<usize> {
 
 pub(super) fn body_blank_depth(
     frames: &[Frame],
+    matched: usize,
     lines: &[&str],
     next: usize,
     options: &ParserOptions,
@@ -99,6 +100,9 @@ pub(super) fn body_blank_depth(
     for (index, frame) in frames.iter().enumerate() {
         match frame {
             Frame::Quote(_) => {
+                if index >= matched {
+                    break;
+                }
                 let Some((_, content)) = quote_prefix(tail) else {
                     break;
                 };
