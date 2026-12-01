@@ -5127,3 +5127,160 @@ fn commonmark_quote_reference_keeps_adjacent_html_inline() {
     let tree = check("> [r]: /x\n>\n> <span>\n", &options);
     assert!(tree.descendants().any(|node| node.kind() == K::HTML_BLOCK));
 }
+
+#[test]
+fn pandoc_footnote_comment_after_rule_is_a_block() {
+    let tree = check(
+        "[^a]: ***\n    <!-- x -->\n\nSee [^a].\n",
+        &ParserOptions::default(),
+    );
+    let note = tree.first_child().unwrap();
+    assert!(note.children().any(|node| node.kind() == K::HTML_BLOCK_RAW));
+    assert_eq!(tree.children().last().unwrap().text(), "See [^a].\n");
+}
+
+#[test]
+fn commonmark_fences_use_source_columns_inside_quotes() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for input in [
+        "1. >\t``` sh\n   >x\n   >```\n",
+        "> 1.\t- ``` sh\n>   \t  foo\n>   \t  ```\n",
+    ] {
+        let tree = check(input, &options);
+        let blocks: Vec<_> = tree
+            .descendants()
+            .filter(|node| node.kind() == K::CODE_BLOCK)
+            .collect();
+        assert_eq!(blocks.len(), 1, "{tree:#?}");
+        assert!(
+            blocks[0]
+                .children()
+                .any(|node| node.kind() == K::CODE_FENCE_CLOSE),
+            "{tree:#?}"
+        );
+    }
+}
+
+#[test]
+fn gfm_nested_list_in_footnote_uses_the_body_column() {
+    let tree = check(
+        "[^f]:\n    - a\n      - b\n\nSee [^f].\n",
+        &ParserOptions::for_flavor(Flavor::Gfm),
+    );
+    let list = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST)
+        .unwrap();
+    assert!(
+        list.descendants()
+            .skip(1)
+            .any(|node| node.kind() == K::LIST)
+    );
+}
+
+#[test]
+fn pandoc_shallower_marked_blank_ends_the_inner_quote() {
+    let options = ParserOptions::default();
+    for tail in ["Tail", "> Tail"] {
+        let tree = check(&format!("> > # Heading\n>\n{tail}\n"), &options);
+        let quote = tree.first_child().unwrap();
+        assert_eq!(
+            quote.children().last().unwrap().kind(),
+            K::PARAGRAPH,
+            "{tree:#?}"
+        );
+    }
+    let tree = check("> > # Heading\n>\n> > Tail\n", &options);
+    assert_eq!(
+        tree.descendants()
+            .filter(|node| node.kind() == K::BLOCK_QUOTE)
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn pandoc_unmatched_fence_continues_footnote_prose() {
+    let tree = check("[^a]: note\n```\n\nSee [^a].\n", &ParserOptions::default());
+    let note = tree.first_child().unwrap();
+    assert_eq!(note.text(), "[^a]: note\n```\n");
+}
+
+#[test]
+fn commonmark_bare_item_tab_continuation_can_start_indented_code() {
+    let tree = check(
+        "- \t\n \t   code\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    assert!(tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+}
+
+#[test]
+fn pandoc_quoted_div_opener_is_not_a_definition_term() {
+    let tree = check(
+        "> ::: {.box}\n> : detail\n> :::\n",
+        &ParserOptions::default(),
+    );
+    let quote = tree.first_child().unwrap();
+    assert!(quote.children().any(|node| node.kind() == K::FENCED_DIV));
+}
+
+#[test]
+fn pandoc_stray_colon_fence_continues_definition_prose() {
+    let tree = check(
+        "Term\n: definition\n\n    next\n:::\n",
+        &ParserOptions::default(),
+    );
+    let definition = tree
+        .descendants()
+        .find(|node| node.kind() == K::DEFINITION)
+        .unwrap();
+    assert!(definition.text().to_string().ends_with("next\n:::\n"));
+}
+
+#[test]
+fn pandoc_unclosed_comment_leaves_the_div_closer_available() {
+    let tree = check(
+        "::: {.box}\n    code\n<!-- open\n:::\n",
+        &ParserOptions::default(),
+    );
+    let div = tree.first_child().unwrap();
+    assert!(div.children().any(|node| node.kind() == K::DIV_FENCE_CLOSE));
+    assert!(!div.children().any(|node| node.kind() == K::HTML_BLOCK_RAW));
+
+    let tree = check(
+        "::: {.box}\n<!-- open\n:::\nstill -->\n:::\n",
+        &ParserOptions::default(),
+    );
+    let div = tree.first_child().unwrap();
+    assert!(div.children().any(|node| node.kind() == K::HTML_BLOCK_RAW));
+}
+
+#[test]
+fn pandoc_escaped_pipe_cannot_continue_a_table() {
+    let tree = check(
+        "- | A | B |\n  | --- | --- |\n  | 1 | 2 |\n  x \\|\n",
+        &ParserOptions::default(),
+    );
+    let table = tree
+        .descendants()
+        .find(|node| node.kind() == K::PIPE_TABLE)
+        .unwrap();
+    assert!(!table.text().to_string().contains("x"));
+}
+
+#[test]
+fn quoted_multiline_reference_title_excludes_container_prefixes() {
+    use panache_parser::syntax::{AstNode, ReferenceDefinition};
+
+    let tree = check(
+        "See [r].\n\n> [r]: /x\n> \"a\n> b\"\n",
+        &ParserOptions::default(),
+    );
+    let reference = tree
+        .descendants()
+        .find_map(ReferenceDefinition::cast)
+        .unwrap();
+    assert_eq!(reference.title().as_deref(), Some("a\nb"));
+    assert!(panache_parser::to_pandoc_ast(&tree).contains(r#""a b""#));
+}

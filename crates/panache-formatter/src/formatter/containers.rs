@@ -235,6 +235,8 @@ impl Formatter {
         {
             self.output.push('\n');
         }
+        // Paragraphs rendered directly above do not update this counter.
+        self.consecutive_blank_lines = usize::from(self.output.ends_with("\n\n"));
     }
 
     fn format_footnote_code_block(&mut self, node: &SyntaxNode, indent: usize) {

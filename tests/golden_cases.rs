@@ -1057,6 +1057,22 @@ golden_test_cases!(
     smart_punctuation_gfm,
     smart_punctuation_line_block,
     smart_punctuation_preserve,
+    container_footnote_comment,
+    container_footnote_rule_prose,
+    container_quote_tab_fence,
+    container_list_tab_fence,
+    container_footnote_list,
+    container_shallower_quote,
+    container_footnote_fence,
+    container_empty_item_tab,
+    container_quoted_div,
+    container_definition_colons,
+    container_quoted_rule,
+    container_div_reference,
+    container_div_html_blank,
+    container_div_comment,
+    container_table_pipe,
+    container_definition_table,
 );
 
 #[test]

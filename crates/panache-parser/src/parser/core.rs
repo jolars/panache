@@ -636,6 +636,9 @@ fn plan<'a>(
             && options.extensions.raw_html
             && marker == Some(b'<')
             && let Some(kind) = html::detect(line, fresh)
+            && (!matches!(kind, HtmlBlockType::Comment)
+                || divs.is_empty()
+                || last_comment_close.is_some_and(|end| end >= pos))
             && let Some(block) = html::prepare(
                 StrippedLines::new(lines, pos, &prefix),
                 kind,

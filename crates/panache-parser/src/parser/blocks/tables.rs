@@ -1702,7 +1702,7 @@ pub(crate) fn prepare_pipe_table(
             break;
         }
         let (row, text) = prepare_pipe_table_row(window, end_pos, config);
-        if !text.contains('|') {
+        if pipe_delimiters(&text, config).is_empty() {
             break;
         }
         end_pos = row.end;

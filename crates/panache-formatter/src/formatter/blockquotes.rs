@@ -214,7 +214,9 @@ impl Formatter {
                     }
                     if let Some(next) = child.next_sibling()
                         && next.kind() != SyntaxKind::BLANK_LINE
-                        && is_block_element(next.kind())
+                        && (is_block_element(next.kind())
+                            || (self.config.dialect() == panache_parser::Dialect::Pandoc
+                                && next.kind() == SyntaxKind::HORIZONTAL_RULE))
                     {
                         self.output.push_str(&blank_prefix);
                         self.output.push('\n');

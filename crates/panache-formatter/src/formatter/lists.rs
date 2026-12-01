@@ -312,7 +312,7 @@ impl Formatter {
                             self.output.push('\n');
                         }
                     }
-                    SyntaxKind::LIST | SyntaxKind::FENCED_DIV => {
+                    SyntaxKind::LIST | SyntaxKind::FENCED_DIV | SyntaxKind::PIPE_TABLE => {
                         let start = self.output.len();
                         self.format_node_sync(n, def_indent);
 

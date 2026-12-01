@@ -35,7 +35,9 @@ use smallvec::SmallVec;
 use crate::options::{Dialect, ParserOptions};
 use crate::syntax::SyntaxKind;
 
-use super::super::utils::container_stack::{byte_index_at_column, leading_indent};
+use super::super::utils::container_stack::{
+    byte_index_at_column, byte_index_at_column_from, leading_indent, leading_indent_from,
+};
 use super::blockquotes::{strip_blockquote_markers_counted, strip_n_blockquote_markers};
 use super::lists::ListMarkerDetect;
 
@@ -545,17 +547,18 @@ impl ContainerPrefix {
     }
 
     pub fn strip_required_ops<'a>(line: &'a str, ops: &[StripOp]) -> Option<&'a str> {
-        Self::strip_required_ops_with_quote_tabs(line, ops, false)
+        Self::strip_required_ops_in_frame(line, ops, false, false)
     }
 
     pub(crate) fn strip_required_fence_prefix<'a>(&self, line: &'a str) -> Option<&'a str> {
-        Self::strip_required_ops_with_quote_tabs(line, self.ops(), self.allow_tabbed_quote_indent)
+        Self::strip_required_ops_in_frame(line, self.ops(), self.allow_tabbed_quote_indent, true)
     }
 
-    fn strip_required_ops_with_quote_tabs<'a>(
+    fn strip_required_ops_in_frame<'a>(
         raw: &'a str,
         ops: &[StripOp],
         allow_tabbed_quote_indent: bool,
+        source_tab_stops: bool,
     ) -> Option<&'a str> {
         let mut line = raw;
         for &op in ops {
@@ -573,10 +576,15 @@ impl ContainerPrefix {
                 }
                 StripOp::ListAdvance(columns) | StripOp::ContentIndent(columns) => {
                     let column = columns as usize;
-                    if leading_indent(line).0 < column && !line.trim().is_empty() {
+                    let start = if source_tab_stops {
+                        super::vitepress_containers::prefix_column(&raw[..raw.len() - line.len()])
+                    } else {
+                        0
+                    };
+                    if leading_indent_from(line, start).0 < column && !line.trim().is_empty() {
                         return None;
                     }
-                    line = &line[byte_index_at_column(line, column)..];
+                    line = &line[byte_index_at_column_from(line, column, start)..];
                 }
             }
         }
@@ -782,7 +790,7 @@ impl ContainerPrefix {
     /// columns into an indented code block where pandoc reads a
     /// paragraph.
     pub fn split_pieces<'a>(&self, line: &'a str) -> (ContainerPrefixLine, &'a str) {
-        let (pieces, tail) = prefix_pieces(self, line);
+        let (pieces, tail) = prefix_pieces(self, line, false);
         let mut out = ContainerPrefixLine::default();
         for (kind, range) in pieces {
             match kind {
@@ -1399,7 +1407,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
     /// the same faithful walk of [`ContainerPrefix::ops`], one with a
     /// builder and one without.
     pub fn peek_prefix_at(&self, i: usize) -> &'a str {
-        walk_content_line_prefix(self.prefix, self.raw[i], None)
+        walk_content_line_prefix(self.prefix, self.raw[i], None, false)
     }
 
     /// Emit the continuation-line container prefix for the line at
@@ -1411,7 +1419,19 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
     /// their invariant by construction. Use for continuation lines only;
     /// for the dispatch line use [`Self::dispatch_tail`].
     pub fn emit_prefix_at(&self, builder: &mut GreenNodeBuilder<'static>, i: usize) -> &'a str {
-        walk_content_line_prefix(self.prefix, self.raw[i], Some(builder))
+        walk_content_line_prefix(self.prefix, self.raw[i], Some(builder), false)
+    }
+
+    pub fn peek_commonmark_fence_prefix(&self, i: usize) -> &'a str {
+        walk_content_line_prefix(self.prefix, self.raw[i], None, true)
+    }
+
+    pub fn emit_commonmark_fence_prefix(
+        &self,
+        builder: &mut GreenNodeBuilder<'static>,
+        i: usize,
+    ) -> &'a str {
+        walk_content_line_prefix(self.prefix, self.raw[i], Some(builder), true)
     }
 
     /// Dispatch-line tail for emission — emits no prefix tokens (the core
@@ -1592,7 +1612,11 @@ fn tabbed_quote_indent(raw: &str, tail: &str) -> usize {
     }
 }
 
-fn prefix_pieces<'a>(prefix: &ContainerPrefix, content_line: &'a str) -> (RawPieces, &'a str) {
+fn prefix_pieces<'a>(
+    prefix: &ContainerPrefix,
+    content_line: &'a str,
+    source_tab_stops: bool,
+) -> (RawPieces, &'a str) {
     let ops = prefix.ops();
     let mut pieces = RawPieces::new();
     let offset = |s: &str| content_line.len() - s.len();
@@ -1601,7 +1625,13 @@ fn prefix_pieces<'a>(prefix: &ContainerPrefix, content_line: &'a str) -> (RawPie
     while i < ops.len() {
         match ops[i] {
             StripOp::ListAdvance(n) => {
-                let stripped = strip_list_indent(s, n as usize);
+                let stripped = if source_tab_stops {
+                    let start =
+                        super::vitepress_containers::prefix_column(&content_line[..offset(s)]);
+                    &s[byte_index_at_column_from(s, n as usize, start)..]
+                } else {
+                    strip_list_indent(s, n as usize)
+                };
                 if stripped.len() < s.len() {
                     pieces.push((RawPieceKind::Indent, offset(s)..offset(stripped)));
                     s = stripped;
@@ -1646,8 +1676,9 @@ fn walk_content_line_prefix<'a>(
     prefix: &ContainerPrefix,
     content_line: &'a str,
     builder: Option<&mut GreenNodeBuilder<'static>>,
+    source_tab_stops: bool,
 ) -> &'a str {
-    let (pieces, tail) = prefix_pieces(prefix, content_line);
+    let (pieces, tail) = prefix_pieces(prefix, content_line, source_tab_stops);
     if let Some(b) = builder {
         let mut pending_ws: Option<Range<usize>> = None;
         for (kind, range) in pieces {

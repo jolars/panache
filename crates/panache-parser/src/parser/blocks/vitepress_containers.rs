@@ -192,14 +192,18 @@ fn closing_fence_len(line: &str, prefix: &str) -> usize {
     }
 }
 
-pub(in crate::parser) fn frame_indent(line: &str, prefix: &str) -> (usize, usize) {
-    let column = prefix.bytes().fold(0, |column, byte| {
+pub(in crate::parser) fn prefix_column(prefix: &str) -> usize {
+    prefix.bytes().fold(0, |column, byte| {
         if byte == b'\t' {
             column + 4 - column % 4
         } else {
             column + 1
         }
-    });
+    })
+}
+
+pub(in crate::parser) fn frame_indent(line: &str, prefix: &str) -> (usize, usize) {
+    let column = prefix_column(prefix);
     // A tab immediately after '>' supplies the optional single column of
     // quote padding. The remaining width still belongs to the fence line.
     if prefix.ends_with('>') && line.starts_with('\t') {

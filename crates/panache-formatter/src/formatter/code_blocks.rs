@@ -116,7 +116,13 @@ pub(super) fn format_code_block(
                 .text()
                 .slice(..open.text_range().start() - node.text_range().start())
                 .to_string();
-            if commonmark_tabbed_fence_indent(node, &indent).is_some() {
+            if commonmark_tabbed_fence_indent(node, &indent).is_some()
+                || node
+                    .first_token()
+                    .as_ref()
+                    .and_then(quote_tab_indent)
+                    .is_some()
+            {
                 // Removing the container's tab also removes the columns
                 // it lent to the fence. Recover the payload before reindenting.
                 output.push_str(&text_without_line_prefixes(&open));
@@ -387,6 +393,34 @@ fn commonmark_tabbed_fence_indent(node: &SyntaxNode, indent: &str) -> Option<(us
     None
 }
 
+// A tab can span both the optional quote padding and the code's own indent.
+fn strip_quoted_code_indent(
+    text: &str,
+    mut column: usize,
+    mut budget: usize,
+    quote_tab: bool,
+) -> (usize, &str) {
+    let mut consumed = 0;
+    let mut remainder = 0;
+    for byte in text.bytes() {
+        let padding = usize::from(consumed == 0 && quote_tab);
+        if budget == 0 && padding == 0 {
+            break;
+        }
+        let width = match byte {
+            b' ' => 1,
+            b'\t' => 4 - column % 4,
+            _ => break,
+        };
+        column += width;
+        consumed += 1;
+        let width = width - padding;
+        remainder = width.saturating_sub(budget);
+        budget = budget.saturating_sub(width);
+    }
+    (remainder, &text[consumed..])
+}
+
 fn extract_code_block_parts(
     node: &SyntaxNode,
     flavor: Flavor,
@@ -400,6 +434,11 @@ fn extract_code_block_parts(
     let mut tabbed_fence_start = None;
     let commonmark =
         panache_parser::Dialect::for_flavor(flavor) == panache_parser::Dialect::CommonMark;
+    let commonmark_quote_tab = commonmark
+        .then(|| node.first_token())
+        .flatten()
+        .filter(|token| token.kind() == SyntaxKind::LINE_PREFIX)
+        .and_then(|token| quote_tab_indent(&token).map(|columns| usize::from(columns > 0)));
     let opening_quote_tab = if commonmark {
         None
     } else {
@@ -431,9 +470,15 @@ fn extract_code_block_parts(
             NodeOrToken::Node(n) => match n.kind() {
                 SyntaxKind::CODE_FENCE_OPEN => {
                     has_fence = true;
-                    fence_indent_cols =
-                        indent_columns(&fence_indent) + opening_quote_tab.unwrap_or(0);
+                    fence_indent_cols = if let Some(tab) = commonmark_quote_tab {
+                        // CommonMark's fence offset counts the leftover tab
+                        // as one byte after consuming the quote padding.
+                        tab + indent_columns(fence_indent.trim_start_matches('\t'))
+                    } else {
+                        indent_columns(&fence_indent) + opening_quote_tab.unwrap_or(0)
+                    };
                     if commonmark
+                        && commonmark_quote_tab.is_none()
                         && let Some((start, columns)) =
                             commonmark_tabbed_fence_indent(node, &fence_indent)
                     {
@@ -519,14 +564,33 @@ fn extract_code_block_parts(
                                             line_indent = " "
                                                 .repeat(indent_columns_from(&line_indent, start));
                                         }
-                                        let (kept, budget) = strip_indent_columns_budget(
-                                            &line_indent,
-                                            base_indent_cols,
-                                        );
-                                        if kept.is_empty() && budget > 0 {
-                                            text = strip_leading_spaces_budget(text, budget);
+                                        if commonmark && drop_container_indent {
+                                            let quote_tab = text.starts_with('\t')
+                                                && quote_tab_indent(&t).is_some();
+                                            let column =
+                                                if text.trim_start_matches(' ').starts_with('\t') {
+                                                    source_column(&t)
+                                                } else {
+                                                    0
+                                                };
+                                            let (spaces, tail) = strip_quoted_code_indent(
+                                                text,
+                                                column,
+                                                base_indent_cols,
+                                                quote_tab,
+                                            );
+                                            line_content.extend(std::iter::repeat_n(' ', spaces));
+                                            text = tail;
+                                        } else {
+                                            let (kept, budget) = strip_indent_columns_budget(
+                                                &line_indent,
+                                                base_indent_cols,
+                                            );
+                                            if kept.is_empty() && budget > 0 {
+                                                text = strip_leading_spaces_budget(text, budget);
+                                            }
+                                            line_content.push_str(kept);
                                         }
-                                        line_content.push_str(kept);
                                         line_indent.clear();
                                         at_line_start = false;
                                     }

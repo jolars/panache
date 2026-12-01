@@ -718,15 +718,21 @@ fn is_hashpipe_blank_line(line_without_newline: &str, prefix: &str) -> bool {
     trim_start_spaces_tabs(after_prefix).is_empty()
 }
 
-/// Consume a tab that supplies exactly the one column of optional quote padding.
-pub(crate) fn commonmark_quote_fence_padding<'a>(raw: &str, tail: &'a str) -> &'a str {
+/// A tab after a quote marker supplies optional padding and may also
+/// contribute to a fence's indentation.
+pub(crate) fn commonmark_quote_fence_padding<'a>(
+    raw: &str,
+    tail: &'a str,
+    fence_line: bool,
+) -> &'a str {
     if !tail.starts_with('\t') {
         return tail;
     }
     let prefix = &raw[..raw.len() - tail.len()];
     if prefix.ends_with('>') {
-        let (columns, _) = super::vitepress_containers::frame_indent("\t", prefix);
-        if columns == 0 {
+        let indent = if fence_line { tail } else { "\t" };
+        let (columns, _) = super::vitepress_containers::frame_indent(indent, prefix);
+        if columns <= if fence_line { 3 } else { 0 } {
             return &tail[1..];
         }
     }
@@ -1130,11 +1136,10 @@ pub(crate) fn fenced_code_end(
         if closer.is_some_and(|closer| closer.matches(line)) {
             break;
         }
-        let tail = window.peek_prefix_at(end);
         let tail = if dialect == crate::options::Dialect::CommonMark && bq_depth > 0 {
-            commonmark_quote_fence_padding(line, tail)
+            commonmark_quote_fence_padding(line, window.peek_commonmark_fence_prefix(end), true)
         } else {
-            tail
+            window.peek_prefix_at(end)
         };
         end += 1;
         if is_closing_fence(tail, fence) {
@@ -1149,11 +1154,16 @@ fn emit_fence_content_prefix<'a>(
     window: &StrippedLines<'a, '_>,
     pos: usize,
     tab_quote_dialect: Option<crate::options::Dialect>,
+    fence_line: bool,
 ) -> &'a str {
-    let tail = window.emit_prefix_at(builder, pos);
+    let tail = if tab_quote_dialect == Some(crate::options::Dialect::CommonMark) {
+        window.emit_commonmark_fence_prefix(builder, pos)
+    } else {
+        window.emit_prefix_at(builder, pos)
+    };
     let content = match tab_quote_dialect {
         Some(crate::options::Dialect::CommonMark) => {
-            commonmark_quote_fence_padding(window.raw()[pos], tail)
+            commonmark_quote_fence_padding(window.raw()[pos], tail, fence_line)
         }
         Some(crate::options::Dialect::Pandoc) => {
             pandoc_quote_tab_padding(window.raw()[pos], tail).unwrap_or(tail)
@@ -1305,6 +1315,7 @@ pub(crate) fn emit_planned_fenced_code_block(
                 window,
                 start_pos + 1 + k,
                 content_quote_dialect,
+                false,
             );
             let (line_without_newline, newline_str) = strip_newline(after_indent);
 
@@ -1321,7 +1332,7 @@ pub(crate) fn emit_planned_fenced_code_block(
 
     if found_closing {
         let closing_stripped =
-            emit_fence_content_prefix(builder, window, current_pos - 1, tab_quote_dialect);
+            emit_fence_content_prefix(builder, window, current_pos - 1, tab_quote_dialect, true);
         let (closing_without_newline, newline_str) = strip_newline(closing_stripped);
         let closing_trimmed_start = strip_leading_spaces(closing_without_newline);
         let leading_ws_len = closing_without_newline.len() - closing_trimmed_start.len();
@@ -1404,6 +1415,7 @@ pub(crate) fn emit_planned_fenced_math_block(
             window,
             pos,
             content_quote_dialect,
+            false,
         ));
     }
     if !content.is_empty() {
@@ -1412,7 +1424,7 @@ pub(crate) fn emit_planned_fenced_math_block(
 
     if found_closing {
         let closing_stripped =
-            emit_fence_content_prefix(builder, window, end - 1, tab_quote_dialect);
+            emit_fence_content_prefix(builder, window, end - 1, tab_quote_dialect, true);
         let (closing_without_newline, newline_str) = strip_newline(closing_stripped);
         let closing_trimmed_start = strip_leading_spaces(closing_without_newline);
         let leading_ws_len = closing_without_newline.len() - closing_trimmed_start.len();

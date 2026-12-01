@@ -46,7 +46,13 @@ impl Formatter {
         self.process_format_directive(node);
 
         let nested_div_reindent = node.kind() == SyntaxKind::HTML_BLOCK_DIV
-            && reindent.is_some_and(|(from, _)| from > self.container_content_offset(node))
+            && reindent.is_some_and(|(from, to)| {
+                from > self.container_content_offset(node)
+                    || (from > to
+                        && node
+                            .parent()
+                            .is_some_and(|parent| parent.kind() == SyntaxKind::FENCED_DIV))
+            })
             && !self.directive_tracker.is_formatting_ignored();
         let mut text = String::new();
         let mut after_marker = false;

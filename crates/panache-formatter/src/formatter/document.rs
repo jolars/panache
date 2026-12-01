@@ -100,6 +100,21 @@ impl Formatter {
                 let source_indent = self.container_content_offset(node);
                 super::raw::reindent_lines(&text, source_indent, indent, false).unwrap_or(text)
             }
+            Some(SyntaxKind::FENCED_DIV) if self.container_content_offset(node) > 0 => {
+                // The first line retains its source indent as WHITESPACE.
+                // Continuation lines already lost their LINE_PREFIX tokens.
+                let first = text.split_inclusive('\n').next().unwrap_or_default();
+                let source_indent = self.container_content_offset(node);
+                let mut adjusted = super::raw::reindent_lines(first, source_indent, indent, false)
+                    .unwrap_or_else(|| first.to_string());
+                let continuation = &text[first.len()..];
+                if let Some(continuation) =
+                    super::raw::reindent_lines(continuation, 0, indent, false)
+                {
+                    adjusted.push_str(&continuation);
+                }
+                adjusted
+            }
             Some(SyntaxKind::LIST_ITEM) if indent > 0 => {
                 super::raw::reindent_lines(&text, 0, indent, false).unwrap_or(text)
             }

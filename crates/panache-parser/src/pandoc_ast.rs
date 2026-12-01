@@ -21,9 +21,9 @@ use std::collections::{HashMap, HashSet};
 use crate::SyntaxNode;
 use crate::parser::utils::attributes::decode_html_attr_entities;
 use crate::syntax::{
-    AstNode, ExampleListMarker, LinkDest, List, ListItem, SyntaxKind, SyntaxToken, TexBlock,
-    code_span_payload, quote_tab_indent, separator_column_segments, separator_marker_tokens,
-    source_column, text_without_line_prefixes,
+    AstNode, ExampleListMarker, LinkDest, List, ListItem, ReferenceDefinition, SyntaxKind,
+    SyntaxToken, TexBlock, code_span_payload, quote_tab_indent, separator_column_segments,
+    separator_marker_tokens, source_column, text_without_line_prefixes,
 };
 use rowan::NodeOrToken;
 use serde_json::{Value, json};
@@ -49,6 +49,7 @@ struct RefsCtx {
     /// every heading with an empty id.
     auto_identifiers: bool,
     four_space_rule: bool,
+    dialect: crate::Dialect,
     refs: HashMap<String, (String, String)>,
     heading_ids: HashSet<String>,
     /// Heading text-range start → final disambiguated id. Lets
@@ -205,6 +206,7 @@ fn build_refs_ctx(tree: &SyntaxNode, options: &crate::ParserOptions) -> RefsCtx 
         options.extensions.auto_identifiers,
         options.effective_pandoc_compat(),
         options.extensions.four_space_rule,
+        options.dialect,
     )
 }
 
@@ -214,11 +216,13 @@ fn build_refs_ctx_inherited(
     auto_identifiers: bool,
     pandoc_compat: crate::PandocCompat,
     four_space_rule: bool,
+    dialect: crate::Dialect,
 ) -> RefsCtx {
     let mut ctx = RefsCtx {
         auto_identifiers,
         pandoc_compat,
         four_space_rule,
+        dialect,
         ..RefsCtx::default()
     };
     collect_cite_note_nums(tree, &mut ctx);
@@ -381,6 +385,11 @@ fn collect_refs_and_headings(
         match child.kind() {
             SyntaxKind::REFERENCE_DEFINITION => {
                 if let Some((label, url, title)) = parse_reference_def(&child) {
+                    let title = if ctx.dialect == crate::Dialect::Pandoc && title.contains('\n') {
+                        title.split_whitespace().collect::<Vec<_>>().join(" ")
+                    } else {
+                        title
+                    };
                     ctx.refs
                         .entry(normalize_ref_label(&label))
                         .or_insert((url, title));
@@ -553,10 +562,8 @@ fn parse_reference_def(node: &SyntaxNode) -> Option<(String, String, String)> {
         .unwrap_or(&url_raw)
         .to_string();
 
-    let title = node
-        .children()
-        .find(|c| c.kind() == SyntaxKind::REFERENCE_TITLE)
-        .map(|t| parse_dest_title(&t.text().to_string()))
+    let title = ReferenceDefinition::cast(node.clone())?
+        .title()
         .unwrap_or_default();
 
     Some((unescape_label(&label), url, title))
@@ -1946,6 +1953,7 @@ fn parse_pandoc_blocks(text: &str) -> Vec<Block> {
         outer.auto_identifiers,
         outer.pandoc_compat,
         outer.four_space_rule,
+        outer.dialect,
     );
     REFS_CTX.with(|c| *c.borrow_mut() = inner_ctx);
     let mut out = Vec::new();
@@ -4389,26 +4397,6 @@ fn escape_link_dest(s: &str) -> String {
         }
     }
     out
-}
-
-fn parse_dest_title(s: &str) -> String {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() {
-        return String::new();
-    }
-    let (open, close) = match bytes[0] {
-        b'"' => (b'"', b'"'),
-        b'\'' => (b'\'', b'\''),
-        b'(' => (b'(', b')'),
-        _ => return String::new(),
-    };
-    if !s.starts_with(open as char) {
-        return String::new();
-    }
-    if let Some(end) = s[1..].rfind(close as char) {
-        return s[1..1 + end].to_string();
-    }
-    String::new()
 }
 
 fn coalesce_inlines(input: Vec<Inline>) -> Vec<Inline> {
