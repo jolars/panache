@@ -820,12 +820,17 @@ pub(crate) enum FrameVerdict<'a> {
     /// there is no byte boundary to split on. Distinct from a genuinely
     /// short line — the columns are all there. `rest` starts at the
     /// straddling tab; `cols_before_tab` is the column where the tab
-    /// begins, so `line.len() - rest.len()` matches
+    /// begins and `content_column` is the column requested by the op.
+    /// `line.len() - rest.len()` matches
     /// [`gobbled_indent_prefix_len`]'s stop-before-the-tab byte count
     /// when the straddled op is the first.
     ///
     /// [`gobbled_indent_prefix_len`]: super::super::utils::container_stack::gobbled_indent_prefix_len
-    StraddlingTab { rest: &'a str, cols_before_tab: u32 },
+    StraddlingTab {
+        rest: &'a str,
+        cols_before_tab: u32,
+        content_column: u32,
+    },
 }
 
 impl<'a> FrameVerdict<'a> {
@@ -954,6 +959,7 @@ impl ContainerPrefix {
                                 return FrameVerdict::StraddlingTab {
                                     rest,
                                     cols_before_tab,
+                                    content_column: n,
                                 };
                             }
                             ColumnAdvance::Short { .. } => {
@@ -974,6 +980,7 @@ impl ContainerPrefix {
                         return FrameVerdict::StraddlingTab {
                             rest,
                             cols_before_tab,
+                            content_column: n,
                         };
                     }
                     ColumnAdvance::Short { cols_have } => {

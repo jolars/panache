@@ -161,9 +161,12 @@ pub(in crate::parser) fn next_line_is_definition_marker(
             FrameVerdict::StraddlingTab {
                 rest,
                 cols_before_tab,
+                content_column,
             } => {
                 let tab_end_col = (cols_before_tab as usize / 4 + 1) * 4;
+                let content_column = content_column as usize;
                 try_parse_definition_marker_at(&rest[1..], tab_end_col)
+                    .filter(|&(_, marker_col, _, _)| marker_col - content_column < 4)
             }
         };
         if let Some((marker, ..)) = found {

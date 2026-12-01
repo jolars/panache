@@ -878,6 +878,7 @@ pub(super) fn plan<'a>(
     let mut div_closed_by_list = false;
     let mut body_quote_run = false;
     let mut after_item_html = false;
+    let mut after_bare_item_marker = false;
     let mut inline_comment_end = None;
     let mut html_closers = html::MultilineClosers::default();
     'lines: loop {
@@ -947,6 +948,7 @@ pub(super) fn plan<'a>(
 
         let in_body_quote_run = std::mem::take(&mut body_quote_run);
         let continues_item_html = std::mem::take(&mut after_item_html);
+        let bare_item_block = std::mem::take(&mut after_bare_item_marker);
         let after_marked_blank = !commonmark
             && matches!(planner.events.last(), Some(Event::Blank(_)))
             && pos > 0
@@ -1357,7 +1359,7 @@ pub(super) fn plan<'a>(
             continue;
         }
 
-        if in_body
+        if (in_body || after_marked_blank)
             && remaining.len() == line.len()
             && outer_div_indent.is_some_and(|indent| leading_indent(line).0 <= indent)
             && is_div_closing_fence(line)
@@ -1467,6 +1469,72 @@ pub(super) fn plan<'a>(
             continue;
         }
 
+        if after_html
+            && planner.paragraph.is_empty()
+            && sibling.is_none()
+            && matches!(planner.frames.last(), Some(Frame::Quote(_)))
+            && planner.frames[matched..]
+                .iter()
+                .all(|frame| matches!(frame, Frame::Quote(_)))
+            && options.extensions.pipe_tables
+            && remaining.contains('|')
+            && let Some(next) = lines.get(pos + 1)
+        {
+            let ops = container_ops(&planner.frames);
+            let lazy_quotes = (planner.frames.len() - matched).max(1);
+            let parents = &ops[..ops.len() - lazy_quotes];
+            let mut prefix = block_prefix(&ops, &planner.frames, false, outer_div_indent, options);
+            prefix.lazy_blockquote_gobble = true;
+            let header = prefix.strip_dispatch_line(line);
+            if (matched < planner.frames.len()
+                || ContainerPrefix::strip_required_ops(next, &ops).is_none())
+                && ContainerPrefix::strip_required_ops(next, parents).is_some()
+                && try_parse_pipe_separator(prefix.strip(next)).is_some()
+                && try_parse_atx_heading(header).is_none()
+                && !try_parse_fence_open(header, options.dialect)
+                    .is_some_and(|fence| fence_enabled(&fence, options))
+                && !header.trim_start().starts_with([':', '>'])
+                && !marker(header, options)
+                    .is_some_and(|next| matches!(next.marker, ListMarker::Bullet(_)))
+                && (!options.extensions.raw_html || html::detect(header, true).is_none())
+                && let Some(indent) = remaining.strip_suffix(header)
+            {
+                // The quote can omit markers on table lines, but all
+                // enclosing containers still need their prefixes.
+                let end = pos
+                    + 2
+                    + lines[pos + 2..]
+                        .iter()
+                        .take_while(|raw| {
+                            ContainerPrefix::strip_required_ops(raw, parents).is_some()
+                                && prefix.strip(raw).contains('|')
+                        })
+                        .count();
+                let window = StrippedLines::new(&lines[..end], pos, &prefix)
+                    .with_dispatch_tail(header, indent)
+                    .with_jupyter_lookahead(jupyter_lines);
+                if let Some(table) = prepare_pipe_table(&window, options) {
+                    planner.structural_prefixes(prefixes);
+                    let end = pos + table.lines_consumed;
+                    planner.events.push(Event::BodyPipeTable(
+                        pos..end,
+                        prefix,
+                        table,
+                        header,
+                        indent,
+                    ));
+                    pos = end;
+                    continue;
+                }
+            }
+        }
+        if sibling.is_none()
+            && bare_item_block
+            && matches!(planner.frames[matched..], [Frame::Item { .. }])
+        {
+            // The first block can start on a lazy line after a bare marker.
+            matched = planner.frames.len();
+        }
         if sibling.is_none() && matched < planner.frames.len() {
             if is_blank_line(remaining) {
                 let quote_depth = prefixes
@@ -1838,6 +1906,10 @@ pub(super) fn plan<'a>(
                 pos += 1;
                 continue;
             } else if lazy_footnote_underline
+                || (continues_after_html
+                    && planner.paragraph.is_empty()
+                    && matches!(unmatched, Some(Frame::Quote(_)))
+                    && try_parse_horizontal_rule(remaining).is_some())
                 || ((continues_after_html || continues_after_special_block)
                     && try_parse_atx_heading(remaining).is_some())
                 || (continues_after_special_block
@@ -3363,6 +3435,7 @@ pub(super) fn plan<'a>(
             );
             let dispatch = prefix.strip_dispatch_line(line);
             if (dispatch == remaining
+                || bare_item_block
                 || (!opened_item && straddling_tab_prefix(remaining, dispatch)))
                 && ((options.extensions.table_captions && is_table_caption_start(dispatch))
                     || ContainerPrefix::strip_required_ops(next, &ops)
@@ -3488,15 +3561,20 @@ pub(super) fn plan<'a>(
                     })
                 });
                 if !commonmark
-                    && options.extensions.pipe_tables
-                    && matches!(remaining, "\n" | "\r\n")
-                    && continuation.is_some_and(|line| line.contains('|'))
-                    && lines
-                        .get(pos + 2)
-                        .and_then(|line| ContainerPrefix::strip_required_ops(line, &ops))
-                        .is_some_and(|line| try_parse_pipe_separator(line).is_some())
+                    && continuation.is_some_and(|tail| {
+                        (options.extensions.pipe_tables
+                            && tail.contains('|')
+                            && lines
+                                .get(pos + 2)
+                                .and_then(|line| ContainerPrefix::strip_required_ops(line, &ops))
+                                .is_some_and(|line| try_parse_pipe_separator(line).is_some()))
+                            || (!is_blank_line(tail)
+                                && definition_term(lines, pos + 1, &planner.frames, options)
+                                    .is_some())
+                    })
                 {
                     planner.events.push(Event::Newline(remaining));
+                    after_bare_item_marker = true;
                 } else {
                     planner.push_text(remaining, prefixes);
                     if !continuation.is_some_and(|line| {

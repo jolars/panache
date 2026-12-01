@@ -1122,19 +1122,40 @@ impl Formatter {
             )
             && Self::find_content_node(node).is_none()
         {
-            self.output.push_str(&" ".repeat(total_indent));
-            self.output
-                .push_str(&" ".repeat(list_indent.marker_padding));
+            let unclosed_fence = leading_block.kind() == SyntaxKind::CODE_BLOCK
+                && super::code_blocks::is_unclosed_fenced_code_block(leading_block);
+            let mut marker_indent = total_indent + list_indent.marker_padding;
+            let mut padding = list_indent.spaces_after;
+            let mut hanging = hanging;
+            if unclosed_fence
+                && self.config.dialect() == panache_parser::Dialect::CommonMark
+                && node.ancestors().skip(1).any(|ancestor| {
+                    ancestor
+                        .siblings(rowan::Direction::Next)
+                        .skip(1)
+                        .any(|sibling| sibling.kind() != SyntaxKind::BLANK_LINE)
+                })
+            {
+                // Outdenting ends an unclosed fence. Preserve the list
+                // boundary so a following block cannot become its content.
+                let source_indent = total_indent + self.container_content_offset(leading_block);
+                let extra = source_indent.saturating_sub(hanging);
+                // CommonMark accepts at most four spaces of marker padding
+                // before a fence. Keep any excess before the marker.
+                let extra_padding = extra.min(4 - padding);
+                marker_indent += extra - extra_padding;
+                padding += extra_padding;
+                hanging = hanging.max(source_indent);
+            }
+            self.output.push_str(&" ".repeat(marker_indent));
             self.output.push_str(&marker);
-            self.output.push_str(&" ".repeat(list_indent.spaces_after));
+            self.output.push_str(&" ".repeat(padding));
             if let Some(ref cb) = checkbox {
                 self.output.push_str(cb);
                 self.output.push(' ');
             }
             let block_start = self.output.len();
-            if leading_block.kind() == SyntaxKind::CODE_BLOCK
-                && super::code_blocks::is_unclosed_fenced_code_block(leading_block)
-            {
+            if unclosed_fence {
                 self.format_container_code_block(leading_block, "", hanging, false, None, false);
             } else if leading_block.kind() == SyntaxKind::CODE_BLOCK {
                 let raw = self.format_code_block_to_string(leading_block);
@@ -1704,7 +1725,21 @@ impl Formatter {
                             self.output.push('\n');
                         }
                     } else {
-                        let content_indent = list_indent.hanging_indent(total_indent);
+                        // A bare marker has no padding on its own line.
+                        // Reindent the HTML relative to that actual column.
+                        let content_indent = if block_after_empty_marker.as_ref() == Some(&child)
+                            && self.config.dialect() == panache_parser::Dialect::Pandoc
+                        {
+                            if self.config.parser_extensions.four_space_rule {
+                                // The reader already used its fixed indent for
+                                // this bare marker, so keep the source spacing.
+                                self.html_content_offset(&child)
+                            } else {
+                                hanging - list_indent.spaces_after
+                            }
+                        } else {
+                            hanging
+                        };
                         self.format_node_sync(&child, content_indent);
                     }
                 }

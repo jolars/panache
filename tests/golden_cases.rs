@@ -1225,3 +1225,57 @@ fn reviewed_nested_blocks_format_idempotently() {
         assert_eq!(format(&output, Some(config), None), output, "{input:?}");
     }
 }
+
+#[test]
+fn list_and_quote_boundary_regressions_format_idempotently() {
+    let rule = format!("> <hr>\n> {}\n", "-".repeat(78));
+    for (flavor, input, expected) in [
+        (
+            Flavor::Pandoc,
+            "::: note\n>\n:::\noutside\n",
+            "::: note\n>\n:::\n\noutside\n",
+        ),
+        (Flavor::Pandoc, "-\n-1\n", "- -1\n"),
+        (Flavor::Pandoc, "-\n+1\n", "- +1\n"),
+        (Flavor::Pandoc, "-\n#hashtag\n", "- #hashtag\n"),
+        (Flavor::Pandoc, "-\n<span>x</span>\n", "- <span>x</span>\n"),
+        (
+            Flavor::Pandoc,
+            "-\nA | B\n  --|--\n  a | b\n",
+            "- | A   | B   |\n  | --- | --- |\n  | a   | b   |\n",
+        ),
+        (Flavor::Pandoc, "> <hr>\n***\n", rule.as_str()),
+        (
+            Flavor::Pandoc,
+            "> <hr>\nA | B\n--|--\na | b\n",
+            "> <hr>\n> | A   | B   |\n> | --- | --- |\n> | a   | b   |\n",
+        ),
+        (Flavor::Pandoc, "-\n  <hr>\n", "-\n  <hr>\n"),
+        (Flavor::Pandoc, "*    > \t  x\n", "- > x\n"),
+        (
+            Flavor::CommonMark,
+            "-    ```\n      code\n   ```\n",
+            "-    ```\n      code\n   ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            " -    ```\n       code\n   ```\n",
+            " -    ```\n       code\n   ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "-\nTerm\n\t:   Definition\n",
+            "- Term\n  :   Definition\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}

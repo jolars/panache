@@ -18,6 +18,81 @@ fn check_fragment(input: &str, options: &ParserOptions) -> SyntaxNode {
 }
 
 #[test]
+fn pandoc_unmarked_quote_lines_respect_the_enclosing_div() {
+    let tree = check("::: note\n>\n:::\noutside\n", &ParserOptions::default());
+    assert_eq!(
+        tree.children()
+            .map(|block| block.kind())
+            .collect::<Vec<_>>(),
+        [K::FENCED_DIV, K::PARAGRAPH]
+    );
+    assert!(
+        tree.descendants()
+            .any(|block| block.kind() == K::DIV_FENCE_CLOSE)
+    );
+}
+
+#[test]
+fn pandoc_bare_bullets_keep_lazy_prose() {
+    for text in ["-1", "+1", "#hashtag", "<span>x</span>"] {
+        let input = format!("-\n{text}\n");
+        let tree = check(&input, &ParserOptions::default());
+        let list = tree.first_child().unwrap();
+        assert_eq!(list.kind(), K::LIST);
+        assert_eq!(list.text(), input.as_str());
+    }
+}
+
+#[test]
+fn pandoc_bare_bullets_keep_lazy_table_headers_and_definition_terms() {
+    for (input, kind) in [
+        ("-\nA | B\n  --|--\n  a | b\n", K::PIPE_TABLE),
+        ("-  \n A | B\n   --|--\n   a | b\n", K::PIPE_TABLE),
+        ("-\nTerm\n\t:   Definition\n", K::DEFINITION_LIST),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        let block = tree
+            .descendants()
+            .find(|block| block.kind() == kind)
+            .unwrap();
+        assert_eq!(block.parent().unwrap().kind(), K::LIST_ITEM);
+    }
+    let tree = check("-\nTerm\n\t  :   Definition\n", &ParserOptions::default());
+    assert!(
+        !tree
+            .descendants()
+            .any(|block| block.kind() == K::DEFINITION_LIST)
+    );
+}
+
+#[test]
+fn pandoc_lazy_blocks_after_quoted_html_are_dispatched_inside_the_quote() {
+    for (input, kind) in [
+        ("> <hr>\n***\n", K::HORIZONTAL_RULE),
+        ("> <hr>\nA | B\n--|--\na | b\n", K::PIPE_TABLE),
+        ("> <hr>\n A | B\n --|--\n a | b\n", K::PIPE_TABLE),
+        ("> <hr>\n> A | B\n--|--\na | b\n", K::PIPE_TABLE),
+        ("> > <hr>\nA | B\n--|--\na | b\n", K::PIPE_TABLE),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        let block = tree
+            .descendants()
+            .find(|block| block.kind() == kind)
+            .unwrap();
+        assert_eq!(block.parent().unwrap().kind(), K::BLOCK_QUOTE);
+    }
+    let tree = check(
+        "> <hr>\n> paragraph\nA | B\n--|--\na | b\n",
+        &ParserOptions::default(),
+    );
+    assert!(
+        !tree
+            .descendants()
+            .any(|block| block.kind() == K::PIPE_TABLE)
+    );
+}
+
+#[test]
 fn pandoc_list_item_setext_precedes_an_empty_nested_marker() {
     let options = ParserOptions::default();
     check("- Heading\n  -\n", &options);

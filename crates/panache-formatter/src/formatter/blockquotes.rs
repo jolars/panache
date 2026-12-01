@@ -47,11 +47,21 @@ impl Formatter {
                             .is_some_and(|marker| marker.kind() == SyntaxKind::BLOCK_QUOTE_MARKER)
                         && ((padding.text() == "\t" && first.text().starts_with(' '))
                             || (padding.text() == " " && first.text().starts_with("\t ")))
+                        && !node.ancestors().any(|ancestor| {
+                            matches!(
+                                ancestor.kind(),
+                                SyntaxKind::LIST_ITEM
+                                    | SyntaxKind::DEFINITION
+                                    | SyntaxKind::FOOTNOTE_DEFINITION
+                            )
+                        })
                     {
                         // Pandoc can read tab-indented quote text as code
                         // when tabs are preserved. Keep the padding and the
                         // original line breaks to preserve the input's
-                        // meaning in either Pandoc reader mode.
+                        // meaning in either Pandoc reader mode. Inside a
+                        // container the marker can move to a different tab
+                        // stop, so use the normal prose layout there.
                         self.output.push_str(&blank_prefix);
                         self.output.push_str(padding.text());
                         self.output.push_str(&child.text().to_string());

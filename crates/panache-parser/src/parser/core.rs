@@ -162,13 +162,6 @@ enum Block<'a> {
     CloseDiv(Option<usize>),
 }
 
-fn plain_container_text(text: &str) -> bool {
-    let body = text.trim_start();
-    !body.starts_with(['#', '>', ':', '-', '+', '<'])
-        && !body.starts_with("```")
-        && !body.starts_with("~~~")
-}
-
 fn is_quote_prose(text: &str, options: &ParserOptions, paragraph_open: bool) -> bool {
     let (columns, indent) = leading_indent(text);
     let content = &text[indent..];
@@ -199,8 +192,12 @@ fn is_quote_prose(text: &str, options: &ParserOptions, paragraph_open: bool) -> 
                     .is_some()));
     }
     columns < 4
-        && plain_container_text(content)
-        && (!content.starts_with('*') || try_parse_horizontal_rule(content).is_none())
+        && !content.starts_with(['>', ':'])
+        && try_parse_atx_heading(text).is_none()
+        && try_parse_horizontal_rule(text).is_none()
+        && !try_parse_fence_open(text, options.dialect)
+            .is_some_and(|fence| fence_enabled(&fence, options))
+        && (!options.extensions.raw_html || html::detect(text, !paragraph_open).is_none())
         && try_parse_list_marker(text, options, OpenListHint::None).is_none()
         && (paragraph_open || !(content.starts_with('[') && content.contains("]:")))
 }
