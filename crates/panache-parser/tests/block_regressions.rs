@@ -4666,3 +4666,111 @@ fn jupyter_html_with_utf8_continuation_projects_as_raw_html() {
         "{native}"
     );
 }
+
+#[test]
+fn vitepress_fence_keeps_space_before_a_straddling_tab() {
+    let options = ParserOptions::for_flavor(Flavor::VitePress);
+    let tree = check("- b\n \t~~~\n  c\n  ~~~\n", &options);
+    assert!(
+        tree.descendants()
+            .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
+    );
+}
+
+#[test]
+fn gfm_list_footnote_body_uses_its_own_indent() {
+    let options = ParserOptions::for_flavor(Flavor::Gfm);
+    let tree = check("- Item\n  [^n]:\n      line\n", &options);
+    let note = tree
+        .descendants()
+        .find(|node| node.kind() == K::FOOTNOTE_DEFINITION)
+        .unwrap();
+    assert!(note.children().any(|node| node.kind() == K::PARAGRAPH));
+    assert!(!note.children().any(|node| node.kind() == K::CODE_BLOCK));
+}
+
+#[test]
+fn commonmark_quoted_list_continues_after_two_marked_blanks() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("> - Item\n>\n>\n>   More.\n", &options);
+    let item = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST_ITEM)
+        .unwrap();
+    assert!(item.text().to_string().contains("More."));
+}
+
+#[test]
+fn commonmark_tab_after_quote_marker_allows_outer_heading() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("> > quoted\n>\t# Heading\n", &options);
+    let quote = tree.first_child().unwrap();
+    assert!(quote.children().any(|node| node.kind() == K::HEADING));
+}
+
+#[test]
+fn pandoc_lazy_raw_tex_stays_inside_innermost_list_item() {
+    let tree = check(
+        "- a\n  - b\n\\begin{verbatim}\nx\n\\end{verbatim}\n",
+        &ParserOptions::default(),
+    );
+    let tex = tree
+        .descendants()
+        .find(|node| node.kind() == K::TEX_BLOCK)
+        .unwrap();
+    assert_eq!(
+        tex.ancestors()
+            .filter(|node| node.kind() == K::LIST_ITEM)
+            .count(),
+        2
+    );
+    assert!(tex.text().to_string().contains("\nx\n\\end{verbatim}\n"));
+}
+
+#[test]
+fn pandoc_list_item_div_contains_a_list_without_blank_lines() {
+    let tree = check("- ::: {.c}\n  - item\n  :::\n", &ParserOptions::default());
+    let div = tree
+        .descendants()
+        .find(|node| node.kind() == K::FENCED_DIV)
+        .unwrap();
+    assert!(div.children().any(|node| node.kind() == K::LIST));
+    assert!(div.children().any(|node| node.kind() == K::DIV_FENCE_CLOSE));
+}
+
+#[test]
+fn pandoc_line_block_starts_empty_footnote_body() {
+    let tree = check("[^n]:\n    | One.\n    | Two.\n", &ParserOptions::default());
+    let note = tree.first_child().unwrap();
+    assert_eq!(note.kind(), K::FOOTNOTE_DEFINITION);
+    assert!(note.children().any(|node| node.kind() == K::LINE_BLOCK));
+}
+
+#[test]
+fn pandoc_quoted_reference_accepts_indented_title() {
+    let tree = check(
+        "> [a]: /url\n>     \"Title\"\n> <hr>\n",
+        &ParserOptions::default(),
+    );
+    let quote = tree.first_child().unwrap();
+    let reference = quote
+        .children()
+        .find(|node| node.kind() == K::REFERENCE_DEFINITION)
+        .unwrap();
+    assert!(reference.text().to_string().contains("\"Title\""));
+    assert!(!quote.children().any(|node| node.kind() == K::CODE_BLOCK));
+}
+
+#[test]
+fn commonmark_empty_ordered_item_keeps_indented_sibling() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("9.\n\n   7. item\n", &options);
+    let list = tree.first_child().unwrap();
+    assert_eq!(
+        list.children()
+            .filter(|node| node.kind() == K::LIST_ITEM)
+            .count(),
+        2
+    );
+    assert_eq!(tree.children().count(), 1);
+}

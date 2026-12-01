@@ -1,5 +1,5 @@
 use crate::formatter::Formatter;
-use crate::syntax::{DivFenceOpen, DivInfo, FencedDiv, SyntaxKind, SyntaxNode};
+use crate::syntax::{DivFenceOpen, DivInfo, FencedDiv, HtmlBlockTag, SyntaxKind, SyntaxNode};
 use rowan::{NodeOrToken, ast::AstNode};
 
 use super::utils::is_block_element;
@@ -131,7 +131,9 @@ impl Formatter {
             } else if in_list_item
                 && matches!(
                     child.kind(),
-                    SyntaxKind::HTML_BLOCK_RAW | SyntaxKind::HTML_BLOCK_DIV
+                    SyntaxKind::HTML_BLOCK
+                        | SyntaxKind::HTML_BLOCK_RAW
+                        | SyntaxKind::HTML_BLOCK_DIV
                 )
             {
                 let outer_div = node
@@ -167,6 +169,21 @@ impl Formatter {
         }
         if !self.output.ends_with('\n') {
             self.output.push('\n');
+        }
+        // An open HTML div absorbs any fence added at the end of its body.
+        if !has_close
+            && in_list_item
+            && body[..end].last().is_some_and(|child| {
+                if child.kind() != SyntaxKind::HTML_BLOCK_DIV {
+                    return false;
+                }
+                let mut tags = child.children().filter_map(HtmlBlockTag::cast);
+                tags.next()
+                    .is_some_and(|tag| !tag.contains_literal_close("div"))
+                    && tags.next().is_none()
+            })
+        {
+            return;
         }
         self.output.push_str(&" ".repeat(indent));
         self.output.push_str(&":".repeat(opening_colons));

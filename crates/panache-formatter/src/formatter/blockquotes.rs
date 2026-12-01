@@ -132,6 +132,15 @@ impl Formatter {
                                 self.output.push_str(&blank_prefix);
                                 self.output.push('\n');
                             }
+                            SyntaxKind::CODE_BLOCK => {
+                                let rendered = self.render_to_buffer(&alert_child, indent, 0);
+                                self.append_blockquote_prefixed_block(
+                                    &rendered,
+                                    &content_prefix,
+                                    &blank_prefix,
+                                    None,
+                                );
+                            }
                             _ => {
                                 let rendered = self.render_to_buffer(
                                     &alert_child,

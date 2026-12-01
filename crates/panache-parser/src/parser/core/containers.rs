@@ -750,10 +750,12 @@ fn plan_reference<'a>(
     };
 
     // A complete first line can extend only with a title on the next line.
-    // These flavors dispatch quoted definitions one line at a time.
-    let single_line =
-        quoted && (options.dialect == Dialect::Pandoc || options.flavor == Flavor::VitePress);
     let first_spans = spans_for(first);
+    // Pandoc requires the destination on the opener in a quote, but it
+    // accepts a title on the next marked line.
+    let single_line = quoted
+        && (options.flavor == Flavor::VitePress
+            || (options.dialect == Dialect::Pandoc && first_spans.is_none()));
     if let Some(spans) = &first_spans
         && (single_line
             || (spans.title.is_some()
@@ -1284,7 +1286,6 @@ pub(super) fn plan<'a>(
                             let next_indent = leading_indent(next).0;
                             if let Some(next) = marker(next, options)
                                 && markers_match(first, &next.marker, options.dialect)
-                                && next_indent < *column
                             {
                                 // Keep the blank in an ordered sublist
                                 // when the next marker also matches
@@ -1474,8 +1475,7 @@ pub(super) fn plan<'a>(
                     let mut next = pos + 1;
                     while lines.get(next).is_some_and(|line| {
                         is_blank_line(line)
-                            || (!commonmark
-                                && quote_tail(line, quote_depth).is_some_and(is_blank_line))
+                            || quote_tail(line, quote_depth).is_some_and(is_blank_line)
                     }) {
                         next += 1;
                     }
@@ -1693,8 +1693,12 @@ pub(super) fn plan<'a>(
                 commonmark && matches!(planner.events.last(), Some(Event::Reference(..)));
             let (mut quote_indent, indent_bytes) = leading_indent(remaining);
             let mut quote_content = remaining;
-            if commonmark && list_columns > 0 && remaining[..indent_bytes].contains('\t') {
-                quote_indent = commonmark_list_indent(list_frame_start, list_columns);
+            if commonmark && remaining[..indent_bytes].contains('\t') {
+                quote_indent = if list_columns > 0 {
+                    commonmark_list_indent(list_frame_start, list_columns)
+                } else {
+                    vitepress::frame_indent(remaining, &line[..line.len() - remaining.len()]).0
+                };
                 if quote_indent < 4 {
                     quote_content = &remaining[indent_bytes..];
                 }
@@ -1857,10 +1861,11 @@ pub(super) fn plan<'a>(
             } else if !commonmark
                 && options.extensions.raw_tex
                 && sibling.is_none()
-                && matches!(
-                    planner.frames[matched..],
-                    [Frame::Item { .. } | Frame::Definition { .. }]
-                )
+                && (matches!(planner.frames[matched..], [Frame::Definition { .. }])
+                    || (matches!(planner.frames.last(), Some(Frame::Item { .. }))
+                        && planner.frames[matched..]
+                            .iter()
+                            .all(|frame| matches!(frame, Frame::List { .. } | Frame::Item { .. }))))
                 && !planner.paragraph.is_empty()
                 && raw_blocks::raw_tex_environment(remaining).is_some()
             {
@@ -2473,7 +2478,7 @@ pub(super) fn plan<'a>(
                 }
                 if !commonmark
                     && matches!(planner.frames.last(), Some(Frame::Div { .. }))
-                    && planner.div_source() != DivSource::ListItem
+                    && planner.div_source() == DivSource::Ordinary
                     && planner
                         .frames
                         .iter()
@@ -3561,16 +3566,18 @@ pub(super) fn plan<'a>(
         } else if !opener_as_text
             && planner.paragraph.is_empty()
             && !vitepress_flavor
-            && (if commonmark && list_columns > 0 {
+            && (if commonmark && list_columns > 0 && !in_body {
                 commonmark_list_indent(list_frame_start, list_columns)
-            } else if matches!(
-                planner
-                    .frames
-                    .iter()
-                    .rev()
-                    .find(|frame| !matches!(frame, Frame::Div { .. })),
-                Some(Frame::Quote(_))
-            ) {
+            } else if (commonmark && in_body)
+                || matches!(
+                    planner
+                        .frames
+                        .iter()
+                        .rev()
+                        .find(|frame| !matches!(frame, Frame::Div { .. })),
+                    Some(Frame::Quote(_))
+                )
+            {
                 vitepress::frame_indent(remaining, &line[..line.len() - remaining.len()]).0
             } else {
                 leading_indent_from(
@@ -3723,7 +3730,7 @@ pub(super) fn plan<'a>(
                 let window = StrippedLines::new(lines, pos, &prefix);
                 let (end, closed) =
                     fenced_code_end(&window, &fence, options.dialect, myst_closer.as_ref());
-                if !direct_item {
+                if !direct_item && fence_line == remaining {
                     while matches!(prefixes.last(), Some(Prefix::Indent(_))) {
                         prefixes.pop();
                     }
@@ -4433,6 +4440,10 @@ pub(super) fn plan<'a>(
             && (opened_item
                 || after_html
                 || after_line_or_tex_block
+                || matches!(
+                    planner.events.as_slice(),
+                    [.., Event::FootnoteMarker(..), Event::Newline(_)]
+                )
                 || can_start_body_block(&planner.frames, lines, pos))
         {
             let ops = container_ops(&planner.frames);
