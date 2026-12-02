@@ -869,6 +869,19 @@ fn test_code_actions_do_not_offer_source_fix_all_without_fixes() {
 }
 
 #[test]
+fn test_code_actions_at_eof_after_crlf_raw_tex() {
+    let mut server = TestLspServer::new();
+    let uri = "file:///test.qmd";
+    let content =
+        "---\r\ntitle: Test\r\n---\r\n\r\n\\newcommand{\\ran}{\\operatorname{ran}}\r\n\r\nHi.\r\n";
+    server.open_document(uri, content, "quarto");
+
+    server
+        .get_code_actions(uri, 7, 0, 7, 0)
+        .expect("code actions response");
+}
+
+#[test]
 fn test_code_actions_no_refactors_inside_yaml_frontmatter() {
     let mut server = TestLspServer::new();
     let content = "---\ntitle: Report\nlist:\n  - a\n  - b\n---\n\nBody.\n";

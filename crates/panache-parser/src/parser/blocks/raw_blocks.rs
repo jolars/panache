@@ -15,7 +15,7 @@
 //! - Only enabled when `raw_tex` extension is active
 
 use crate::options::ParserOptions;
-use crate::parser::utils::helpers::trim_end_newlines;
+use crate::parser::utils::helpers::emit_line_tokens;
 use crate::syntax::SyntaxKind;
 use rowan::GreenNodeBuilder;
 
@@ -168,53 +168,22 @@ fn parse_tex_command_lines(
     blockquote_depth: usize,
 ) -> usize {
     let mut lines_consumed = 0;
-    let mut first_line = true;
     let mut brace_depth: i32 = 0;
-    let mut started_braced_command = false;
 
     for line in &lines[start_pos..] {
         let inner =
             crate::parser::blocks::blockquotes::strip_n_blockquote_markers(line, blockquote_depth);
-        if !first_line && brace_depth == 0 {
-            if inner.trim().is_empty() {
-                break;
-            }
-
-            if !is_latex_command_line(inner) {
-                break;
-            }
-
-            if blockquote_depth > 0 {
-                break;
-            }
+        if lines_consumed > 0
+            && brace_depth == 0
+            && (blockquote_depth > 0 || !is_latex_command_line(inner))
+        {
+            break;
         }
 
         log::trace!("  Raw block line: {:?}", inner);
-
-        if !first_line {
-            builder.token(SyntaxKind::NEWLINE.into(), "\n");
-        }
-        first_line = false;
-
-        let content = trim_end_newlines(inner);
-        builder.token(SyntaxKind::TEXT.into(), content);
-
+        emit_line_tokens(builder, inner);
         lines_consumed += 1;
-        brace_depth += brace_delta(content);
-        if brace_depth < 0 {
-            brace_depth = 0;
-        }
-        if first_line && brace_depth > 0 {
-            started_braced_command = true;
-        }
-        if started_braced_command && brace_depth == 0 {
-            break;
-        }
-        first_line = false;
-    }
-
-    if lines_consumed > 0 && !lines[start_pos + lines_consumed - 1].trim_end().is_empty() {
-        builder.token(SyntaxKind::NEWLINE.into(), "\n");
+        brace_depth = (brace_depth + brace_delta(inner)).max(0);
     }
 
     lines_consumed
@@ -255,31 +224,18 @@ fn parse_tex_environment_lines(
     blockquote_depth: usize,
 ) -> usize {
     let mut lines_consumed = 0;
-    let mut first_line = true;
     let end_marker = format!("\\end{{{}}}", env_name);
 
     for line in &lines[start_pos..] {
         let inner =
             crate::parser::blocks::blockquotes::strip_n_blockquote_markers(line, blockquote_depth);
         log::trace!("  Environment line: {:?}", inner);
-
-        if !first_line {
-            builder.token(SyntaxKind::NEWLINE.into(), "\n");
-        }
-        first_line = false;
-
-        let content = trim_end_newlines(inner);
-        builder.token(SyntaxKind::TEXT.into(), content);
-
+        emit_line_tokens(builder, inner);
         lines_consumed += 1;
 
         if inner.trim_start().starts_with(&end_marker) {
             break;
         }
-    }
-
-    if lines_consumed > 0 {
-        builder.token(SyntaxKind::NEWLINE.into(), "\n");
     }
 
     lines_consumed

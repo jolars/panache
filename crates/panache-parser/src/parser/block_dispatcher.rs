@@ -2008,6 +2008,7 @@ impl BlockParser for LatexEnvironmentParser {
         lines: &StrippedLines<'_, '_>,
         payload: Option<&dyn Any>,
     ) -> usize {
+        use crate::parser::utils::helpers::emit_line_tokens;
         use crate::syntax::SyntaxKind;
 
         let content = lines.first();
@@ -2027,28 +2028,15 @@ impl BlockParser for LatexEnvironmentParser {
 
         let mut current_pos = line_pos;
         let end_marker = format!("\\end{{{}}}", env_info.env_name);
-        let mut first_line = true;
 
         while current_pos < lines.len() {
             let line = lines[current_pos];
-
-            if !first_line {
-                builder.token(SyntaxKind::NEWLINE.into(), "\n");
-            }
-            first_line = false;
-
-            let content = trim_end_newlines(line);
-            builder.token(SyntaxKind::TEXT.into(), content);
-
+            emit_line_tokens(builder, line);
             current_pos += 1;
 
             if line.trim_start().starts_with(&end_marker) {
                 break;
             }
-        }
-
-        if current_pos > line_pos {
-            builder.token(SyntaxKind::NEWLINE.into(), "\n");
         }
 
         builder.finish_node(); // TEX_BLOCK

@@ -772,6 +772,7 @@ golden_test_cases!(
     crlf_horizontal_rules,
     crlf_line_endings,
     crlf_raw_blocks,
+    crlf_raw_tex_blocks,
     crlf_yaml_metadata,
     citations,
     citation_narrative_suffix_590,

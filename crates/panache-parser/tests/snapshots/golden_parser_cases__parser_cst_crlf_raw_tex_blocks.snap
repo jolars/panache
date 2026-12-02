@@ -1,0 +1,23 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..131
+  TEX_BLOCK@0..63
+    TEXT@0..37 "\\newcommand{\\ran}{\\op ..."
+    NEWLINE@37..39 "\r\n"
+    TEXT@39..61 "\\newcommand{\\foo}{bar}"
+    NEWLINE@61..63 "\r\n"
+  BLANK_LINE@63..65
+    BLANK_LINE@63..65 "\r\n"
+  TEX_BLOCK@65..107
+    TEXT@65..83 "\\begin{tabular}{c}"
+    NEWLINE@83..85 "\r\n"
+    TEXT@85..91 "内容"
+    NEWLINE@91..92 "\n"
+    TEXT@92..105 "\\end{tabular}"
+    NEWLINE@105..107 "\r\n"
+  BLANK_LINE@107..109
+    BLANK_LINE@107..109 "\r\n"
+  TEX_BLOCK@109..131
+    TEXT@109..131 "\\newcommand{\\baz}{qux}"
