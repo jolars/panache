@@ -1436,12 +1436,9 @@ impl Formatter {
         let preserve_lines = match wrap_mode {
             WrapMode::Preserve => {
                 let escaped = self.config.formatter_extensions.escaped_line_breaks;
-                Some(
-                    content_node
-                        .as_ref()
-                        .map(|content| preserve_lines_unprefixed(content, escaped))
-                        .unwrap_or_default(),
-                )
+                content_node
+                    .as_ref()
+                    .map(|content| preserve_lines_unprefixed(content, escaped))
             }
             _ if content_has_format_directive => {
                 let source = content_node
@@ -1459,20 +1456,16 @@ impl Formatter {
                 } else {
                     WrapStrategy::ListSentence
                 };
-                Some(
-                    wrap_source
-                        .map(|source| {
-                            inline_layout::wrapped_lines_for_node(
-                                &self.config,
-                                &self.sentence_profile,
-                                source,
-                                &[],
-                                &|n| self.format_inline_node(n),
-                                strategy,
-                            )
-                        })
-                        .unwrap_or_default(),
-                )
+                wrap_source.map(|source| {
+                    inline_layout::wrapped_lines_for_node(
+                        &self.config,
+                        &self.sentence_profile,
+                        source,
+                        &[],
+                        &|n| self.format_inline_node(n),
+                        strategy,
+                    )
+                })
             }
             _ => None,
         };
@@ -1816,19 +1809,18 @@ impl Formatter {
                             self.output.push(' ');
                         }
                         let html_offset = self.html_content_offset(&child);
-                        let quoted = || {
-                            child
-                                .ancestors()
-                                .any(|node| node.kind() == SyntaxKind::BLOCK_QUOTE)
-                        };
-                        let quoted_raw = child.kind() == SyntaxKind::HTML_BLOCK_RAW && quoted();
+                        let quoted = child
+                            .ancestors()
+                            .any(|node| node.kind() == SyntaxKind::BLOCK_QUOTE);
+                        let quoted_raw = child.kind() == SyntaxKind::HTML_BLOCK_RAW && quoted;
+                        let content_indent = list_indent.hanging_indent(total_indent);
                         if self.config.dialect() == panache_parser::Dialect::CommonMark
-                            || quoted_raw
+                            || quoted
                             || (child.kind() == SyntaxKind::HTML_BLOCK_DIV
                                 && (html_offset != self.container_content_offset(&child)
-                                    || quoted()))
+                                    || (html_offset != content_indent
+                                        && !self.config.parser_extensions.four_space_rule)))
                         {
-                            let content_indent = list_indent.hanging_indent(total_indent);
                             let reindent =
                                 (if quoted_raw { 0 } else { html_offset }, content_indent);
                             self.format_html_block_reindented(&child, Some(reindent));

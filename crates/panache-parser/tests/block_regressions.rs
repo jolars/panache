@@ -6023,3 +6023,107 @@ fn commonmark_indent_past_a_nested_list_prefix_does_not_interrupt_prose() {
         );
     }
 }
+
+#[test]
+fn pandoc_lazy_container_blocks_keep_their_owners() {
+    for (input, path) in [
+        (
+            "-   | A |\n  | --- |\n  | B |\n",
+            &[K::PIPE_TABLE, K::LIST_ITEM][..],
+        ),
+        (
+            "- > ```python\nprint(1)\n```\n",
+            &[K::CODE_BLOCK, K::BLOCK_QUOTE, K::LIST_ITEM],
+        ),
+        (
+            "> > ***\n>     - child\n",
+            &[K::LIST, K::BLOCK_QUOTE, K::BLOCK_QUOTE],
+        ),
+        ("> # heading\n| verse\n", &[K::LINE_BLOCK, K::BLOCK_QUOTE]),
+        (
+            "> # heading\n<div>\n</div>\n",
+            &[K::HTML_BLOCK_DIV, K::BLOCK_QUOTE],
+        ),
+        (
+            "> > ::: {.box}\n> body\n> > :::\n",
+            &[
+                K::DIV_FENCE_CLOSE,
+                K::FENCED_DIV,
+                K::BLOCK_QUOTE,
+                K::BLOCK_QUOTE,
+            ],
+        ),
+        (
+            "- | verse\n::: {.box}\nbody\n:::\n- second\n",
+            &[K::FENCED_DIV, K::LIST_ITEM, K::LIST],
+        ),
+    ] {
+        let tree = check(input, &ParserOptions::for_flavor(Flavor::Pandoc));
+        assert!(
+            tree.descendants().any(|node| node
+                .ancestors()
+                .map(|ancestor| ancestor.kind())
+                .take(path.len())
+                .eq(path.iter().copied())),
+            "{input:?} should contain {path:?}: {tree:#?}"
+        );
+        assert_eq!(tree.children().count(), 1, "{input:?}: {tree:#?}");
+    }
+}
+
+#[test]
+fn pandoc_lazy_container_prose_keeps_literal_markers() {
+    for (input, kind, literal) in [
+        (
+            "A[^n].\n\n[^n]: A note\n> continued\n",
+            K::FOOTNOTE_DEFINITION,
+            "> continued",
+        ),
+        ("- > text\n***\n", K::BLOCK_QUOTE, "***"),
+    ] {
+        let tree = check(input, &ParserOptions::for_flavor(Flavor::Pandoc));
+        let owner = tree.descendants().find(|node| node.kind() == kind).unwrap();
+        assert!(
+            owner.children().any(
+                |node| node.kind() == K::PARAGRAPH && node.text().to_string().contains(literal)
+            ),
+            "{tree:#?}"
+        );
+    }
+}
+
+#[test]
+fn pandoc_definition_markers_after_blank_require_the_list_quote() {
+    for (input, following) in [
+        ("> - text\n\n  : item\n", K::PARAGRAPH),
+        ("> - text\n\n>   : item\n", K::BLOCK_QUOTE),
+    ] {
+        let tree = check(input, &ParserOptions::for_flavor(Flavor::Pandoc));
+        assert_eq!(
+            tree.children().map(|node| node.kind()).collect::<Vec<_>>(),
+            [K::BLOCK_QUOTE, K::BLANK_LINE, following]
+        );
+        assert!(
+            !tree
+                .descendants()
+                .any(|node| node.kind() == K::DEFINITION_LIST)
+        );
+    }
+}
+
+#[test]
+fn pandoc_tabbed_definition_in_a_list_has_plain_content() {
+    for input in ["- text\n\t~\n\tnext\n", "- text\n\t~\n\t\tnext\n"] {
+        let tree = check(input, &ParserOptions::for_flavor(Flavor::Pandoc));
+        let definition = tree
+            .descendants()
+            .find(|node| node.kind() == K::DEFINITION)
+            .unwrap();
+        assert!(
+            definition
+                .children()
+                .any(|node| node.kind() == K::PLAIN && node.text().to_string().contains("next")),
+            "{tree:#?}"
+        );
+    }
+}

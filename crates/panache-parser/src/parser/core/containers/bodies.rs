@@ -52,8 +52,14 @@ pub(super) fn definition_term(
         pos,
         options.extensions.table_captions,
     )?;
-    if frames.iter().any(|frame| body_column(frame).is_some())
-        && !prefix.resolve(lines[pos + 1 + blanks]).reaches_frame()
+    let marker_line = lines[pos + 1 + blanks];
+    if (blanks > 0
+        && frames.iter().any(|frame| matches!(frame, Frame::Quote(_)))
+        && lines[pos + 1..=pos + 1 + blanks]
+            .iter()
+            .any(|line| ContainerPrefix::strip_required_ops(line, prefix.ops()).is_none()))
+        || (frames.iter().any(|frame| body_column(frame).is_some())
+            && !prefix.resolve(marker_line).reaches_frame())
     {
         return None;
     }

@@ -138,7 +138,19 @@ pub(super) fn format_code_block(
                 .descendants_with_tokens()
                 .filter_map(NodeOrToken::into_token)
             {
-                if token.kind() != SyntaxKind::LINE_PREFIX {
+                if token.kind() == SyntaxKind::TEXT
+                    && token.text().starts_with([' ', '\t'])
+                    && let Some(prefix) = token.prev_token()
+                    && prefix.kind() == SyntaxKind::LINE_PREFIX
+                {
+                    let tail = token.text().trim_start_matches([' ', '\t']);
+                    let indent = &token.text()[..token.text().len() - tail.len()];
+                    // A payload tab advances from its source column, which
+                    // may move when list marker padding is normalized.
+                    let columns = indent_columns_from(indent, source_column(&token));
+                    output.extend(std::iter::repeat_n(' ', columns));
+                    output.push_str(tail);
+                } else if token.kind() != SyntaxKind::LINE_PREFIX {
                     output.push_str(token.text());
                 } else if token.text().contains('\t')
                     && token

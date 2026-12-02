@@ -1766,6 +1766,101 @@ fn reviewed_container_blocks_keep_payload_and_boundaries() {
             "[^n]: {{< figure src=\"example.jpg\" >}}\n    ***\n\nSee.[^n]\n",
             "[^n]:\n    {{< figure src=\"example.jpg\" >}}\n    * * *\n\nSee.[^n]\n",
         ),
+        (
+            Flavor::Pandoc,
+            "-   | A |\n  | --- |\n  | B |\n",
+            "- | A   |\n  | --- |\n  | B   |\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > ```python\nprint(1)\n```\n",
+            "- > ```python\n  > print(1)\n  > ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> # heading\n| verse\n",
+            "> # heading\n>\n> | verse\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> # heading\n<div>\n</div>\n",
+            "> # heading\n> <div>\n> </div>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> > ::: {.box}\n> body\n> > :::\n",
+            "> > ::: {.box}\n> > body\n> > :::\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> - text\n\n  : item\n",
+            "> - text\n\n\\: item\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- text\n\t~\n\tnext\n",
+            "- text\n  :   next\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- | verse\n::: {.box}\nbody\n:::\n- second\n",
+            "- | verse\n  ::: {.box}\n  body\n  :::\n- second\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
+
+#[test]
+fn commonmark_leading_list_rule_survives_each_wrap_mode() {
+    use panache::config::WrapMode;
+
+    let input = "- ***\n  text\n";
+    for wrap in [
+        WrapMode::Reflow,
+        WrapMode::Preserve,
+        WrapMode::Sentence,
+        WrapMode::Semantic,
+    ] {
+        let config = Config {
+            flavor: Flavor::CommonMark,
+            extensions: Extensions::for_flavor(Flavor::CommonMark),
+            formatter_extensions: FormatterExtensions::for_flavor(Flavor::CommonMark),
+            wrap: Some(wrap),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, input);
+        assert_eq!(format(&output, Some(config), None), output);
+    }
+}
+
+#[test]
+fn list_item_formatting_preserves_tabbed_code_and_quoted_html() {
+    for (flavor, input, expected) in [
+        (
+            Flavor::CommonMark,
+            "1.  item\n\t ```\n\t\tcode\n",
+            "1. item\n    ```\n       code\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> - <p>\n>\n>   text\n>   </p>\n",
+            "> - <p>\n>\n>   text\n>   </p>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "-\t<div>\n\n\t    code\n\t</div>\n",
+            "- <div>\n\n      code\n  </div>\n",
+        ),
     ] {
         let config = Config {
             flavor,
