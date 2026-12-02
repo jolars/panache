@@ -1,0 +1,5 @@
+- Item.
+
+  See the section called @sec-details.
+  Read it for more
+  information.

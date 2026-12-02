@@ -317,12 +317,6 @@ impl WrapStrategy {
             Self::ParagraphSentence | Self::ListSentence => NodeWrapOptions::sentence(),
             Self::ParagraphSemantic | Self::ListSemantic => NodeWrapOptions::semantic(),
         };
-        options.line_start.avoid_example_list_line_start = config.parser_extensions.example_lists
-            && (matches!(
-                self,
-                Self::ListReflow | Self::ListSentence | Self::ListSemantic
-            ) || config.parser_extensions.lists_without_preceding_blankline);
-        options.line_start.example_list_resets = config.parser.supports_example_list_resets();
         options.line_start.avoid_tilde_fence_line_start =
             config.dialect() == Dialect::CommonMark && config.parser_extensions.fenced_code_blocks;
         options.line_start.avoid_definition_marker_line_start =
@@ -1637,6 +1631,19 @@ pub(super) fn wrapped_lines_for_node(
     let escape_literal_tildes =
         !options.preserve_newlines && east_asian_break_creates_subscript(config, node);
     let line_start = LineStartPolicy {
+        // A list continuation paragraph can also be interrupted by an example list.
+        avoid_example_list_line_start: config.parser_extensions.example_lists
+            && (config.parser_extensions.lists_without_preceding_blankline
+                || matches!(
+                    strategy,
+                    WrapStrategy::ListReflow
+                        | WrapStrategy::ListSentence
+                        | WrapStrategy::ListSemantic
+                )
+                || node
+                    .parent()
+                    .is_some_and(|parent| ListItem::can_cast(parent.kind()))),
+        example_list_resets: config.parser.supports_example_list_resets(),
         // A shortcode on its own physical line interrupts Markdown inlines.
         avoid_hugo_shortcode_line_start: config.parser_extensions.hugo_shortcodes,
         avoid_vitepress_fence_line_start: config.parser_extensions.vitepress_containers,

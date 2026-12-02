@@ -766,6 +766,7 @@ golden_test_cases!(
     raw_blocks,
     raw_tex_commands,
     reference_definition_attached_title_commonmark,
+    reflow_list_continuation_example_marker,
     reflow_wrap_block_markers,
     reflow_wrap_pause_like_text,
     reference_footnotes,
