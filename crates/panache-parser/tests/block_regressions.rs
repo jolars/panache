@@ -4103,6 +4103,8 @@ fn pandoc_setext_precedes_container_headings_rules_and_tab_indented_code() {
 fn pandoc_bare_container_accepts_lazy_prose() {
     for (input, container) in [
         (">\nText\n", K::BLOCK_QUOTE),
+        ("- >\nText\n", K::BLOCK_QUOTE),
+        ("1. > >\nText\n", K::BLOCK_QUOTE),
         ("> -\n> Text\n", K::LIST_ITEM),
         ("> -\nText\n", K::LIST_ITEM),
     ] {
@@ -4113,6 +4115,16 @@ fn pandoc_bare_container_accepts_lazy_prose() {
             .unwrap();
         assert!(node.text().to_string().contains("Text"), "{input:?}");
     }
+}
+
+#[test]
+fn gfm_display_math_closing_on_a_content_line_precedes_setext() {
+    let tree = check("$$\nx $$\n-\n", &ParserOptions::for_flavor(Flavor::Gfm));
+    assert!(
+        tree.descendants()
+            .any(|node| node.kind() == K::DISPLAY_MATH)
+    );
+    assert!(!tree.descendants().any(|node| node.kind() == K::HEADING));
 }
 
 #[test]

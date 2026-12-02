@@ -103,6 +103,11 @@ pub(in crate::parser) fn update_display_math_state(
     match *open_display_math {
         Some(OpenDisplayMath::Dollars(open_len)) => {
             let trimmed = line_no_newline.trim();
+            if config.extensions.tex_math_gfm && open_len < 4 && trimmed.contains("$$") {
+                // The inline display matcher accepts a closer on a content line.
+                *open_display_math = None;
+                return;
+            }
             if let Some((run_len, rest)) = dollar_run(trimmed) {
                 let is_pure_dollars = rest.is_empty();
                 let is_quarto_equation_attr_closer = rest.starts_with(char::is_whitespace) && {

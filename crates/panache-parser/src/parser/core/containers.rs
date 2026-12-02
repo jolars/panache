@@ -2155,6 +2155,12 @@ pub(super) fn plan<'a>(
             let continues_after_html = after_html
                 && sibling.is_none()
                 && matches!(unmatched, Some(Frame::Quote(_) | Frame::Item { .. }));
+            let continues_bare_item_quote = after_marked_blank
+                && matches!(unmatched, Some(Frame::Item { .. }))
+                && matches!(planner.frames.last(), Some(Frame::Quote(_)))
+                && planner.frames[matched + 1..]
+                    .iter()
+                    .all(|frame| matches!(frame, Frame::Quote(_)));
             let continues_after_marked_blank = after_marked_blank
                 && matches!(unmatched, Some(Frame::Quote(_)))
                 && planner.frames[matched..]
@@ -2377,6 +2383,7 @@ pub(super) fn plan<'a>(
                 || after_commonmark_reference
                 || after_body_block
                 || continues_after_html
+                || continues_bare_item_quote
                 || continues_after_special_block
                 || continues_after_pandoc_block)
                 && !is_blank_line(remaining)
@@ -4904,6 +4911,7 @@ pub(super) fn plan<'a>(
                 planner.events.push(Event::Atx(heading, level));
             }
         } else if !planner.paragraph.is_empty()
+            && !(options.extensions.tex_math_gfm && planner.math.closed_display)
             && (commonmark
                 || ((list_columns == 0 || pandoc_list_setext_indent(line, list_columns))
                     && !has_quote_tab_indent(line, remaining)))

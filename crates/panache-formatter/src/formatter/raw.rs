@@ -127,7 +127,7 @@ impl Formatter {
             .parent()
             .is_none_or(|parent| parent.kind() != SyntaxKind::VITEPRESS_CONTAINER)
             && self.html_starts_on_marker_line(node);
-        if let Some((from, to)) = reindent
+        if let Some((from, mut to)) = reindent
             && !self.directive_tracker.is_formatting_ignored()
         {
             // The paragraph can own a lazy raw HTML opener's indentation.
@@ -155,7 +155,13 @@ impl Formatter {
                     })
                 {
                     text.insert_str(0, prefix.text());
-                    Self::advance_col(0, prefix.text())
+                    let column = Self::advance_col(0, prefix.text());
+                    if super::fenced_divs::is_open_html_div(node) {
+                        // Keep a lazy unclosed div at its opener's column.
+                        // Pushing its body deeper can turn prose into code.
+                        to = to.min(column);
+                    }
+                    column
                 } else if node.kind() == SyntaxKind::HTML_BLOCK_RAW
                     || node
                         .prev_sibling()

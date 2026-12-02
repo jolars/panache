@@ -1240,6 +1240,16 @@ impl Formatter {
             let block_start = self.output.len();
             if unclosed_fence {
                 self.format_container_code_block(leading_block, "", hanging, false, None, false);
+            } else if leading_block.kind() == SyntaxKind::FENCED_DIV
+                && super::fenced_divs::ends_in_open_html_div(leading_block)
+            {
+                // Render at the final column so retained HTML indentation
+                // does not pick up a second copy of the list prefix.
+                self.format_node_sync(leading_block, hanging);
+                let indent = " ".repeat(hanging);
+                if self.output[block_start..].starts_with(&indent) {
+                    self.output.drain(block_start..block_start + hanging);
+                }
             } else if leading_block.kind() == SyntaxKind::CODE_BLOCK {
                 let raw = self.format_code_block_to_string(leading_block);
                 let raw = raw.strip_suffix('\n').unwrap_or(&raw);
@@ -1801,15 +1811,21 @@ impl Formatter {
                             self.output.push(' ');
                         }
                         let html_offset = self.html_content_offset(&child);
+                        let quoted = || {
+                            child
+                                .ancestors()
+                                .any(|node| node.kind() == SyntaxKind::BLOCK_QUOTE)
+                        };
+                        let quoted_raw = child.kind() == SyntaxKind::HTML_BLOCK_RAW && quoted();
                         if self.config.dialect() == panache_parser::Dialect::CommonMark
+                            || quoted_raw
                             || (child.kind() == SyntaxKind::HTML_BLOCK_DIV
                                 && (html_offset != self.container_content_offset(&child)
-                                    || child
-                                        .ancestors()
-                                        .any(|node| node.kind() == SyntaxKind::BLOCK_QUOTE)))
+                                    || quoted()))
                         {
                             let content_indent = list_indent.hanging_indent(total_indent);
-                            let reindent = (html_offset, content_indent);
+                            let reindent =
+                                (if quoted_raw { 0 } else { html_offset }, content_indent);
                             self.format_html_block_reindented(&child, Some(reindent));
                         } else {
                             let block_text = child.text().to_string();

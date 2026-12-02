@@ -1115,6 +1115,28 @@ golden_test_cases!(
 #[test]
 fn reviewed_block_boundaries_format_idempotently() {
     for (flavor, input, expected) in [
+        (Flavor::Gfm, "$$\nx $$\n-\n", "$$\n  x\n$$\n-\n"),
+        (
+            Flavor::CommonMark,
+            ">   - item\n>   ```\n>   code\n>   ```\n",
+            "> - item\n> ```\n> code\n> ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            ">   - item\n>\n>   ~~~\n>   code\n>   ~~~\n",
+            "> - item\n>\n> ```\n> code\n> ```\n",
+        ),
+        (Flavor::Pandoc, "- >\nbody\n", "- >\n  > body\n"),
+        (
+            Flavor::Pandoc,
+            "- > - <pre>\n  >   \n  >   preserved\n  >   </pre>\n",
+            "- > - <pre>\n  >\n  >   preserved\n  >   </pre>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- ::: test\n  - item\n  <div>\n  content.\n",
+            "- ::: test\n  - item\n  <div>\n  content.\n",
+        ),
         (
             Flavor::Pandoc,
             "- item\n<!--\ncomment\n-->\n",

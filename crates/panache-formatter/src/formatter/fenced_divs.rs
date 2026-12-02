@@ -181,18 +181,7 @@ impl Formatter {
             self.output.push('\n');
         }
         // An open HTML div absorbs any fence added at the end of its body.
-        if !has_close
-            && in_list_item
-            && body[..end].last().is_some_and(|child| {
-                if child.kind() != SyntaxKind::HTML_BLOCK_DIV {
-                    return false;
-                }
-                let mut tags = child.children().filter_map(HtmlBlockTag::cast);
-                tags.next()
-                    .is_some_and(|tag| !tag.contains_literal_close("div"))
-                    && tags.next().is_none()
-            })
-        {
+        if !has_close && in_list_item && ends_in_open_html_div(node) {
             return;
         }
         self.output.push_str(&" ".repeat(indent));
@@ -212,6 +201,32 @@ impl Formatter {
             self.consecutive_blank_lines = 1;
         }
     }
+}
+
+pub(super) fn ends_in_open_html_div(node: &SyntaxNode) -> bool {
+    let mut tail = node.clone();
+    while matches!(
+        tail.kind(),
+        SyntaxKind::FENCED_DIV | SyntaxKind::LIST | SyntaxKind::LIST_ITEM
+    ) {
+        let Some(last) = std::iter::successors(tail.last_child(), SyntaxNode::prev_sibling)
+            .find(|child| child.kind() != SyntaxKind::BLANK_LINE)
+        else {
+            return false;
+        };
+        tail = last;
+    }
+    is_open_html_div(&tail)
+}
+
+pub(super) fn is_open_html_div(node: &SyntaxNode) -> bool {
+    if node.kind() != SyntaxKind::HTML_BLOCK_DIV {
+        return false;
+    }
+    let mut tags = node.children().filter_map(HtmlBlockTag::cast);
+    tags.next()
+        .is_some_and(|tag| !tag.contains_literal_close("div"))
+        && tags.next().is_none()
 }
 
 fn normalize_div_info(info: DivInfo) -> String {

@@ -263,9 +263,21 @@ impl Formatter {
                     }
                 }
                 SyntaxKind::CODE_BLOCK => {
-                    let leading_indent =
-                        (!super::code_blocks::is_unclosed_fenced_code_block(child))
-                            .then(|| Self::code_block_leading_indent(child));
+                    // A sibling fence can become list content after moving
+                    // the preceding list marker to the quote's content column.
+                    let fence_after_list = self.config.dialect()
+                        == panache_parser::Dialect::CommonMark
+                        && child
+                            .children()
+                            .any(|node| node.kind() == SyntaxKind::CODE_FENCE_OPEN)
+                        && child
+                            .siblings(rowan::Direction::Prev)
+                            .skip(1)
+                            .find(|prev| prev.kind() != SyntaxKind::BLANK_LINE)
+                            .is_some_and(|prev| prev.kind() == SyntaxKind::LIST);
+                    let leading_indent = (!fence_after_list
+                        && !super::code_blocks::is_unclosed_fenced_code_block(child))
+                    .then(|| Self::code_block_leading_indent(child));
                     let code_output = self.render_to_buffer(child, indent, 0);
 
                     self.append_blockquote_prefixed_block(
