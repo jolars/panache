@@ -5730,6 +5730,11 @@ fn commonmark_quoted_reference_can_take_a_lazy_title() {
     let options = ParserOptions::for_flavor(Flavor::CommonMark);
     for (input, title) in [
         ("> [x]: /u\n(title)\n\n[x]\n", "title"),
+        ("> [x]:\n> /u\n(title)\n\n[x]\n", "title"),
+        (
+            "> [x]:\n> /u\n> \"first\nsecond\"\n\n[x]\n",
+            "first\nsecond",
+        ),
         ("> [x]: /u\n\"first\nsecond\"\n\n[x]\n", "first\nsecond"),
         ("> [x]: /u\n> \"first\nsecond\"\n\n[x]\n", "first\nsecond"),
     ] {
@@ -5940,4 +5945,81 @@ fn pandoc_bare_bullet_keeps_an_unfinished_html_tag_as_prose() {
     let list = tree.first_child().unwrap();
     assert_eq!(list.kind(), K::LIST);
     assert_eq!(list.text(), input);
+}
+
+#[test]
+fn pandoc_lazy_headings_stay_inside_their_containers() {
+    for (input, owner) in [
+        ("> ---\n# Heading\n", K::BLOCK_QUOTE),
+        ("> ```\n> x\n> ```\n# Heading\n", K::BLOCK_QUOTE),
+        ("- ```\n  x\n  ```\n# Heading\n", K::LIST_ITEM),
+        ("> -\n# Heading\n", K::LIST_ITEM),
+        ("> - -\n# Heading\n", K::LIST_ITEM),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        let heading = tree
+            .descendants()
+            .find(|node| node.kind() == K::HEADING)
+            .unwrap();
+        assert_eq!(heading.parent().unwrap().kind(), owner, "{input:?}");
+    }
+}
+
+#[test]
+fn pandoc_quote_marker_can_start_a_setext_heading_after_atx() {
+    let tree = check("# First\n> Second\n---\n", &ParserOptions::default());
+    assert_eq!(
+        tree.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::HEADING, K::HEADING]
+    );
+}
+
+#[test]
+fn pandoc_lazy_rule_after_html_stays_inside_definition() {
+    let tree = check(
+        "Term\n:   <div>\n    text\n    </div>\n---\n",
+        &ParserOptions::default(),
+    );
+    let rule = tree
+        .descendants()
+        .find(|node| node.kind() == K::HORIZONTAL_RULE)
+        .unwrap();
+    assert_eq!(rule.parent().unwrap().kind(), K::DEFINITION);
+}
+
+#[test]
+fn pandoc_lazy_indented_list_marker_starts_a_quoted_sibling() {
+    for input in ["> - item\n\t- sibling\n", "> > - item\n\t- sibling\n"] {
+        let tree = check(input, &ParserOptions::default());
+        let list = tree
+            .descendants()
+            .find(|node| node.kind() == K::LIST)
+            .unwrap();
+        assert_eq!(
+            list.children()
+                .filter(|node| node.kind() == K::LIST_ITEM)
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn pandoc_empty_list_marker_padding_does_not_change_the_content_column() {
+    let tree = check("-     \n    text\n", &ParserOptions::default());
+    assert_eq!(tree.first_child().unwrap().text(), tree.text());
+    assert!(!tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+}
+
+#[test]
+fn commonmark_indent_past_a_nested_list_prefix_does_not_interrupt_prose() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for marker in ["# B", "***"] {
+        let tree = check(&format!("- - a\n    \t{marker}\n"), &options);
+        assert!(
+            !tree
+                .descendants()
+                .any(|node| matches!(node.kind(), K::HEADING | K::HORIZONTAL_RULE))
+        );
+    }
 }

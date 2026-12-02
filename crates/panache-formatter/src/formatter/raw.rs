@@ -48,11 +48,12 @@ impl Formatter {
                             .is_some_and(|parent| parent.kind() == SyntaxKind::FENCED_DIV))
             })
             && !self.directive_tracker.is_formatting_ignored();
-        let quoted_commonmark = reindent.is_some()
-            && self.config.dialect() == panache_parser::Dialect::CommonMark
-            && node
-                .ancestors()
-                .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE);
+        let quoted_commonmark_indent = reindent.map(|(from, _)| from).filter(|_| {
+            self.config.dialect() == panache_parser::Dialect::CommonMark
+                && node
+                    .ancestors()
+                    .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE)
+        });
         let mut text = String::new();
         let mut after_marker = false;
         let mut prefix_start = 0;
@@ -86,16 +87,30 @@ impl Formatter {
             }
             after_marker = false;
             let raw = token.text();
-            if quoted_commonmark && (text.is_empty() || text.ends_with('\n')) {
-                let tail = raw.trim_start_matches([' ', '\t']);
-                let indent = &raw[..raw.len() - tail.len()];
-                if indent.contains('\t') {
-                    // Expand the tab at its physical source column before
-                    // moving the list indent or re-emitting the quote marker.
+            if let Some(from) = quoted_commonmark_indent
+                && (text.is_empty() || text.ends_with('\n'))
+            {
+                let after_spaces = raw.trim_start_matches(' ');
+                let spaces = raw.len() - after_spaces.len();
+                if spaces < from && after_spaces.starts_with('\t') {
+                    // Expand tabs that contribute to the container prefix.
+                    // Tabs after that prefix belong to the raw HTML payload.
                     let start = crate::syntax::source_column(&token);
-                    let width = Self::advance_col(start, indent) - start;
-                    text.push_str(&" ".repeat(width));
-                    text.push_str(tail);
+                    let mut column = start + spaces;
+                    let mut bytes = spaces;
+                    for byte in after_spaces.bytes() {
+                        if column - start >= from {
+                            break;
+                        }
+                        match byte {
+                            b' ' => column += 1,
+                            b'\t' => column += 4 - column % 4,
+                            _ => break,
+                        }
+                        bytes += 1;
+                    }
+                    text.extend(std::iter::repeat_n(' ', column - start));
+                    text.push_str(&raw[bytes..]);
                     prefix_start = text.len();
                     continue;
                 }

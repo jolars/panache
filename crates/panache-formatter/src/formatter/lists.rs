@@ -819,6 +819,11 @@ impl Formatter {
                     && item_count < total_items
                     && !self.output.ends_with("\n\n")
                     && !Self::has_open_only_fenced_div(&child)
+                    // A blank before the next marker would become code payload.
+                    && !(self.config.dialect() == panache_parser::Dialect::CommonMark
+                        && child.last_child().is_some_and(|block| {
+                            super::code_blocks::is_unclosed_fenced_code_block(&block)
+                        }))
                 {
                     let mut next = child.next_sibling();
                     while let Some(sibling) = next.clone() {

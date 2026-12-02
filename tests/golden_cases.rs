@@ -1110,6 +1110,20 @@ golden_test_cases!(
     pandoc_list_div_lazy_quote,
     pandoc_footnote_quoted_definition_list,
     pandoc_bare_item_unclosed_html,
+    quoted_rule_then_lazy_heading,
+    quoted_fence_then_lazy_heading,
+    list_fence_then_lazy_heading,
+    setext_quote_marker_after_heading,
+    definition_html_then_lazy_rule,
+    quoted_lazy_tabbed_list_sibling,
+    empty_list_marker_extra_padding,
+    quoted_empty_item_then_lazy_heading,
+    quoted_lazy_indented_reference,
+    nested_list_tabbed_atx_prose,
+    nested_list_tabbed_rule_prose,
+    quoted_multiline_destination_lazy_title,
+    quoted_list_raw_html_payload_tab,
+    list_separator_after_unclosed_fence,
 );
 
 #[test]

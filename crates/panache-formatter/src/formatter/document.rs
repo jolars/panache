@@ -118,6 +118,13 @@ impl Formatter {
                 }
                 adjusted
             }
+            Some(SyntaxKind::BLOCK_QUOTE)
+                if self.config.dialect() == panache_parser::Dialect::Pandoc =>
+            {
+                // A lazy definition may start with code-level indentation.
+                // Once the quote marker is explicit, this indent makes code.
+                text.trim_start_matches([' ', '\t']).to_owned()
+            }
             Some(SyntaxKind::LIST_ITEM) if indent > 0 => {
                 super::raw::reindent_lines(&text, 0, indent, false).unwrap_or(text)
             }

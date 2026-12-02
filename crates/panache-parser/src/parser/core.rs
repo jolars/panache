@@ -784,7 +784,7 @@ fn plan<'a>(
             continue;
         } else if !commonmark
             && marker == Some(b'>')
-            && (at_start || matches!(blocks.last(), Some(Block::Blank(_) | Block::Setext(..))))
+            && fresh
             && lines
                 .get(pos + 1)
                 .is_some_and(|next| count_blockquote_markers(next).0 == 0)

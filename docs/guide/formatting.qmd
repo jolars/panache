@@ -90,7 +90,9 @@ Code](configure.qmd#configure-linting-and-embedded-code) for setup and the
 [formatter presets](../reference/formatter-presets.qmd) for supported tools.
 
 In CommonMark and GFM, Panache preserves indentation inside HTML blocks,
-including a multiline tag's closing `>` on its own line.
+including a multiline tag's closing `>` on its own line. Tabs in a `<pre>`
+block's content stay intact when Panache reformats an enclosing list or
+blockquote.
 
 ### Ignore Directives
 
