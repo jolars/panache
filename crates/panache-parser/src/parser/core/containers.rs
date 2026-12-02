@@ -1179,7 +1179,14 @@ pub(super) fn plan<'a>(
 
         if let Some((depth, tail, prefix_count, fence_char)) = myst_close {
             prefixes.truncate(prefix_count);
-            let close = restore_trailing_indent(line, tail, &mut prefixes);
+            let close = if planner.frames[..depth]
+                .iter()
+                .any(|frame| matches!(frame, Frame::Footnote))
+            {
+                tail
+            } else {
+                restore_trailing_indent(line, tail, &mut prefixes)
+            };
             if !planner.paragraph.is_empty() && depth + 1 == planner.frames.len() {
                 planner.push_text("", std::mem::take(&mut prefixes));
             }
@@ -2248,6 +2255,10 @@ pub(super) fn plan<'a>(
                     || quote_indent >= 4
                     || (!commonmark
                         && matches!(planner.frames.get(matched), Some(Frame::Quote(_)))
+                        && !(matches!(planner.frames[..matched].last(), Some(Frame::Quote(_)))
+                            && planner.frames[..matched]
+                                .iter()
+                                .any(|frame| matches!(frame, Frame::Item { .. })))
                         && marker(remaining, options).is_some_and(|next| {
                             let (_, indent) = leading_indent(remaining);
                             let tail = &remaining[indent + next.marker_len..];
@@ -2411,7 +2422,7 @@ pub(super) fn plan<'a>(
                     .iter()
                     .rev()
                     .find(|frame| !matches!(frame, Frame::Div { .. })),
-                Some(Frame::Item { .. })
+                Some(Frame::Item { .. } | Frame::Footnote)
             )
             && !planner
                 .frames
@@ -2465,8 +2476,12 @@ pub(super) fn plan<'a>(
                     _ => false,
                 };
                 can_start.then(|| {
-                    let indent = trailing_prefix_indent(line, remaining, &prefixes);
-                    &line[line.len() - remaining.len() - indent.len()..]
+                    if matches!(planner.frames.last(), Some(Frame::Footnote)) {
+                        remaining
+                    } else {
+                        let indent = trailing_prefix_indent(line, remaining, &prefixes);
+                        &line[line.len() - remaining.len() - indent.len()..]
+                    }
                 })
             } else {
                 None
@@ -2478,7 +2493,13 @@ pub(super) fn plan<'a>(
                 let prefix = ContainerPrefix::from_ops(&ops, opened_item);
                 let window = StrippedLines::new(lines, pos, &prefix);
                 let prepared = PreparedDirective::new(&window, &open);
-                let first = planner.interrupt_commonmark(line, remaining, prefixes);
+                let first = if matches!(planner.frames.last(), Some(Frame::Footnote)) {
+                    planner.flush();
+                    planner.structural_prefixes(prefixes);
+                    remaining
+                } else {
+                    planner.interrupt_commonmark(line, remaining, prefixes)
+                };
                 if !open.is_verbatim {
                     planner.frames.push(Frame::MystDirective {
                         fence_char: open.fence_char,
@@ -3563,8 +3584,17 @@ pub(super) fn plan<'a>(
                 .frames
                 .iter()
                 .any(|frame| matches!(frame, Frame::Quote(_) | Frame::Footnote));
+            let uniform = prefix.strip(line);
+            let (tail, indent) = if straddling_tab_prefix(remaining, uniform)
+                && matches!(prefix.ops().last(), Some(StripOp::ListAdvance(_)))
+            {
+                let start = line.len() - remaining.len() - indent.len();
+                (uniform, &line[start..line.len() - uniform.len()])
+            } else {
+                (remaining, indent)
+            };
             StrippedLines::new(lines, pos, prefix)
-                .with_dispatch_tail(remaining, indent)
+                .with_dispatch_tail(tail, indent)
                 .with_run_end(html_closer.map(|line| (line, blank_at_closer)))
         });
         let on_list_marker =
@@ -3982,10 +4012,17 @@ pub(super) fn plan<'a>(
                     end = index + 1;
                 }
             }
-            if !opened_item {
-                for prefix in prefixes {
-                    if let Prefix::Quote(indent, space) = prefix {
-                        planner.events.push(Event::QuoteMarker(indent, space));
+            if !opened_item
+                && let Some(last_quote) = prefixes
+                    .iter()
+                    .rposition(|prefix| matches!(prefix, Prefix::Quote(..)))
+            {
+                for prefix in prefixes.into_iter().take(last_quote + 1) {
+                    match prefix {
+                        Prefix::Quote(indent, space) => {
+                            planner.events.push(Event::QuoteMarker(indent, space))
+                        }
+                        Prefix::Indent(indent) => planner.events.push(Event::Whitespace(indent)),
                     }
                 }
             }

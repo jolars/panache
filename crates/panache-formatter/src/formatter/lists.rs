@@ -989,13 +989,13 @@ impl Formatter {
             .filter(|child| matches!(child.kind(), SyntaxKind::PLAIN | SyntaxKind::PARAGRAPH))
             .filter_map(|child| child.next_sibling())
             .any(|next| match next.kind() {
-                SyntaxKind::PLAIN | SyntaxKind::PARAGRAPH => next
-                    .text()
-                    .to_string()
-                    .lines()
-                    .next()
-                    .and_then(|line| try_parse_definition_marker(line.trim_start()))
-                    .is_some(),
+                SyntaxKind::PLAIN | SyntaxKind::PARAGRAPH => {
+                    crate::syntax::text_without_line_prefixes(&next)
+                        .lines()
+                        .next()
+                        .and_then(|line| try_parse_definition_marker(line.trim_start()))
+                        .is_some()
+                }
                 SyntaxKind::DEFINITION_LIST => true,
                 _ => false,
             })
@@ -1205,17 +1205,24 @@ impl Formatter {
             {
                 // Outdenting ends an unclosed fence. Preserve the list
                 // boundary so a following block cannot become its content.
-                let source_indent = total_indent
-                    + node
-                        .first_token()
-                        .zip(leading_block.first_token())
-                        .map_or_else(
-                            || self.container_content_offset(leading_block),
-                            |(item, block)| {
-                                crate::syntax::source_column(&block)
-                                    .saturating_sub(crate::syntax::source_column(&item))
-                            },
-                        );
+                let source_indent = node
+                    .first_token()
+                    .zip(leading_block.first_token())
+                    .map_or_else(
+                        || total_indent + self.container_content_offset(leading_block),
+                        |(item, block)| {
+                            let item_column = crate::syntax::source_column(&item);
+                            let leading_indent = if item.kind() == SyntaxKind::WHITESPACE {
+                                Self::advance_col(item_column, item.text()) - item_column
+                            } else {
+                                0
+                            };
+                            // A nested marker can carry the parent's indent in
+                            // its first token. Add only the part not in that token.
+                            total_indent.saturating_sub(leading_indent)
+                                + crate::syntax::source_column(&block).saturating_sub(item_column)
+                        },
+                    );
                 let extra = source_indent.saturating_sub(hanging);
                 // CommonMark accepts at most four spaces of marker padding
                 // before a fence. Keep any excess before the marker.
@@ -1316,6 +1323,11 @@ impl Formatter {
             if self.output.as_bytes().get(saved_len) == Some(&b'\n') {
                 self.output.remove(saved_len);
             }
+            // The outer marker already supplies the content column.
+            // Alignment padding from the first nested marker cannot move it.
+            let prefix = &self.output[saved_len..];
+            let padding = prefix.len() - prefix.trim_start_matches(' ').len();
+            self.output.drain(saved_len..saved_len + padding);
             let marker_line_is_rule = try_parse_horizontal_rule(
                 self.output[marker_start..]
                     .lines()
@@ -1772,26 +1784,10 @@ impl Formatter {
                         && sentence_lines.is_none()
                         && content_node.is_none()
                         && !has_only_empty_nested_list;
-                    let prev_kind = child
+                    let is_first_real_child = !child
                         .siblings(rowan::Direction::Prev)
                         .skip(1)
-                        .find(|sibling| sibling.kind() != SyntaxKind::BLANK_LINE)
-                        .map(|sibling| sibling.kind());
-                    let is_first_real_child = !matches!(
-                        prev_kind,
-                        Some(SyntaxKind::PLAIN)
-                            | Some(SyntaxKind::PARAGRAPH)
-                            | Some(SyntaxKind::FIGURE)
-                            | Some(SyntaxKind::HEADING)
-                            | Some(SyntaxKind::CODE_BLOCK)
-                            | Some(SyntaxKind::BLOCK_QUOTE)
-                            | Some(SyntaxKind::LIST)
-                            | Some(SyntaxKind::HORIZONTAL_RULE)
-                            | Some(SyntaxKind::LINE_BLOCK)
-                            | Some(SyntaxKind::HTML_BLOCK)
-                            | Some(SyntaxKind::HTML_BLOCK_RAW)
-                            | Some(SyntaxKind::HTML_BLOCK_DIV)
-                    );
+                        .any(|sibling| sibling.kind() != SyntaxKind::BLANK_LINE);
                     if no_content_emitted
                         && is_first_real_child
                         && block_after_empty_marker.as_ref() != Some(&child)

@@ -5423,3 +5423,40 @@ fn gfm_unclosed_footnote_fences_keep_indented_blank_lines() {
         2
     );
 }
+
+#[test]
+fn reviewed_container_blocks_are_lossless_and_keep_their_kind() {
+    for (flavor, input, kind) in [
+        (
+            Flavor::CommonMark,
+            ">\t>\n>\t>     x\n>\t>     y\n",
+            K::CODE_BLOCK,
+        ),
+        (
+            Flavor::Pandoc,
+            "- Item\n\n\t------\n\tHello\n\t------\n",
+            K::SIMPLE_TABLE,
+        ),
+        (
+            Flavor::Gfm,
+            ">\t```math\n>\tx + y\n>\t```\n",
+            K::MATH_CONTENT,
+        ),
+        (
+            Flavor::Myst,
+            "[^n]: Opening.\n\n    ```{warning}\n    Read this.\n    ```\n",
+            K::MYST_DIRECTIVE,
+        ),
+        (
+            Flavor::Pandoc,
+            "[^n]: Opening.\n\n    ---\n    title: Example\n    ---\n",
+            K::YAML_METADATA,
+        ),
+    ] {
+        let tree = check(input, &ParserOptions::for_flavor(flavor));
+        assert!(
+            tree.descendants().any(|node| node.kind() == kind),
+            "{input:?}\n{tree:#?}"
+        );
+    }
+}

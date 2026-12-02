@@ -111,8 +111,10 @@ impl Formatter {
             && !self.directive_tracker.is_formatting_ignored()
         {
             // The paragraph can own a lazy raw HTML opener's indentation.
-            let from = if node.kind() == SyntaxKind::HTML_BLOCK_RAW
-                && !starts_on_marker_line
+            let from = if matches!(
+                node.kind(),
+                SyntaxKind::HTML_BLOCK_RAW | SyntaxKind::HTML_BLOCK_DIV
+            ) && !starts_on_marker_line
                 && node
                     .parent()
                     .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
@@ -134,7 +136,11 @@ impl Formatter {
                 {
                     text.insert_str(0, prefix.text());
                     Self::advance_col(0, prefix.text())
-                } else {
+                } else if node.kind() == SyntaxKind::HTML_BLOCK_RAW
+                    || node
+                        .prev_sibling()
+                        .is_some_and(|prev| prev.kind() == SyntaxKind::PLAIN)
+                {
                     // The opener can carry extra indentation beyond the
                     // list column. Use the shared indent of the raw lines.
                     text.lines()
@@ -145,6 +151,8 @@ impl Formatter {
                         })
                         .min()
                         .unwrap_or(from)
+                } else {
+                    from
                 }
             } else {
                 from

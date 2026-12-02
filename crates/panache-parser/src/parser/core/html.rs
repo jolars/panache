@@ -294,7 +294,11 @@ pub(super) fn prepare_body<'a>(
     let quoted_content_body = mode == BodyHtml::Indented && prefix.bq_depth() > 0;
     let may_fuse =
         mode == BodyHtml::ListItem || (mode == BodyHtml::DefinitionStart && raw_close_on_first);
-    let verbatim_definition = mode == BodyHtml::DefinitionStart
+    let lazy_verbatim = mode == BodyHtml::Indented
+        && first_indent.is_empty()
+        && !prefix.ops().is_empty()
+        && ContainerPrefix::strip_required_ops(window.raw()[window.pos()], prefix.ops()).is_none();
+    let verbatim_definition = (mode == BodyHtml::DefinitionStart || lazy_verbatim)
         && prefix.bq_depth() == 0
         && matches!(
             kind,

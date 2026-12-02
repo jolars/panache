@@ -72,7 +72,10 @@ impl Formatter {
                 .parent()
                 .is_some_and(|parent| parent.kind() == SyntaxKind::FOOTNOTE_DEFINITION)
             && node.prev_sibling().is_some_and(|prev| {
-                matches!(prev.kind(), SyntaxKind::PLAIN | SyntaxKind::PARAGRAPH)
+                matches!(
+                    prev.kind(),
+                    SyntaxKind::PLAIN | SyntaxKind::PARAGRAPH | SyntaxKind::HUGO_SHORTCODE_BLOCK
+                )
             });
         self.output.push_str(
             if (follows_line_block_in_list_div || follows_footnote_text) && rule.starts_with('-') {

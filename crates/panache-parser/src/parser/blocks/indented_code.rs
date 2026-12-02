@@ -23,8 +23,12 @@ pub(crate) fn indented_code_quote_tail(
     for index in 0..count {
         let (_, start) = crate::parser::utils::marker_utils::try_parse_blockquote_marker(tail)?;
         tail = &tail[start..];
-        if dialect == crate::Dialect::Pandoc && index + 1 < count {
-            tail = super::code_blocks::pandoc_quote_tab_padding(line, tail).unwrap_or(tail);
+        if index + 1 < count {
+            if dialect == crate::Dialect::Pandoc {
+                tail = super::code_blocks::pandoc_quote_tab_padding(line, tail).unwrap_or(tail);
+            } else {
+                tail = &tail[super::container_prefix::tabbed_quote_indent(line, tail)..];
+            }
         }
     }
     Some(tail)

@@ -1607,7 +1607,7 @@ enum RawPieceKind {
 
 type RawPieces = SmallVec<[(RawPieceKind, Range<usize>); 4]>;
 
-fn tabbed_quote_indent(raw: &str, tail: &str) -> usize {
+pub(super) fn tabbed_quote_indent(raw: &str, tail: &str) -> usize {
     let (columns, bytes) =
         super::vitepress_containers::frame_indent(tail, &raw[..raw.len() - tail.len()]);
     if columns < 4 && tail[..bytes].contains('\t') && tail[bytes..].starts_with('>') {

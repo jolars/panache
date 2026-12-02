@@ -1399,27 +1399,36 @@ pub(crate) fn emit_planned_fenced_math_block(
         builder.token(SyntaxKind::NEWLINE.into(), opening_newline);
     }
 
-    // Keep contiguous math text together, but emit each container prefix
-    // between the text of the preceding line and the text it prefixes.
+    use super::container_prefix::{ContainerPrefixLine, ContainerPrefixState};
+    use crate::parser::math::{MathParseOptions, parse_math_content};
+    use crate::parser::utils::graft::graft_node;
+
     let tab_quote_dialect = (window.prefix().bq_depth() > 0).then_some(dialect);
-    let content_quote_dialect =
-        tab_quote_dialect.filter(|&dialect| dialect == crate::options::Dialect::CommonMark);
     let mut content = String::new();
+    let mut prefixes = Vec::new();
     for pos in window.pos() + 1..end - usize::from(found_closing) {
-        if window.peek_prefix_at(pos).len() != window.raw()[pos].len() && !content.is_empty() {
-            builder.token(SyntaxKind::TEXT.into(), &content);
-            content.clear();
-        }
-        content.push_str(emit_fence_content_prefix(
-            builder,
-            window,
-            pos,
-            content_quote_dialect,
-            false,
-        ));
+        let raw = window.raw()[pos];
+        let tail = match tab_quote_dialect {
+            Some(crate::options::Dialect::CommonMark) => {
+                commonmark_quote_fence_padding(raw, window.peek_commonmark_fence_prefix(pos), false)
+            }
+            Some(crate::options::Dialect::Pandoc) => {
+                let tail = window.peek_prefix_at(pos);
+                pandoc_quote_tab_padding(raw, tail).unwrap_or(tail)
+            }
+            None => window.peek_prefix_at(pos),
+        };
+        let mut prefix = ContainerPrefixLine::default();
+        prefix.push_indent(&raw[..raw.len() - tail.len()]);
+        prefixes.push(prefix);
+        content.push_str(tail);
     }
     if !content.is_empty() {
-        builder.token(SyntaxKind::TEXT.into(), &content);
+        let math = crate::syntax::SyntaxNode::new_root(parse_math_content(
+            &content,
+            MathParseOptions::default(),
+        ));
+        graft_node(builder, &math, &mut ContainerPrefixState::new(prefixes));
     }
 
     if found_closing {

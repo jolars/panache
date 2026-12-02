@@ -417,8 +417,19 @@ impl Formatter {
                 _ => {
                     let rendered = self.render_to_buffer(child, 0, content_prefix.len());
 
+                    let rendered = if child.kind() == SyntaxKind::DISPLAY_MATH
+                        && self.config.parser_extensions.tex_math_gfm
+                        && child
+                            .prev_sibling()
+                            .is_none_or(|prev| prev.kind() == SyntaxKind::BLANK_LINE)
+                    {
+                        rendered.strip_prefix('\n').unwrap_or(&rendered)
+                    } else {
+                        &rendered
+                    };
+
                     self.append_blockquote_prefixed_nested_block(
-                        &rendered,
+                        rendered,
                         &base_indent,
                         &content_prefix,
                         &blank_prefix,

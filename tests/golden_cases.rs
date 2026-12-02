@@ -1624,3 +1624,84 @@ fn reviewed_tabs_and_container_boundaries_format_idempotently() {
         assert_eq!(format(&output, Some(config), None), output, "{input:?}");
     }
 }
+
+#[test]
+fn reviewed_container_blocks_keep_payload_and_boundaries() {
+    for (flavor, input, expected) in [
+        (
+            Flavor::CommonMark,
+            ">\t>\n>\t>     x\n",
+            "> >\n> > ```\n> > x\n> > ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- Item\n\n\t------\n\tHello\n\t------\n",
+            "- Item\n\n    -------\n    Hello\n    -------\n",
+        ),
+        (
+            Flavor::Gfm,
+            ">\t```math\n>\tx + y\n>\t```\n",
+            "> ```math\n>   x + y\n> ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "- Item\n\n  - ```text\n  alpha\n  ```\n",
+            "- Item\n\n  - ```text\n  alpha\n  ```\n",
+        ),
+        (
+            Flavor::Myst,
+            "[^n]: Opening.\n\n    ```{warning}\n    Read this.\n    ```\n\nSee.[^n]\n",
+            "[^n]: Opening.\n\n    ```{warning}\n    Read this.\n    ```\n\nSee.[^n]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "[^n]: Opening.\n\n    ---\n    title: Example\n    ---\n\nSee.[^n]\n",
+            "[^n]: Opening.\n\n    ---\n    title: Example\n    ---\n\nSee.[^n]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "Term\n: Definition\n<pre>\n A block\n</pre>\n",
+            "Term\n\n:   Definition\n<pre>\n A block\n</pre>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > > Quote\n  > - List item\n",
+            "- > > Quote\n  > - List item\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "19. (i) first\n    (ii) second\n",
+            "19. (i) first\n    (ii) second\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> - A preface.\n>   Term\n>   : Definition\n",
+            "> - A preface.\n>   Term\n>   : Definition\n",
+        ),
+        (
+            Flavor::Gfm,
+            "-   <div>\n\n    [^n]: Text.\n\n    </div>\n",
+            "- <div>\n\n  [^n]: Text.\n\n  </div>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- - First\n  - Second\n  <div>\n  Text.\n  </div>\n",
+            "- - First\n  - Second\n    <div>\n    Text.\n    </div>\n",
+        ),
+        (
+            Flavor::Hugo,
+            "[^n]: {{< figure src=\"example.jpg\" >}}\n    ***\n\nSee.[^n]\n",
+            "[^n]:\n    {{< figure src=\"example.jpg\" >}}\n    * * *\n\nSee.[^n]\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
