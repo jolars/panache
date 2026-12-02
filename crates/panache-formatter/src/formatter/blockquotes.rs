@@ -3,7 +3,7 @@ use crate::formatter::Formatter;
 use crate::formatter::core::BlockquoteContext;
 use crate::formatter::preserve::{preserve_lines, preserve_lines_unprefixed};
 use crate::formatter::utils::is_block_element;
-use crate::syntax::{Alert, AstNode, MystDirective, SyntaxKind, SyntaxNode};
+use crate::syntax::{Alert, AstNode, HtmlBlock, MystDirective, SyntaxKind, SyntaxNode};
 
 impl Formatter {
     pub(super) fn format_block_quote(&mut self, node: &SyntaxNode, indent: usize) {
@@ -204,12 +204,23 @@ impl Formatter {
                     self.output.push('\n');
                 }
                 SyntaxKind::HORIZONTAL_RULE => {
-                    if child.prev_sibling().is_some_and(|prev| {
-                        matches!(
-                            prev.kind(),
-                            SyntaxKind::LINE_BLOCK | SyntaxKind::REFERENCE_DEFINITION
-                        ) || (self.config.dialect() == panache_parser::Dialect::CommonMark
-                            && matches!(prev.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN))
+                    let commonmark = self.config.dialect() == panache_parser::Dialect::CommonMark;
+                    if child.prev_sibling().is_some_and(|prev| match prev.kind() {
+                        SyntaxKind::LINE_BLOCK | SyntaxKind::REFERENCE_DEFINITION => true,
+                        SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN => commonmark,
+                        SyntaxKind::HORIZONTAL_RULE => !commonmark,
+                        SyntaxKind::TEX_BLOCK if !commonmark => {
+                            prev.text().to_string().lines().count() == 1
+                        }
+                        kind if !commonmark && HtmlBlock::can_cast(kind) => {
+                            // Pandoc lets a single-line comment or PI be
+                            // the text of a Setext heading.
+                            let raw = crate::syntax::text_without_line_prefixes(&prev);
+                            let raw = raw.trim_start();
+                            (raw.starts_with("<!--") || raw.starts_with("<?"))
+                                && raw.lines().count() == 1
+                        }
+                        _ => false,
                     }) {
                         self.output.push_str(&blank_prefix);
                         self.output.push('\n');
@@ -262,6 +273,28 @@ impl Formatter {
                         &content_prefix,
                         &blank_prefix,
                         leading_indent.as_deref(),
+                    );
+                    if let Some(ctx) = self.blockquote_context.as_mut() {
+                        ctx.in_list_continuation = false;
+                    }
+                }
+                SyntaxKind::DISPLAY_MATH => {
+                    let rendered = self.render_to_buffer(child, 0, content_prefix.len());
+                    let rendered = if child
+                        .prev_sibling()
+                        .is_none_or(|prev| prev.kind() == SyntaxKind::BLANK_LINE)
+                    {
+                        // Display math supplies a leading separator in a
+                        // fresh buffer. The quote already owns that spacing.
+                        rendered.strip_prefix('\n').unwrap_or(&rendered)
+                    } else {
+                        &rendered
+                    };
+                    self.append_blockquote_prefixed_block(
+                        rendered,
+                        &content_prefix,
+                        &blank_prefix,
+                        None,
                     );
                     if let Some(ctx) = self.blockquote_context.as_mut() {
                         ctx.in_list_continuation = false;

@@ -1073,6 +1073,20 @@ golden_test_cases!(
     container_div_comment,
     container_table_pipe,
     container_definition_table,
+    container_lazy_quote_tab_fence,
+    container_myst_list_closer,
+    container_gfm_table_bullet,
+    container_list_lazy_metadata,
+    container_gfm_tabbed_math,
+    container_gfm_quote_footnote_boundary,
+    container_gfm_dedented_footnote,
+    container_list_lazy_fence,
+    container_quoted_footnote_setext,
+    container_gfm_unclosed_footnote_code,
+    container_quoted_comment_before_rule,
+    container_footnote_raw_div_indent,
+    container_gfm_malformed_fenced_math,
+    container_gfm_unclosed_fenced_math,
 );
 
 #[test]

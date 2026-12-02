@@ -656,7 +656,7 @@ Output
 
 Set `horizontal-rule-style = "compact"` to use `---` instead. Panache adds blank
 lines around rules to keep them distinct from heading underlines and metadata
-delimiters.
+delimiters. Inside quotes, the separating blank line retains its quote marker.
 
 ### Blank Lines
 

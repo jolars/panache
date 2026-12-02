@@ -435,10 +435,9 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
     use super::blocks::html_blocks::html_tag_has_unquoted_gt;
     use memchr::memrchr;
 
-    // Find a possible multiline opener before walking the intervening
-    // text. Inline tags and complete first-line tags cannot reach the edit.
-    // Jump over a completed code block in one step, even if it contains
-    // thousands of apparent openers and there is HTML elsewhere.
+    // Find a possible unfinished opener before walking the intervening
+    // text. Reuse CST boundaries for multiline tags, and jump over code
+    // even if it contains thousands of apparent openers.
     let mut search_end = prefix.len();
     loop {
         let Some(offset) = memrchr(b'<', &prefix.as_bytes()[..search_end]) else {
@@ -448,8 +447,8 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
         if !pandoc_html_block_tag_at(&prefix[offset..]) {
             continue;
         }
-        if let Some(code_start) = completed_code_start(tree, prefix, offset) {
-            search_end = code_start;
+        if let Some(start) = completed_tag_or_code_start(tree, prefix, offset) {
+            search_end = start;
             continue;
         }
         if html_tag_has_unquoted_gt(prefix[offset..].bytes().take_while(|&byte| byte != b'\n')) {
@@ -480,7 +479,7 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
                 };
                 if !closes
                     && pandoc_html_block_tag_at(&line[offset..])
-                    && completed_code_start(tree, prefix, line_start + offset).is_none()
+                    && completed_tag_or_code_start(tree, prefix, line_start + offset).is_none()
                 {
                     return true;
                 }
@@ -494,20 +493,40 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
     false
 }
 
-fn completed_code_start(tree: &SyntaxNode, prefix: &str, offset: usize) -> Option<usize> {
+fn completed_tag_or_code_start(tree: &SyntaxNode, prefix: &str, offset: usize) -> Option<usize> {
+    use super::blocks::html_blocks::html_tag_has_unquoted_gt;
+
     let range = rowan::TextRange::at((offset as u32).into(), 1.into());
     let mut node = tree.clone();
     loop {
         let start = usize::from(node.text_range().start());
         let end = usize::from(node.text_range().end());
-        if end <= prefix.len()
-            && (node.kind() == SyntaxKind::CODE_BLOCK
+        if end <= prefix.len() {
+            if node.kind() == SyntaxKind::CODE_BLOCK
                 // A tag on a later line of a code span may start a block
                 // if the edit completes it. Keep guarding those candidates.
                 || (node.kind() == SyntaxKind::INLINE_CODE
-                    && !prefix[start..offset].contains('\n')))
-        {
-            return Some(start);
+                    && !prefix[start..offset].contains('\n'))
+            {
+                return Some(start);
+            }
+            if node.kind() == SyntaxKind::HTML_BLOCK_TAG {
+                let tag_bytes = node
+                    .descendants_with_tokens()
+                    .filter_map(|element| element.into_token())
+                    .filter(|token| token.kind() != SyntaxKind::LINE_PREFIX)
+                    .flat_map(|token| {
+                        let range = token.text_range();
+                        let start = usize::from(range.start()).max(offset);
+                        prefix
+                            .get(start..usize::from(range.end()))
+                            .unwrap_or_default()
+                            .bytes()
+                    });
+                // A tag wrapper can also contain an incomplete or opaque
+                // tag. Check for its terminator within that wrapper only.
+                return html_tag_has_unquoted_gt(tag_bytes).then_some(offset);
+            }
         }
 
         // Stop at the code block itself, even when it has thousands of tokens.

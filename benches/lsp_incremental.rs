@@ -905,6 +905,9 @@ fn synthetic_cases(default_iterations: usize) -> Vec<BenchCase> {
     let wide_block = WideBlockDoc::new(120, 58);
     let utf16_doc = "# UTF16\n\nemoji: 😀 rocket: 🚀\nRésumé café\nmath αβγ\nclosing line\n";
     let refdefs = refdef_document();
+    let html_open = "<div\nid=\"summary\">\n\nSummary.\n\n</div>\n\n";
+    let html_prose = "Earlier prose well away from the completed HTML opener.\n".repeat(1024);
+    let html_edit_line = (html_open.lines().count() + html_prose.lines().count() + 1) as u32;
 
     vec![
         // One word inside one prose token: the token tier's home shape, and
@@ -917,6 +920,13 @@ fn synthetic_cases(default_iterations: usize) -> Vec<BenchCase> {
             input: small.text.clone(),
             iterations: default_iterations,
             expect: Expect::reuses().strategy("token"),
+        },
+        BenchCase {
+            id: "token_after_multiline_html_tag".to_owned(),
+            input: format!("{html_open}{html_prose}\nA person cant finish yet.\n"),
+            steps: vec![vec![insert_change(html_edit_line, 13, "'")]],
+            iterations: default_iterations,
+            expect: Expect::reuses().strategy("token").max_edit_median_us(12.0),
         },
         BenchCase {
             id: "multi_change_small_4".to_owned(),

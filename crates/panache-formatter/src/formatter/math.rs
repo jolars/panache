@@ -121,9 +121,14 @@ impl Formatter {
         let opening = display_math
             .opening_marker()
             .unwrap_or_else(|| "$$".to_string());
-        let closing = display_math
-            .closing_marker()
-            .unwrap_or_else(|| "$$".to_string());
+        let is_fenced = opening.starts_with(['`', '~']);
+        let closing = display_math.closing_marker().unwrap_or_else(|| {
+            if is_fenced {
+                String::new()
+            } else {
+                "$$".into()
+            }
+        });
         let is_environment = display_math.is_environment_form();
         let (open, close) = if is_environment {
             (opening.as_str(), closing.as_str())
@@ -167,6 +172,9 @@ impl Formatter {
             Some(body) => {
                 push_body_with_trailing_newline(&mut self.output, &body);
             }
+            None if is_fenced => {
+                push_body_with_trailing_newline(&mut self.output, &content);
+            }
             None => {
                 let content = trim_preserved_math_body(&content);
                 for line in content.lines() {
@@ -176,8 +184,10 @@ impl Formatter {
                 }
             }
         }
-        self.output.push_str(close);
-        self.output.push('\n');
+        if !close.is_empty() {
+            self.output.push_str(close);
+            self.output.push('\n');
+        }
     }
 }
 

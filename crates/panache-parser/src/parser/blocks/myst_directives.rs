@@ -305,7 +305,7 @@ impl PreparedDirective {
         }
         if self.closed {
             let tail = lines.emit_prefix_at(builder, body_end);
-            emit_directive_close(builder, tail, open.fence_char);
+            emit_directive_close(builder, tail, open.fence_char, "");
         }
         if open.is_verbatim {
             builder.finish_node();
@@ -431,10 +431,14 @@ pub(crate) fn emit_directive_close(
     builder: &mut GreenNodeBuilder<'static>,
     line: &str,
     fence_char: u8,
+    container_indent: &str,
 ) {
     let (content, newline) = strip_newline(line);
 
     builder.start_node(SyntaxKind::MYST_DIRECTIVE_CLOSE.into());
+    if !container_indent.is_empty() {
+        builder.token(SyntaxKind::LINE_PREFIX.into(), container_indent);
+    }
 
     let lead_ws = content.bytes().take(3).take_while(|&b| b == b' ').count();
     if lead_ws > 0 {

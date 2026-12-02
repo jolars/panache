@@ -78,6 +78,7 @@ pub(crate) struct MarkerInjectingSink<'a, 'b> {
     /// Bytes of source text emitted so far.
     offset: usize,
     markers_before_node: bool,
+    indent_kind: SyntaxKind,
 }
 
 impl<'a, 'b> MarkerInjectingSink<'a, 'b> {
@@ -91,6 +92,7 @@ impl<'a, 'b> MarkerInjectingSink<'a, 'b> {
             idx: 0,
             offset: 0,
             markers_before_node: true,
+            indent_kind: SyntaxKind::LINE_PREFIX,
         }
     }
 
@@ -98,6 +100,11 @@ impl<'a, 'b> MarkerInjectingSink<'a, 'b> {
     /// the first source token on its line, inside any nodes already opened.
     pub(crate) fn with_markers_at_tokens(mut self) -> Self {
         self.markers_before_node = false;
+        self
+    }
+
+    pub(crate) fn with_indent_kind(mut self, kind: SyntaxKind) -> Self {
+        self.indent_kind = kind;
         self
     }
 
@@ -120,7 +127,7 @@ impl<'a, 'b> MarkerInjectingSink<'a, 'b> {
                     }
                 }
                 InjectedMarker::Indent(indent) => {
-                    self.inner.token(SyntaxKind::LINE_PREFIX.into(), indent);
+                    self.inner.token(self.indent_kind.into(), indent);
                 }
             }
             self.idx += 1;

@@ -16,7 +16,7 @@ use super::super::blocks::blockquotes::{
     github_alert_marker_len, strip_n_blockquote_markers,
 };
 use super::super::blocks::code_blocks::{
-    FenceInfo, commonmark_quote_fence_padding, emit_planned_fenced_code_block,
+    ContainerExitScan, FenceInfo, commonmark_quote_fence_padding, emit_planned_fenced_code_block,
     emit_planned_fenced_math_block, fenced_code_end, has_bare_fence_closer_at_quote_depth,
     is_closing_fence, is_gfm_math_fence, pandoc_quote_tab_padding, try_parse_fence_open,
 };
@@ -52,6 +52,7 @@ use super::super::blocks::lists::{
     is_task_checkbox, list_item_content_col, marker_spaces_after, marker_start_number,
     markers_match, try_parse_list_marker,
 };
+use super::super::blocks::metadata::prepare_container_yaml_content;
 use super::super::blocks::myst_directives::{
     DirectiveCloser, DirectiveOpen, PreparedDirective, emit_directive_close,
     is_directive_closing_fence, try_parse_directive_open,
@@ -146,7 +147,7 @@ pub(super) enum Event<'a> {
         DirectiveOpen,
         PreparedDirective,
     ),
-    MystClose(&'a str, u8),
+    MystClose(&'a str, &'a str, u8),
     MystLeaf(&'a str, MystLeaf),
     VitePressOpen(&'a str, OpenContainer),
     VitePressClose(usize, ContainerPrefix),
@@ -611,6 +612,87 @@ fn absorb_quote_indent(prefix: &mut Prefix<'_>, prefixes: &mut Vec<Prefix<'_>>) 
 fn list_tail(line: &str, column: usize) -> Option<&str> {
     (is_blank_line(line) || leading_indent(line).0 >= column)
         .then(|| &line[byte_index_at_column(line, column)..])
+}
+
+fn pandoc_scalar_fence_tail<'a>(
+    raw: &'a str,
+    (quote_depth, column, quotes_first): (usize, usize, bool),
+    prefix: &ContainerPrefix,
+    exit: &mut ContainerExitScan,
+    options: &ParserOptions,
+    math_fence: bool,
+) -> Option<&'a str> {
+    let continues = if quote_depth > 0 && column == 0 {
+        !is_blank_line(raw)
+    } else if math_fence || (column > 0 && (quote_depth == 0 || quotes_first)) {
+        let inner = if quotes_first {
+            quote_tail(raw, quote_depth).unwrap_or(raw)
+        } else {
+            raw
+        };
+        !(quote_depth > 0 && is_blank_line(raw))
+            && !exit.exits(inner)
+            && (math_fence || leading_indent(inner).0 >= column || marker(inner, options).is_none())
+    } else if quote_depth > 0 {
+        list_tail(raw, column).is_some_and(|tail| !is_blank_line(tail))
+            || quote_tail(raw, quote_depth).is_some()
+    } else {
+        true
+    };
+    continues.then(|| prefix.strip(raw))
+}
+
+fn pandoc_fence_closes_in_parent(
+    rest: &[&str],
+    frames: &[Frame],
+    fence: &FenceInfo,
+    options: &ParserOptions,
+) -> bool {
+    if let Some(owner @ (quotes, column, quotes_first)) = opaque_block_columns(frames, true) {
+        let prefix =
+            ContainerPrefix::from_scalars(quotes, column, quotes_first, 0, false, options.dialect);
+        let math_fence = options.extensions.tex_math_gfm && is_gfm_math_fence(fence);
+        let mut exit = ContainerExitScan::new(column);
+        rest.iter()
+            .map_while(|&raw| {
+                pandoc_scalar_fence_tail(raw, owner, &prefix, &mut exit, options, math_fence)
+                    .map(|tail| pandoc_quote_tab_padding(raw, tail).unwrap_or(tail))
+            })
+            .any(|tail| is_closing_fence(tail, fence))
+    } else {
+        let ops = container_ops(frames);
+        rest.iter()
+            .map_while(|raw| ContainerPrefix::strip_required_ops(raw, &ops))
+            .any(|tail| is_closing_fence(tail, fence))
+    }
+}
+
+/// Each Pandoc list frame strips its full content indent when present.
+/// A short line continues lazily until a blank or a sibling list marker
+/// ends the owning item.
+fn pandoc_metadata_tail<'a>(
+    mut tail: &'a str,
+    frames: &[Frame],
+    after_blank: bool,
+    options: &ParserOptions,
+) -> Option<&'a str> {
+    for frame in frames {
+        if let Frame::Item { column, .. } = frame {
+            if let Some(inner) = list_tail(tail, *column) {
+                tail = inner;
+            } else if after_blank || marker(tail, options).is_some() {
+                return None;
+            }
+        } else if let Some(column) = body_column(frame) {
+            tail = list_tail(tail, column)?;
+        } else if let Frame::Div { indent, .. } = frame
+            && leading_indent(tail).0 <= *indent
+            && is_div_closing_fence(tail)
+        {
+            return None;
+        }
+    }
+    Some(tail)
 }
 
 fn opens_inline_comment(line: &str) -> bool {
@@ -1179,7 +1261,7 @@ pub(super) fn plan<'a>(
 
         if let Some((depth, tail, prefix_count, fence_char)) = myst_close {
             prefixes.truncate(prefix_count);
-            let close = if planner.frames[..depth]
+            let first = if planner.frames[..depth]
                 .iter()
                 .any(|frame| matches!(frame, Frame::Footnote))
             {
@@ -1187,12 +1269,15 @@ pub(super) fn plan<'a>(
             } else {
                 restore_trailing_indent(line, tail, &mut prefixes)
             };
+            let indent = &first[..first.len() - tail.len()];
             if !planner.paragraph.is_empty() && depth + 1 == planner.frames.len() {
                 planner.push_text("", std::mem::take(&mut prefixes));
             }
             planner.close_to(depth + 1);
             planner.structural_prefixes(prefixes);
-            planner.events.push(Event::MystClose(close, fence_char));
+            planner
+                .events
+                .push(Event::MystClose(tail, indent, fence_char));
             planner.close_to(depth);
             pos += 1;
             if depth == 0 {
@@ -1272,7 +1357,8 @@ pub(super) fn plan<'a>(
                 .rposition(|frame| matches!(frame, Frame::Quote(_)))
                 .map_or(0, |index| index + 1);
             let depth = depth.max(explicit_quote_depth);
-            body_quote_run = explicit_quote_depth > 0 && depth == explicit_quote_depth;
+            body_quote_run =
+                !commonmark && explicit_quote_depth > 0 && depth == explicit_quote_depth;
             planner.close_to(depth);
             if depth == 0 && prefixes.is_empty() {
                 break;
@@ -1796,15 +1882,14 @@ pub(super) fn plan<'a>(
                 && !planner.paragraph.is_empty()
                 && let Some(fence) = try_parse_fence_open(remaining, options.dialect)
                 && fence_enabled(&fence, options)
-                && {
-                    let parent_ops = container_ops(&planner.frames[..matched]);
-                    matches!(planner.frames.get(matched), Some(Frame::Footnote))
-                        && fence.fence_char == '~'
-                        || !lines[pos + 1..]
-                            .iter()
-                            .map_while(|raw| ContainerPrefix::strip_required_ops(raw, &parent_ops))
-                            .any(|tail| is_closing_fence(tail, &fence))
-                }
+                && ((matches!(planner.frames.get(matched), Some(Frame::Footnote))
+                    && fence.fence_char == '~')
+                    || !pandoc_fence_closes_in_parent(
+                        &lines[pos + 1..],
+                        &planner.frames[..matched],
+                        &fence,
+                        options,
+                    ))
             {
                 planner.push_text(remaining, prefixes);
                 pos += 1;
@@ -1882,7 +1967,10 @@ pub(super) fn plan<'a>(
                 && planner.frames[..matched]
                     .iter()
                     .any(|frame| matches!(frame, Frame::Footnote));
-            let after_body_block = active_body
+            let after_list_metadata = !commonmark
+                && matches!(unmatched, Some(Frame::Item { .. }))
+                && matches!(planner.events.last(), Some(Event::Metadata(..)));
+            let after_body_block = (active_body || after_list_metadata)
                 && pos > 0
                 && !is_blank_line(lines[pos - 1])
                 && planner.paragraph.is_empty();
@@ -2176,7 +2264,8 @@ pub(super) fn plan<'a>(
                             .frames
                             .iter()
                             .any(|frame| matches!(frame, Frame::Div { .. }))))
-                && !(in_body && !note_quote && footnote_marker(remaining, options).is_some())
+                && !((commonmark || (in_body && !note_quote))
+                    && footnote_marker(remaining, options).is_some())
                 && !(in_body
                     && try_parse_definition_marker(remaining).is_some()
                     && matches!(planner.frames.get(matched), Some(Frame::Definition { .. })))
@@ -2429,16 +2518,33 @@ pub(super) fn plan<'a>(
                 .iter()
                 .any(|frame| matches!(frame, Frame::Quote(_)))
         {
-            let ops = container_ops(&planner.frames);
+            let mut body = Vec::new();
             if let Some(close) = super::find_yaml_block_closing_pos(lines, pos, false, |i| {
-                ContainerPrefix::strip_required_ops(lines[i], &ops)
-            }) && let Some(outcome) = super::prepare_yaml_content(
-                &super::collect_yaml_content(lines, pos, close),
-                options.flavor,
-            ) {
-                planner.events.push(Event::Metadata(pos, close, outcome));
-                pos = close + 1;
-                continue;
+                if i == pos {
+                    return Some(remaining);
+                }
+                if html_closer == Some(i)
+                    || outer_div_indent.is_some_and(|indent| {
+                        leading_indent(lines[i]).0 <= indent && is_div_closing_fence(lines[i])
+                    })
+                {
+                    return None;
+                }
+                let tail = pandoc_metadata_tail(
+                    lines[i],
+                    &planner.frames,
+                    is_blank_line(lines[i - 1]),
+                    options,
+                )?;
+                body.push((lines[i], tail));
+                Some(tail)
+            }) {
+                body.pop(); // The closer is outside the YAML stream.
+                if let Some(outcome) = prepare_container_yaml_content(&body, options.flavor) {
+                    planner.events.push(Event::Metadata(pos, close, outcome));
+                    pos = close + 1;
+                    continue;
+                }
             }
         }
 
@@ -3014,6 +3120,31 @@ pub(super) fn plan<'a>(
                     .any(|frame| matches!(frame, Frame::Footnote))
                 && let Some((indent, id, end)) = footnote_marker(remaining, options)
             {
+                if !commonmark
+                    && planner.paragraph.is_empty()
+                    && planner
+                        .frames
+                        .iter()
+                        .any(|frame| matches!(frame, Frame::Quote(_)))
+                    && let Some(next) = lines.get(pos + 1)
+                {
+                    let ops = container_ops(&planner.frames);
+                    if let Some(underline) = ContainerPrefix::strip_required_ops(next, &ops)
+                        && leading_indent(underline).0 < 4
+                        && try_parse_setext_heading(&[remaining, underline], 0).is_some()
+                    {
+                        planner.structural_prefixes(prefixes);
+                        let mut text = InlineContent::default();
+                        text.push_text(remaining);
+                        planner.events.push(Event::HeldSetext(
+                            text,
+                            pos + 1,
+                            ContainerPrefix::from_ops(&ops, false),
+                        ));
+                        pos += 2;
+                        continue 'lines;
+                    }
+                }
                 if !planner.paragraph.is_empty()
                     && planner.paragraph_kind == K::PARAGRAPH
                     && matches!(planner.frames.last(), Some(Frame::Quote(_)))
@@ -4234,6 +4365,8 @@ pub(super) fn plan<'a>(
                     && end < lines.len()
                     && matches!(planner.frames.last(), Some(Frame::Footnote))
                 {
+                    // Keep the separator outside the fence, while preserving
+                    // blank lines that carry the footnote body's indentation.
                     let outer = &ops[..ops.len() - 1];
                     while end > pos + 1
                         && ContainerPrefix::strip_required_ops(lines[end - 1], outer).is_some_and(
@@ -4352,7 +4485,7 @@ pub(super) fn plan<'a>(
             prefix.allow_tabbed_quote_indent = commonmark && quote_depth > 0;
             let mut end = pos + 1;
             let mut closed = false;
-            let mut exit = super::super::blocks::code_blocks::ContainerExitScan::new(column);
+            let mut exit = ContainerExitScan::new(column);
             for &raw in &lines[end..] {
                 if myst_closer
                     .as_ref()
@@ -4360,34 +4493,19 @@ pub(super) fn plan<'a>(
                 {
                     break;
                 }
-                let tail = if commonmark && quote_depth > 0 {
+                let tail = if !commonmark {
+                    pandoc_scalar_fence_tail(
+                        raw,
+                        (quote_depth, column, quotes_first),
+                        &prefix,
+                        &mut exit,
+                        options,
+                        math_fence,
+                    )
+                } else if quote_depth > 0 {
                     prefix.strip_required_fence_prefix(raw)
-                } else if !commonmark && quote_depth > 0 && column == 0 {
-                    (!is_blank_line(raw)).then(|| prefix.strip(raw))
-                } else if !commonmark
-                    && (math_fence || (column > 0 && (quote_depth == 0 || quotes_first)))
-                {
-                    let inner = if quotes_first {
-                        quote_tail(raw, quote_depth).unwrap_or(raw)
-                    } else {
-                        raw
-                    };
-                    let starts_outer_list = !math_fence
-                        && leading_indent(inner).0 < column
-                        && marker(inner, options).is_some();
-                    (!(quote_depth > 0 && is_blank_line(raw))
-                        && !exit.exits(inner)
-                        && !starts_outer_list)
-                        .then(|| prefix.strip(raw))
-                } else if quotes_first {
-                    quote_tail(raw, quote_depth).and_then(|line| list_tail(line, column))
-                } else if !commonmark && quote_depth > 0 {
-                    list_tail(raw, column)
-                        .filter(|tail| !is_blank_line(tail))
-                        .or_else(|| quote_tail(raw, quote_depth))
-                        .map(|_| prefix.strip(raw))
                 } else {
-                    list_tail(raw, column).and_then(|line| quote_tail(line, quote_depth))
+                    list_tail(raw, column)
                 };
                 let Some(tail) = tail else { break };
                 end += 1;
@@ -4458,8 +4576,9 @@ pub(super) fn plan<'a>(
                 pos = end;
                 continue;
             }
-            let use_planned_fence =
-                column == 0 && prefix.strip_line_0_for_emission(line) != remaining;
+            let use_planned_fence = column == 0
+                && (prefix.strip_line_0_for_emission(line) != remaining
+                    || (!commonmark && matches!(prefixes.last(), Some(Prefix::Indent(_)))));
             if column == 0 {
                 if planner.paragraph.is_empty() {
                     planner.structural_prefixes(prefixes);
@@ -4482,8 +4601,8 @@ pub(super) fn plan<'a>(
                 }
             }
             if use_planned_fence {
-                // The quote planner has already emitted the tab after the
-                // marker. The emitter must start at the planned fence slice.
+                // The planner owns padding that the fence emitter would
+                // otherwise read as part of the opening fence.
                 planner.events.push(Event::PlannedFence(
                     pos..end,
                     fence,
@@ -5229,8 +5348,8 @@ pub(super) fn emit(
                 first,
                 &open,
             ),
-            Event::MystClose(content, fence_char) => {
-                emit_directive_close(builder, content, fence_char)
+            Event::MystClose(content, indent, fence_char) => {
+                emit_directive_close(builder, content, fence_char, indent)
             }
             Event::MystLeaf(line, leaf) => leaf.emit(builder, line),
             Event::VitePressOpen(line, open) => open.emit(builder, line, options.flavor),

@@ -707,8 +707,7 @@ fn plan<'a>(
                 || is_table_caption_start(line)
                 || (options.extensions.tex_math_jupyter
                     && super::inlines::math::pending_jupyter_math(line)))
-            && (commonmark
-                || !matches!(marker, Some(b'-' | b'+' | b'*'))
+            && (!matches!(marker, Some(b'-' | b'+' | b'*'))
                 || !try_parse_list_marker(line, options, OpenListHint::None)
                     .is_some_and(|marker| matches!(marker.marker, ListMarker::Bullet(_))))
             && let Some(table) = prepare_pipe_table(

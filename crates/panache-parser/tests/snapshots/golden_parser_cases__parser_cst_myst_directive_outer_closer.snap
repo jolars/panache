@@ -102,7 +102,7 @@ DOCUMENT@0..326
             TEXT@177..182 "x = 4"
             NEWLINE@182..183 "\n"
         MYST_DIRECTIVE_CLOSE@183..189
-          WHITESPACE@183..185 "  "
+          LINE_PREFIX@183..185 "  "
           MYST_DIRECTIVE_FENCE@185..188 "~~~"
           NEWLINE@188..189 "\n"
   BLANK_LINE@189..190

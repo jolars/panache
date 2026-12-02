@@ -113,6 +113,24 @@ fn pandoc_list_item_metadata_keeps_source_and_diagnostic_offsets() {
 }
 
 #[test]
+fn pandoc_lazy_metadata_maps_yaml_diagnostics_to_source() {
+    let options = ParserOptions::default();
+    let root = "---\ntitle: Test\nauthor: [\n---\n";
+    let nested = "- Item\n\n  ---\n  title: Test\n  author: [\n---\n";
+    let (_, root_errors) = parse_with_errors(root, Some(options.clone()));
+    let (tree, errors) = parse_with_errors(nested, Some(options));
+    assert_eq!(tree.text(), nested);
+    assert_eq!(root_errors.len(), 1);
+    assert_eq!(errors.len(), 1);
+    let delta = nested.find("author:").unwrap() - root.find("author:").unwrap();
+    assert_eq!(
+        usize::from(errors[0].range.start()),
+        usize::from(root_errors[0].range.start()) + delta,
+    );
+    assert_eq!(errors[0].message, root_errors[0].message);
+}
+
+#[test]
 fn pandoc_pipe_table_keeps_nested_and_lazy_markers_as_rows() {
     let options = ParserOptions::default();
     for input in [
@@ -149,6 +167,58 @@ fn gfm_table_delimiter_does_not_preempt_a_nested_list_marker() {
         "- a | b\n  - | -\n",
         &ParserOptions::for_flavor(Flavor::Gfm),
     );
+}
+
+#[test]
+fn gfm_pipe_table_can_start_on_the_bullet_line() {
+    let tree = check(
+        "- A | B\n  --- | ---\n  a | b\n",
+        &ParserOptions::for_flavor(Flavor::Gfm),
+    );
+    let table = tree
+        .descendants()
+        .find(|node| node.kind() == K::PIPE_TABLE)
+        .unwrap();
+    assert_eq!(table.parent().unwrap().kind(), K::LIST_ITEM);
+}
+
+#[test]
+fn pandoc_list_metadata_accepts_lazy_lines() {
+    let options = ParserOptions::default();
+    for (input, entries) in [
+        ("- Item\n\n  ---\ntitle: Test\n---\n", 1),
+        ("- Item\n\n  ---\n  title: Test\nauthor: Me\n  ...\n", 2),
+        ("- Outer\n  - Item\n\n    ---\n  title: Test\n  ---\n", 1),
+    ] {
+        let (tree, errors) = parse_with_errors(input, Some(options.clone()));
+        assert_eq!(tree.text(), input);
+        assert!(errors.is_empty(), "{errors:?}");
+        let metadata = tree
+            .descendants()
+            .find(|node| node.kind() == K::YAML_METADATA)
+            .expect("metadata block");
+        assert_eq!(metadata.parent().unwrap().kind(), K::LIST_ITEM);
+        assert_eq!(
+            metadata
+                .descendants()
+                .filter(|node| node.kind() == K::YAML_BLOCK_MAP_ENTRY)
+                .count(),
+            entries,
+        );
+    }
+
+    for input in [
+        "- Item\n\n  ---\n  title: Test\n\nauthor: Me\n---\n",
+        "- Item\n\n  ---\ntitle: Test\n- Sibling\n---\n",
+        "- Item\n\n  ---\n title: Test\n ---\n",
+    ] {
+        let tree = check(input, &options);
+        assert!(
+            !tree
+                .descendants()
+                .any(|node| node.kind() == K::YAML_METADATA)
+        );
+    }
 }
 
 #[test]
@@ -2616,21 +2686,27 @@ fn quarto_html_reparse_reuses_only_independent_prose() {
     );
     assert!(reparse(&tree.green().to_owned(), &[], &edit, &updated, &options).is_none());
 
-    let input = format!(
-        "<div>closed</div>\n\n{}A person cant finish yet.\n",
-        "Earlier text.\n\n".repeat(60)
-    );
-    let tree = check(&input, &options);
-    let start = input.find("cant").unwrap() + 3;
-    let edit = Edit {
-        range: start..start,
-        insert: "'".into(),
-    };
-    let updated = edit.apply(&input);
-    let result = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
-        .expect("a closed tag cannot block token reuse in distant prose");
-    assert_eq!(result.strategy, ReparseStrategy::Token);
-    assert_eq!(result.green, check(&updated, &options).green().to_owned());
+    for completed_tag in [
+        "<div>closed</div>\n\n",
+        "<div\nid=\"summary\">\n\nBody.\n\n</div>\n\n",
+        "> <div\n> title=\"quotes > inside\"\n> >\n> body\n> </div>\n\n",
+    ] {
+        let input = format!(
+            "{completed_tag}{}A person cant finish yet.\n",
+            "Earlier text.\n\n".repeat(60)
+        );
+        let tree = check(&input, &options);
+        let start = input.find("cant").unwrap() + 3;
+        let edit = Edit {
+            range: start..start,
+            insert: "'".into(),
+        };
+        let updated = edit.apply(&input);
+        let result = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
+            .expect("a closed tag cannot block token reuse in distant prose");
+        assert_eq!(result.strategy, ReparseStrategy::Token);
+        assert_eq!(result.green, check(&updated, &options).green().to_owned());
+    }
 }
 
 #[test]
@@ -5459,4 +5535,167 @@ fn reviewed_container_blocks_are_lossless_and_keep_their_kind() {
             "{input:?}\n{tree:#?}"
         );
     }
+}
+
+#[test]
+fn pandoc_lazy_tabbed_quote_fence_keeps_the_recognized_opener() {
+    let tree = check(">\n\t~~~\n>\t~~~\n", &ParserOptions::default());
+    let fence = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_FENCE_OPEN)
+        .unwrap();
+    assert_eq!(fence.first_token().unwrap().text(), "~~~");
+}
+
+#[test]
+fn myst_quoted_list_indent_stays_outside_the_closing_fence() {
+    let tree = check(
+        "> - Item\n>\n>   ```{note}\n>   Body.\n>     ```\n",
+        &ParserOptions::for_flavor(Flavor::Myst),
+    );
+    let close = tree
+        .descendants()
+        .find(|node| node.kind() == K::MYST_DIRECTIVE_CLOSE)
+        .unwrap();
+    let fence = close
+        .children_with_tokens()
+        .filter_map(|element| element.into_token())
+        .find(|token| token.kind() == K::MYST_DIRECTIVE_FENCE)
+        .unwrap();
+    assert_eq!(fence.text(), "```");
+}
+
+#[test]
+fn gfm_tabbed_quote_math_keeps_multiline_tex_content() {
+    let tree = check(
+        ">\t```math\n>\t\\frac{x\n>\t+y}{z}\n>\t```\n",
+        &ParserOptions::for_flavor(Flavor::Gfm),
+    );
+    let math = tree
+        .descendants()
+        .find(|node| node.kind() == K::DISPLAY_MATH)
+        .unwrap();
+    assert_eq!(
+        panache_parser::syntax::math::math_content_text(&math),
+        "\t\\frac{x\n\t+y}{z}\n"
+    );
+    assert!(panache_parser::syntax::math::math_diagnostics(&tree).is_empty());
+}
+
+#[test]
+fn gfm_unmarked_prose_after_a_quoted_footnote_stays_outside() {
+    let tree = check(
+        "> [^n]: Note\n>\nOutside.\n",
+        &ParserOptions::for_flavor(Flavor::Gfm),
+    );
+    assert_eq!(tree.first_child().unwrap().text(), "> [^n]: Note\n>\n");
+    assert_eq!(tree.last_child().unwrap().text(), "Outside.\n");
+}
+
+#[test]
+fn gfm_dedented_footnote_is_a_sibling_of_the_list() {
+    let input = "Text[^n].\n\n- Item\n[^n]: Note.\n";
+    let mut options = ParserOptions::for_flavor(Flavor::Gfm);
+    let tree = check(input, &options);
+    assert_eq!(tree.last_child().unwrap().kind(), K::FOOTNOTE_DEFINITION);
+    assert!(
+        tree.descendants()
+            .any(|node| node.kind() == K::FOOTNOTE_REFERENCE)
+    );
+
+    options.extensions.footnotes = false;
+    let tree = check(input, &options);
+    assert_eq!(tree.last_child().unwrap().text(), "- Item\n[^n]: Note.\n");
+}
+
+#[test]
+fn pandoc_dedented_fence_uses_the_owning_list_item() {
+    let options = ParserOptions::default();
+    for (input, owner_kind) in [
+        (
+            "- Outer\n  - Inner\n  ```python\nprint(1)\n```\n",
+            K::LIST_ITEM,
+        ),
+        (
+            "> - Outer\n>   - Inner\n>   ```python\nprint(1)\n```\n",
+            K::LIST_ITEM,
+        ),
+        (
+            "- Outer\n  - Middle\n    - Inner\n    ```python\nprint(1)\n```\n",
+            K::LIST_ITEM,
+        ),
+        (
+            "- Outer\n\n  > - Inner\n  > ```python\n> print(1)\n> ```\n",
+            K::BLOCK_QUOTE,
+        ),
+    ] {
+        let tree = check(input, &options);
+        let code = tree
+            .descendants()
+            .find(|node| node.kind() == K::CODE_BLOCK)
+            .expect("code block with a lazy closer");
+        let owner = code.parent().unwrap();
+        assert_eq!(owner.kind(), owner_kind);
+        assert!(owner.children().any(|node| node.kind() == K::LIST));
+    }
+
+    for input in [
+        "- Outer\n  - Inner\n  ```python\n\nprint(1)\n```\n",
+        "- Outer\n  - Inner\n  ```python\n- print(1)\n```\n",
+    ] {
+        let tree = check(input, &options);
+        assert!(!tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+    }
+}
+
+#[test]
+fn pandoc_rejected_div_preserves_the_footnote_indent() {
+    let options = ParserOptions::default();
+    for input in [
+        "[^n]:~~~\n~~~\n    <div\n:></div>\n",
+        "[^n]:~~~\n~~~\n    <div\n    :></div>\n",
+        "[^n]:~~~\n~~~\n    <div bad.name=x></div>\n",
+    ] {
+        let tree = check(input, &options);
+        let html = tree
+            .descendants()
+            .find(|node| node.kind() == K::HTML_BLOCK_RAW)
+            .unwrap();
+        assert!(html.text().to_string().starts_with("    <div"));
+        assert!(html.text().to_string().ends_with("</div>\n"));
+    }
+}
+
+#[test]
+fn pandoc_marked_setext_underline_precedes_a_quoted_footnote() {
+    let options = ParserOptions::default();
+    for (input, owner) in [
+        ("> [^n]: Note.\n> ---\n", K::BLOCK_QUOTE),
+        ("> - Item\n>\n>   [^n]: Note.\n>   ---\n", K::LIST_ITEM),
+    ] {
+        let tree = check(input, &options);
+        let heading = tree
+            .descendants()
+            .find(|node| node.kind() == K::HEADING)
+            .unwrap();
+        assert_eq!(heading.parent().unwrap().kind(), owner);
+        assert!(heading.text().to_string().contains("[^n]: Note."));
+        assert!(
+            !tree
+                .descendants()
+                .any(|node| node.kind() == K::FOOTNOTE_DEFINITION)
+        );
+    }
+}
+
+#[test]
+fn gfm_unclosed_footnote_fence_leaves_the_outer_separator() {
+    let tree = check(
+        "[^n]: Note\n\n    ```\n    code\n\nOutside.\n",
+        &ParserOptions::for_flavor(Flavor::Gfm),
+    );
+    assert_eq!(
+        tree.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::FOOTNOTE_DEFINITION, K::BLANK_LINE, K::PARAGRAPH]
+    );
 }

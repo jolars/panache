@@ -2,6 +2,7 @@
 
 use crate::options::Flavor;
 use crate::parser::diagnostics::{Diagnostics, SyntaxError, SyntaxErrorSource};
+use crate::parser::inlines::sink::{InjectedMarker, MarkerInjectingSink};
 use crate::parser::utils::helpers::{emit_line_tokens, strip_newline};
 use crate::parser::utils::tree_copy::copy_green_children;
 use crate::parser::yaml::{YamlValidationContext, parse_stream, validate_yaml_with_context_tree};
@@ -68,6 +69,66 @@ pub(crate) fn prepare_yaml_content(content: &str, flavor: Flavor) -> Option<Yaml
     }
     Some(YamlContentOutcome::Valid {
         stream: stream.green().to_owned(),
+    })
+}
+
+/// Validate YAML in its container-relative columns and restore each stripped
+/// indent as YAML trivia. The markers also map diagnostic offsets back to the
+/// source body, including indentation on a lazily continued metadata block.
+pub(crate) fn prepare_container_yaml_content(
+    body: &[(&str, &str)],
+    flavor: Flavor,
+) -> Option<YamlContentOutcome> {
+    let mut content = String::new();
+    let mut markers = Vec::new();
+    for &(raw, tail) in body {
+        let indent = &raw[..raw.len() - tail.len()];
+        if !indent.is_empty() {
+            markers.push((content.len(), InjectedMarker::Indent(indent)));
+        }
+        content.push_str(tail);
+    }
+
+    let outcome = prepare_yaml_content(&content, flavor)?;
+    if markers.is_empty() {
+        return Some(outcome);
+    }
+    Some(match outcome {
+        YamlContentOutcome::Invalid {
+            message,
+            start,
+            end,
+        } => {
+            let source_offset = |mut offset: usize| {
+                let mut source = 0;
+                for &(raw, tail) in body {
+                    if offset < tail.len() {
+                        return source + raw.len() - tail.len() + offset;
+                    }
+                    offset -= tail.len();
+                    source += raw.len();
+                }
+                source
+            };
+            YamlContentOutcome::Invalid {
+                message,
+                start: source_offset(start),
+                end: source_offset(end),
+            }
+        }
+        YamlContentOutcome::Valid { stream } => {
+            let mut builder = GreenNodeBuilder::new();
+            builder.start_node(SyntaxKind::YAML_STREAM.into());
+            let mut sink = MarkerInjectingSink::new(&mut builder, &markers)
+                .with_markers_at_tokens()
+                .with_indent_kind(SyntaxKind::YAML_LINE_PREFIX);
+            copy_green_children(&mut sink, &stream);
+            sink.finish();
+            builder.finish_node();
+            YamlContentOutcome::Valid {
+                stream: builder.finish(),
+            }
+        }
     })
 }
 
@@ -148,7 +209,7 @@ pub(crate) fn find_yaml_block_closing_pos<'a>(
     lines: &[&'a str],
     pos: usize,
     at_document_start: bool,
-    strip: impl Fn(usize) -> Option<&'a str>,
+    mut strip: impl FnMut(usize) -> Option<&'a str>,
 ) -> Option<usize> {
     if pos >= lines.len() {
         return None;

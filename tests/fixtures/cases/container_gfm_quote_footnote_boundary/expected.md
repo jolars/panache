@@ -1,0 +1,3 @@
+> [^n]: Note
+>
+Outside.

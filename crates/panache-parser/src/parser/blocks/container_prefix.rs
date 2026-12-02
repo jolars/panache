@@ -795,7 +795,15 @@ impl ContainerPrefix {
     /// columns into an indented code block where pandoc reads a
     /// paragraph.
     pub fn split_pieces<'a>(&self, line: &'a str) -> (ContainerPrefixLine, &'a str) {
-        let (pieces, tail) = prefix_pieces(self, line, false);
+        self.split_pieces_with_tab_stops(line, false)
+    }
+
+    pub(crate) fn split_pieces_with_tab_stops<'a>(
+        &self,
+        line: &'a str,
+        source_tab_stops: bool,
+    ) -> (ContainerPrefixLine, &'a str) {
+        let (pieces, tail) = prefix_pieces(self, line, source_tab_stops);
         let mut out = ContainerPrefixLine::default();
         for (kind, range) in pieces {
             match kind {

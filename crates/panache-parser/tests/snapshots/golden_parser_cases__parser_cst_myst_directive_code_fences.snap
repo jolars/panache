@@ -157,7 +157,7 @@ DOCUMENT@0..454
             TEXT@257..286 "  <!-- panache-ignore ..."
             NEWLINE@286..287 "\n"
         MYST_DIRECTIVE_CLOSE@287..293
-          WHITESPACE@287..289 "  "
+          LINE_PREFIX@287..289 "  "
           MYST_DIRECTIVE_FENCE@289..292 "```"
           NEWLINE@292..293 "\n"
   BLANK_LINE@293..294

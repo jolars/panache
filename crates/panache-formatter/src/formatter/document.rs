@@ -1,5 +1,5 @@
 use crate::formatter::Formatter;
-use crate::syntax::{SyntaxKind, SyntaxNode};
+use crate::syntax::{AstNode, SyntaxKind, SyntaxNode, YamlMetadata};
 use rowan::NodeOrToken;
 
 use super::utils::is_block_element;
@@ -147,10 +147,45 @@ impl Formatter {
         }
     }
 
-    pub(super) fn format_metadata_block(&mut self, node: &SyntaxNode) {
-        let text = node.text().to_string();
-        self.output.push_str(&text);
-        if !text.ends_with('\n') {
+    pub(super) fn format_metadata_block(&mut self, node: &SyntaxNode, indent: usize) {
+        let body = YamlMetadata::cast(node.clone()).and_then(|yaml| yaml.content_node());
+        let prefix = " ".repeat(indent);
+        let reindent = node.first_token().is_some_and(|delimiter| {
+            let text = delimiter.text();
+            let stripped = text.trim_start_matches([' ', '\t']);
+            text[..text.len() - stripped.len()] != prefix
+        }) && body.is_some_and(|body| {
+            // Invalid YAML is emitted as opaque text.
+            !body
+                .children_with_tokens()
+                .any(|el| el.kind() == SyntaxKind::TEXT)
+        });
+        if reindent {
+            // Lazy continuation lines have different source indents. Reuse
+            // the parser's per-line prefixes so YAML columns stay unchanged.
+            let mut stripped = String::new();
+            for token in node
+                .descendants_with_tokens()
+                .filter_map(|el| el.into_token())
+            {
+                match token.kind() {
+                    SyntaxKind::YAML_LINE_PREFIX => {}
+                    SyntaxKind::YAML_METADATA_DELIM => {
+                        stripped.push_str(token.text().trim_start_matches([' ', '\t']));
+                    }
+                    _ => stripped.push_str(token.text()),
+                }
+            }
+            for line in stripped.split_inclusive('\n') {
+                if !matches!(line, "\n" | "\r\n") {
+                    self.output.push_str(&prefix);
+                }
+                self.output.push_str(line);
+            }
+        } else {
+            self.output.push_str(&node.text().to_string());
+        }
+        if !self.output.ends_with('\n') {
             self.output.push('\n');
         }
         if let Some(next) = node.next_sibling()

@@ -1,19 +1,22 @@
 //! Fenced code block parsing utilities.
 
 use crate::parser::diagnostics::{Diagnostics, SyntaxError, SyntaxErrorSource};
+use crate::parser::math::{MathParseOptions, parse_math_content};
 use crate::parser::utils::attributes::emit_code_info_attrs;
 use crate::parser::utils::chunk_options::hashpipe_comment_prefix;
-use crate::syntax::SyntaxKind;
+use crate::syntax::{SyntaxKind, SyntaxNode};
 use rowan::{GreenNodeBuilder, TextRange};
 
 use super::blockquotes::{count_blockquote_markers, strip_n_blockquote_markers};
 use super::container_prefix::{
-    StripOp, StrippedLines, advance_emitted_marker_columns, content_line_prefix_tail,
+    ContainerPrefixLine, ContainerPrefixState, StripOp, StrippedLines,
+    advance_emitted_marker_columns, content_line_prefix_tail, emit_grafted_prefix,
 };
 use super::myst_directives::DirectiveCloser;
 use crate::options::{Flavor, ParserOptions};
 use crate::parser::utils::container_stack::{byte_index_at_column, leading_indent};
-use crate::parser::utils::tree_copy::copy_green_children;
+use crate::parser::utils::graft::graft_node;
+use crate::parser::utils::tree_copy::{copy_green_children, copy_green_node};
 use crate::parser::yaml::{
     YamlValidationContext, locate_yaml_diagnostic_ctx, parse_stream_with_prefix,
 };
@@ -1399,36 +1402,46 @@ pub(crate) fn emit_planned_fenced_math_block(
         builder.token(SyntaxKind::NEWLINE.into(), opening_newline);
     }
 
-    use super::container_prefix::{ContainerPrefixLine, ContainerPrefixState};
-    use crate::parser::math::{MathParseOptions, parse_math_content};
-    use crate::parser::utils::graft::graft_node;
-
     let tab_quote_dialect = (window.prefix().bq_depth() > 0).then_some(dialect);
-    let mut content = String::new();
-    let mut prefixes = Vec::new();
-    for pos in window.pos() + 1..end - usize::from(found_closing) {
-        let raw = window.raw()[pos];
-        let tail = match tab_quote_dialect {
-            Some(crate::options::Dialect::CommonMark) => {
-                commonmark_quote_fence_padding(raw, window.peek_commonmark_fence_prefix(pos), false)
-            }
-            Some(crate::options::Dialect::Pandoc) => {
-                let tail = window.peek_prefix_at(pos);
-                pandoc_quote_tab_padding(raw, tail).unwrap_or(tail)
-            }
-            None => window.peek_prefix_at(pos),
-        };
-        let mut prefix = ContainerPrefixLine::default();
-        prefix.push_indent(&raw[..raw.len() - tail.len()]);
-        prefixes.push(prefix);
-        content.push_str(tail);
-    }
-    if !content.is_empty() {
-        let math = crate::syntax::SyntaxNode::new_root(parse_math_content(
-            &content,
-            MathParseOptions::default(),
-        ));
-        graft_node(builder, &math, &mut ContainerPrefixState::new(prefixes));
+    let body = window.pos() + 1..end - usize::from(found_closing);
+    if window.prefix().ops().is_empty() {
+        if !body.is_empty() {
+            let tex = parse_math_content(&window.raw()[body].concat(), MathParseOptions::default());
+            copy_green_node(builder, &tex);
+        }
+    } else {
+        // Parse the TeX as one span so groups and environments can cross
+        // container lines. Restore the Markdown prefixes as host trivia.
+        let mut content = String::new();
+        let mut prefixes = Vec::with_capacity(body.len());
+        for pos in body {
+            let raw = window.raw()[pos];
+            let tail = match tab_quote_dialect {
+                Some(crate::options::Dialect::CommonMark) => commonmark_quote_fence_padding(
+                    raw,
+                    window.peek_commonmark_fence_prefix(pos),
+                    false,
+                ),
+                Some(crate::options::Dialect::Pandoc) => {
+                    let tail = window.peek_prefix_at(pos);
+                    pandoc_quote_tab_padding(raw, tail).unwrap_or(tail)
+                }
+                None => window.peek_prefix_at(pos),
+            };
+            let mut prefix = ContainerPrefixLine::default();
+            prefix.push_indent(&raw[..raw.len() - tail.len()]);
+            content.push_str(tail);
+            prefixes.push(prefix);
+        }
+        let mut prefix_state = ContainerPrefixState::new(prefixes);
+        if !content.is_empty() {
+            let tex =
+                SyntaxNode::new_root(parse_math_content(&content, MathParseOptions::default()));
+            graft_node(builder, &tex, &mut prefix_state);
+        }
+        if let Some(state) = prefix_state.as_mut() {
+            emit_grafted_prefix(builder, state);
+        }
     }
 
     if found_closing {

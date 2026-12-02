@@ -977,7 +977,7 @@ impl Formatter {
 
             SyntaxKind::YAML_METADATA
             | SyntaxKind::PANDOC_TITLE_BLOCK
-            | SyntaxKind::MMD_TITLE_BLOCK => self.format_metadata_block(node),
+            | SyntaxKind::MMD_TITLE_BLOCK => self.format_metadata_block(node, indent),
             SyntaxKind::BLANK_LINE => self.format_blank_line(),
 
             SyntaxKind::EMPHASIS => {

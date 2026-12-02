@@ -815,8 +815,11 @@ fn try_parse_comment_pi_with_trailing_split(
         ..
     } = *context.block;
     let bq_depth = prefix.bq_depth();
-    let first_inner =
-        first_line_content.unwrap_or_else(|| prefix.strip_line_0_for_emission(lines[start_pos]));
+    let first = first_line_content.map_or_else(
+        || prefix.strip_line_0_with_indent_emit(lines[start_pos]),
+        |content| (content, None),
+    );
+    let (first_inner, _) = first;
     let marker: &str = match block_type {
         HtmlBlockType::Comment => "-->",
         HtmlBlockType::ProcessingInstruction => "?>",
@@ -861,8 +864,11 @@ fn try_parse_comment_pi_with_trailing_split(
         builder,
         lines,
         start_pos,
-        first_inner,
-        (close_line_idx, marker_end_in_inner),
+        first,
+        (
+            close_line_idx,
+            lines[close_line_idx].len() - close_inner.len() + marker_end_in_inner,
+        ),
         html_block_node_kind(wrapper_kind, block_type, config.dialect),
         context,
     ))
@@ -1002,8 +1008,8 @@ fn parse_raw_html_block_with_trailing(
     builder: &mut GreenNodeBuilder<'static>,
     lines: &[&str],
     start_pos: usize,
-    first_inner: &str,
-    (close_line_idx, marker_end_in_inner): (usize, usize),
+    (first_inner, first_indent): (&str, Option<&str>),
+    (close_line_idx, close_end): (usize, usize),
     node_kind: SyntaxKind,
     context: &HtmlBlockParse<'_>,
 ) -> usize {
@@ -1023,6 +1029,7 @@ fn parse_raw_html_block_with_trailing(
         close_line
     };
     let close_prefix_len = close_line.len() - close_inner.len();
+    let marker_end_in_inner = close_end - close_prefix_len;
     let marker_end_in_inner = if close_inner[marker_end_in_inner..]
         .bytes()
         .all(|b| b.is_ascii_whitespace())
@@ -1034,14 +1041,16 @@ fn parse_raw_html_block_with_trailing(
     let trailing = &close_inner[marker_end_in_inner..];
 
     builder.start_node(node_kind.into());
+    builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
+    if let Some(indent) = first_indent {
+        builder.token(SyntaxKind::WHITESPACE.into(), indent);
+    }
 
     if close_line_idx == start_pos {
-        builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
         let close_part = &close_inner[..marker_end_in_inner];
         emit_html_block_line(builder, close_part, 0);
         builder.finish_node();
     } else {
-        builder.start_node(SyntaxKind::HTML_BLOCK_TAG.into());
         let (line_no_nl, nl) = strip_newline(first_inner);
         if !line_no_nl.is_empty() {
             builder.token(SyntaxKind::TEXT.into(), line_no_nl);
@@ -1210,7 +1219,7 @@ fn rejected_div_boundary(
         if remaining <= inner.len() {
             return Some(RejectedDivBoundary::Raw {
                 line: line_idx,
-                end: remaining,
+                end: line.len() - inner.len() + remaining,
             });
         }
         remaining -= inner.len();
@@ -1428,7 +1437,7 @@ pub(crate) fn parse_html_block(
                     builder,
                     lines,
                     start_pos,
-                    prefix.strip_line_0_for_emission(lines[start_pos]),
+                    prefix.strip_line_0_with_indent_emit(lines[start_pos]),
                     (line, end),
                     SyntaxKind::HTML_BLOCK_RAW,
                     context,
