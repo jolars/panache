@@ -1,4 +1,5 @@
 use super::FormatContext;
+use super::utils::MARKDOWN_WHITESPACE;
 use crate::config::{Config, Dialect};
 use crate::formatter::sentence_wrap::{
     ResolvedProfile, SentenceBoundaryClass, SentenceLanguage, SentenceProfileCache,
@@ -148,16 +149,6 @@ pub(super) fn byte_index_at_column(
         };
     }
     text.len()
-}
-
-fn starts_with_ascii_whitespace(text: &str) -> bool {
-    text.chars().next().is_some_and(|c| c.is_ascii_whitespace())
-}
-
-fn ends_with_ascii_whitespace(text: &str) -> bool {
-    text.chars()
-        .next_back()
-        .is_some_and(|c| c.is_ascii_whitespace())
 }
 
 pub(super) fn append_normalized_link_dest(node: &SyntaxNode, out: &mut String) {
@@ -1083,14 +1074,16 @@ fn process_node_recursive(
                     let text = expand_tabs_with_width(&smart_text, config.tab_width);
                     let mut text_to_process = text.as_ref();
                     if sink.skip_next_leading_whitespace() {
-                        text_to_process =
-                            text.trim_start_matches(|c: char| c.is_ascii_whitespace());
+                        text_to_process = text.trim_start_matches(MARKDOWN_WHITESPACE);
                         sink.set_skip_next_leading_whitespace(false);
-                    } else if !text.is_empty() && starts_with_ascii_whitespace(&text) {
+                    } else if text.starts_with(MARKDOWN_WHITESPACE) {
                         sink.set_pending_space(true);
                     }
                     let mut saw_word = false;
-                    for word in text_to_process.split_ascii_whitespace() {
+                    for word in text_to_process
+                        .split(MARKDOWN_WHITESPACE)
+                        .filter(|word| !word.is_empty())
+                    {
                         if saw_word {
                             sink.set_pending_space(true);
                         }
@@ -1112,7 +1105,7 @@ fn process_node_recursive(
                         sink.push_piece(&processed_word);
                         saw_word = true;
                     }
-                    if saw_word && ends_with_ascii_whitespace(&text) {
+                    if saw_word && text.ends_with(MARKDOWN_WHITESPACE) {
                         sink.set_pending_space(true);
                     }
                 }

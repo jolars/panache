@@ -62,6 +62,9 @@ Choose a wrapping mode to suit how you write:
   | `sentence` | Put each sentence on its own line.                    |
   | `semantic` | Keep line breaks and add a break after each sentence. |
 
+Reflow keeps standalone `. . .` slide pauses on one line. It preserves
+nonbreaking spaces and form feeds in prose.
+
 The `sentence` and `semantic` modes don't limit line length. When finding
 sentence boundaries, Panache takes common abbreviations and your document's
 language into account. See [Sentence-Wrapping

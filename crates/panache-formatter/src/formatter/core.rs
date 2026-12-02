@@ -19,7 +19,7 @@ use super::inline_layout;
 use super::paragraphs;
 use super::sentence_wrap::SentenceProfileCache;
 use super::tables;
-use super::utils::is_structural_block;
+use super::utils::{MARKDOWN_WHITESPACE, is_structural_block};
 
 pub struct Formatter {
     pub(super) output: String,
@@ -82,7 +82,8 @@ impl Formatter {
                 .and_then(TomlMetadata::cast)
                 .is_some_and(|metadata| !metadata.is_closed());
             if !preserve_ending {
-                self.output.truncate(self.output.trim_end().len());
+                self.output
+                    .truncate(self.output.trim_end_matches(MARKDOWN_WHITESPACE).len());
                 self.output.push('\n');
             }
         }
