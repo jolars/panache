@@ -383,7 +383,9 @@ Output
 #### Simple Tables
 
 Panache sizes columns to fit their contents and aligns cell text according to
-the header. It moves captions below the table and prefixes them with `:`.
+the header. It moves captions below the table and prefixes them with `:`. When a
+dash table starts a list item, its `Table:` caption stays on the marker line so
+the table border cannot turn that line into a horizontal rule.
 
 Input
 

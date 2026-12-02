@@ -1087,6 +1087,17 @@ golden_test_cases!(
     container_footnote_raw_div_indent,
     container_gfm_malformed_fenced_math,
     container_gfm_unclosed_fenced_math,
+    container_list_captioned_simple_table,
+    container_quoted_nested_list_separator,
+    container_quoted_empty_list_before_code,
+    container_quoted_nested_list_tab_html,
+    container_quoted_lazy_reference_title,
+    container_definition_lazy_fence,
+    container_list_lazy_div,
+    container_bare_list_lazy_pipe_table,
+    container_quote_bare_list_lazy_indent,
+    container_quote_rule_lazy_list,
+    container_footnote_rule_lazy_list,
 );
 
 #[test]

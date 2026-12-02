@@ -5699,3 +5699,70 @@ fn gfm_unclosed_footnote_fence_leaves_the_outer_separator() {
         [K::FOOTNOTE_DEFINITION, K::BLANK_LINE, K::PARAGRAPH]
     );
 }
+
+#[test]
+fn commonmark_quoted_nested_list_keeps_blank_outside_items() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("> - - a\n>   \n> b\n", &options);
+    let quote = tree.first_child().unwrap();
+    assert_eq!(
+        quote.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::LIST, K::BLANK_LINE, K::PARAGRAPH]
+    );
+}
+
+#[test]
+fn commonmark_quoted_reference_can_take_a_lazy_title() {
+    use panache_parser::syntax::{AstNode, ReferenceDefinition};
+
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("> [x]: /u\n(title)\n\n[x]\n", &options);
+    let reference = tree
+        .descendants()
+        .find_map(ReferenceDefinition::cast)
+        .unwrap();
+    assert_eq!(reference.title().as_deref(), Some("title"));
+}
+
+#[test]
+fn commonmark_straddling_tab_keeps_quoted_list_html_opaque() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check(
+        "> - - a\n>   \t<pre>\n>   \tfoo    bar\n>   \t</pre>\n",
+        &options,
+    );
+    let html = tree
+        .descendants()
+        .find(|node| node.kind() == K::HTML_BLOCK)
+        .unwrap();
+    assert_eq!(html.parent().unwrap().kind(), K::LIST_ITEM);
+    assert!(html.text().to_string().contains("foo    bar"));
+}
+
+#[test]
+fn pandoc_list_div_keeps_lazy_body_and_closer() {
+    let tree = check(
+        "- Item\n\n  ::: {.note}\nBody\n:::\n",
+        &ParserOptions::default(),
+    );
+    let div = tree
+        .descendants()
+        .find(|node| node.kind() == K::FENCED_DIV)
+        .unwrap();
+    assert_eq!(div.parent().unwrap().kind(), K::LIST_ITEM);
+    assert!(div.children().any(|node| node.kind() == K::DIV_FENCE_CLOSE));
+    assert!(div.text().to_string().contains("Body"));
+}
+
+#[test]
+fn pandoc_bare_bullet_keeps_an_unindented_pipe_table() {
+    let tree = check(
+        "-\n| A | B |\n|---|---|\n| 1 | 2 |\n",
+        &ParserOptions::default(),
+    );
+    let table = tree
+        .descendants()
+        .find(|node| node.kind() == K::PIPE_TABLE)
+        .unwrap();
+    assert_eq!(table.parent().unwrap().kind(), K::LIST_ITEM);
+}

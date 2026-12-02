@@ -48,6 +48,11 @@ impl Formatter {
                             .is_some_and(|parent| parent.kind() == SyntaxKind::FENCED_DIV))
             })
             && !self.directive_tracker.is_formatting_ignored();
+        let quoted_commonmark = reindent.is_some()
+            && self.config.dialect() == panache_parser::Dialect::CommonMark
+            && node
+                .ancestors()
+                .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE);
         let mut text = String::new();
         let mut after_marker = false;
         let mut prefix_start = 0;
@@ -80,7 +85,22 @@ impl Formatter {
                 continue;
             }
             after_marker = false;
-            text.push_str(token.text());
+            let raw = token.text();
+            if quoted_commonmark && (text.is_empty() || text.ends_with('\n')) {
+                let tail = raw.trim_start_matches([' ', '\t']);
+                let indent = &raw[..raw.len() - tail.len()];
+                if indent.contains('\t') {
+                    // Expand the tab at its physical source column before
+                    // moving the list indent or re-emitting the quote marker.
+                    let start = crate::syntax::source_column(&token);
+                    let width = Self::advance_col(start, indent) - start;
+                    text.push_str(&" ".repeat(width));
+                    text.push_str(tail);
+                    prefix_start = text.len();
+                    continue;
+                }
+            }
+            text.push_str(raw);
             prefix_start = text.len();
         }
         // A prefix-only final line still belongs to the raw block without a

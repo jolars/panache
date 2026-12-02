@@ -1831,6 +1831,22 @@ pub(super) fn pad_simple_cell(cell: &str, width: usize, alignment: Alignment) ->
 /// single space, and cell text is aligned within its field. This makes the
 /// result independent of the incoming column spacing, so two documents that
 /// parse to the same table format identically and the output is idempotent.
+/// A dash border on the marker line can turn the whole line into a rule.
+fn place_dash_table_caption(block: &mut String, caption: &str, table: &SyntaxNode) {
+    if table
+        .parent()
+        .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
+        && table.prev_sibling().is_none()
+    {
+        let caption = caption.strip_prefix(':').unwrap_or(caption);
+        block.insert_str(0, &format!("Table:{caption}\n\n"));
+    } else {
+        block.push('\n');
+        block.push_str(caption);
+        block.push('\n');
+    }
+}
+
 fn format_simple_table(
     node: &SyntaxNode,
     config: &FormatContext,
@@ -1918,10 +1934,8 @@ fn format_simple_table(
     }
 
     if let Some(ref caption_text) = table_data.caption {
-        output.push('\n');
-        let formatted_caption = format_table_caption(caption_text, config, node, sentence_profile);
-        output.push_str(&formatted_caption);
-        output.push('\n');
+        let caption = format_table_caption(caption_text, config, node, sentence_profile);
+        place_dash_table_caption(&mut output, &caption, node);
     }
     indent_simple_or_multiline_table(&output, node, config, indent)
 }
@@ -2446,10 +2460,8 @@ fn format_multiline_table(
     }
 
     if let Some(ref caption_text) = table_data.caption {
-        output.push('\n');
-        let formatted_caption = format_table_caption(caption_text, config, node, sentence_profile);
-        output.push_str(&formatted_caption);
-        output.push('\n');
+        let caption = format_table_caption(caption_text, config, node, sentence_profile);
+        place_dash_table_caption(&mut output, &caption, node);
     }
     indent_simple_or_multiline_table(&output, node, config, indent)
 }

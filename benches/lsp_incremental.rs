@@ -909,6 +909,9 @@ fn synthetic_cases(default_iterations: usize) -> Vec<BenchCase> {
     let html_prose = "Earlier prose well away from the completed HTML opener.\n".repeat(1024);
     let html_edit_line = (html_open.lines().count() + html_prose.lines().count() + 1) as u32;
 
+    let closed_divs = "<div class=\"note\">\n\nExample note.\n\n</div>\n\n".repeat(1000);
+    let after_closed_divs = closed_divs.lines().count() as u32;
+
     vec![
         // One word inside one prose token: the token tier's home shape, and
         // pinned as such by `the_bench_paragraph_shape_reaches_the_token_tier`
@@ -927,6 +930,13 @@ fn synthetic_cases(default_iterations: usize) -> Vec<BenchCase> {
             steps: vec![vec![insert_change(html_edit_line, 13, "'")]],
             iterations: default_iterations,
             expect: Expect::reuses().strategy("token").max_edit_median_us(12.0),
+        },
+        BenchCase {
+            id: "token_after_many_closed_html_tags".to_owned(),
+            input: format!("{closed_divs}Last body text.\n"),
+            steps: vec![vec![insert_change(after_closed_divs, 11, "n")]],
+            iterations: default_iterations,
+            expect: Expect::reuses().strategy("token").max_edit_median_us(90.0),
         },
         BenchCase {
             id: "multi_change_small_4".to_owned(),

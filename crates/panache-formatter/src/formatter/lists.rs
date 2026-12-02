@@ -1,7 +1,6 @@
 use crate::config::WrapMode;
 use crate::formatter::indent_utils::{calculate_list_item_indent, is_alignable_marker};
 use crate::formatter::inline_layout::{self, WrapStrategy};
-use crate::formatter::tables;
 use crate::syntax::{AstNode, DefinitionItem, FencedDiv, SyntaxKind, SyntaxNode};
 use panache_parser::parser::blocks::definition_lists::try_parse_definition_marker;
 use panache_parser::parser::blocks::headings::{try_parse_atx_heading, try_parse_setext_heading};
@@ -1837,7 +1836,10 @@ impl Formatter {
                         self.format_node_sync(&child, content_indent);
                     }
                 }
-                SyntaxKind::PIPE_TABLE | SyntaxKind::GRID_TABLE => {
+                SyntaxKind::PIPE_TABLE
+                | SyntaxKind::GRID_TABLE
+                | SyntaxKind::SIMPLE_TABLE
+                | SyntaxKind::MULTILINE_TABLE => {
                     let no_content_emitted = lines.is_empty()
                         && preserve_lines.is_none()
                         && sentence_lines.is_none()
@@ -1859,6 +1861,8 @@ impl Formatter {
                             | Some(SyntaxKind::HTML_BLOCK_DIV)
                             | Some(SyntaxKind::PIPE_TABLE)
                             | Some(SyntaxKind::GRID_TABLE)
+                            | Some(SyntaxKind::SIMPLE_TABLE)
+                            | Some(SyntaxKind::MULTILINE_TABLE)
                     );
                     let content_indent = list_indent.hanging_indent(total_indent);
                     let prefix_width = total_indent
@@ -1877,20 +1881,7 @@ impl Formatter {
                             marker,
                             " ".repeat(list_indent.spaces_after),
                         );
-                        let table_str = match child.kind() {
-                            SyntaxKind::PIPE_TABLE => tables::format_pipe_table(
-                                &child,
-                                &self.config,
-                                &self.sentence_profile,
-                                content_indent,
-                            ),
-                            _ => tables::format_grid_table(
-                                &child,
-                                &self.config,
-                                &self.sentence_profile,
-                                content_indent,
-                            ),
-                        };
+                        let table_str = self.render_to_buffer(&child, content_indent, 0);
                         let first_line_indent = " ".repeat(content_indent);
                         self.output.push_str(&prefix);
                         self.output.push_str(

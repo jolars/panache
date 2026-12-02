@@ -444,14 +444,25 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
             return false;
         };
         search_end = offset;
-        if !pandoc_html_block_tag_at(&prefix[offset..]) {
+        let tail = &prefix[offset..];
+        // Complete single-line tags need neither tag classification nor a
+        // lookup in the old tree. Most HTML in a long document takes this path.
+        let before_next_tag = tail
+            .bytes()
+            .skip(1)
+            .take_while(|byte| !matches!(byte, b'\n' | b'<'));
+        if html_tag_has_unquoted_gt(before_next_tag) {
+            continue;
+        }
+        if !pandoc_html_block_tag_at(tail) {
             continue;
         }
         if let Some(start) = completed_tag_or_code_start(tree, prefix, offset) {
             search_end = start;
             continue;
         }
-        if html_tag_has_unquoted_gt(prefix[offset..].bytes().take_while(|&byte| byte != b'\n')) {
+        // A quoted attribute can contain '<' before the terminator.
+        if html_tag_has_unquoted_gt(tail.bytes().take_while(|&byte| byte != b'\n')) {
             continue;
         }
         break;
