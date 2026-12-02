@@ -1,0 +1,17 @@
+## Slide
+
+Before the pause. Still before.
+
+. . .
+
+After the pause.
+
+::: incremental
+
+- First
+
+. . .
+
+- Second
+
+:::

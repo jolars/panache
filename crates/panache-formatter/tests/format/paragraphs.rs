@@ -1,4 +1,4 @@
-use panache_formatter::config::{Extensions, Flavor};
+use panache_formatter::config::{Extensions, Flavor, WrapMode};
 use panache_formatter::format;
 use panache_formatter::{Config, MathMode};
 
@@ -70,6 +70,59 @@ fn standalone_presentation_pause_stays_idempotent_with_wrapping() {
     let second = format(&first, Some(config), None);
     similar_asserts::assert_eq!(first, second);
     assert!(first.contains("\n\n. . .\n\n"));
+}
+
+#[test]
+fn standalone_presentation_pause_is_preserved_with_sentence_wrap() {
+    let input = "Before the pause.\n\n. . .\n\nAfter the pause.\n";
+    for wrap in [WrapMode::Sentence, WrapMode::Semantic] {
+        let config = Config {
+            wrap: Some(wrap.clone()),
+            ..Default::default()
+        };
+        let output = format(input, Some(config), None);
+        similar_asserts::assert_eq!(output, input, "wrap mode {wrap:?}");
+    }
+}
+
+#[test]
+fn presentation_pause_followed_by_text_is_reflowed() {
+    // Not a pause for Pandoc: the dots share a paragraph with other text.
+    let input = ". . .\nAfter the pause.\n";
+    let output = format(input, None, None);
+    similar_asserts::assert_eq!(output, ". . . After the pause.\n");
+}
+
+#[test]
+fn presentation_pause_spacing_is_normalized_in_every_wrap_mode() {
+    let expected = "Before.\n\n. . .\n\nAfter.\n";
+    let pauses = [". . .   ", "   . . .", ".  .  .", ".\t.\t."];
+    for wrap in [WrapMode::Reflow, WrapMode::Sentence, WrapMode::Semantic] {
+        let config = Config {
+            wrap: Some(wrap.clone()),
+            ..Default::default()
+        };
+        for pause in pauses {
+            let input = format!("Before.\n\n{pause}\n\nAfter.\n");
+            let first = format(&input, Some(config.clone()), None);
+            similar_asserts::assert_eq!(first, expected, "wrap mode {wrap:?}, pause {pause:?}");
+            let second = format(&first, Some(config.clone()), None);
+            similar_asserts::assert_eq!(second, first, "wrap mode {wrap:?}, pause {pause:?}");
+        }
+    }
+}
+
+#[test]
+fn presentation_pause_in_list_item_is_not_split_with_sentence_wrap() {
+    let input = "- item one\n\n  . . .\n\n- item two\n";
+    for wrap in [WrapMode::Reflow, WrapMode::Sentence, WrapMode::Semantic] {
+        let config = Config {
+            wrap: Some(wrap.clone()),
+            ..Default::default()
+        };
+        let output = format(input, Some(config), None);
+        similar_asserts::assert_eq!(output, input, "wrap mode {wrap:?}");
+    }
 }
 
 #[test]

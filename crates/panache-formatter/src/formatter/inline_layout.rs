@@ -1534,6 +1534,11 @@ pub(super) fn semantic_lines_for_paragraph(
 }
 
 fn preserved_paragraph_lines(node: &SyntaxNode) -> Vec<String> {
+    if is_presentation_pause_paragraph(node) {
+        // Normalize spacing and indentation, as reflow did before the pause
+        // was preserved, so every wrap mode emits the same canonical marker.
+        return vec![". . .".to_string()];
+    }
     node.text()
         .to_string()
         .lines()
@@ -1542,7 +1547,29 @@ fn preserved_paragraph_lines(node: &SyntaxNode) -> Vec<String> {
 }
 
 fn should_preserve_paragraph_layout(config: &FormatContext, node: &SyntaxNode) -> bool {
-    is_fence_like_triplet_paragraph(node) || paragraph_has_swept_fence_shape(config, node)
+    is_fence_like_triplet_paragraph(node)
+        || is_presentation_pause_paragraph(node)
+        || paragraph_has_swept_fence_shape(config, node)
+}
+
+/// True when a paragraph is a slide-show pause: exactly three dots separated
+/// by spaces or tabs on a single line (`. . .`). Pandoc and Quarto recognize the
+/// pause in that shape, so sentence and semantic wrapping must not treat each
+/// dot as its own sentence and split it across lines (issue #645). List items
+/// hold their text in `PLAIN` nodes, so those are checked as well.
+fn is_presentation_pause_paragraph(node: &SyntaxNode) -> bool {
+    if !matches!(node.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN) {
+        return false;
+    }
+    let text = node.text().to_string();
+    let mut lines = text.lines();
+    match (lines.next(), lines.next()) {
+        (Some(line), None) => line
+            .split([' ', '\t'])
+            .filter(|part| !part.is_empty())
+            .eq([".", ".", "."]),
+        _ => false,
+    }
 }
 
 /// Formatting normally preserves delimiter-separating whitespace. The
@@ -1764,9 +1791,21 @@ mod tests {
         is_decimal_ordered_list_marker_piece, is_definition_marker_piece,
         is_example_list_marker_piece, is_fancy_alpha_marker_piece,
         is_fancy_paren_alpha_or_roman_marker_piece, is_fancy_paren_decimal_marker_piece,
-        is_fancy_roman_marker_piece, is_setext_or_thematic_marker_piece, is_tilde_fence_piece,
-        is_unsafe_list_line_start_piece, wrap_text_first_fit,
+        is_fancy_roman_marker_piece, is_presentation_pause_paragraph,
+        is_setext_or_thematic_marker_piece, is_tilde_fence_piece, is_unsafe_list_line_start_piece,
+        wrap_text_first_fit,
     };
+
+    #[test]
+    fn presentation_pause_detector_rejects_non_pause_whitespace() {
+        for input in [". . .\n\u{00a0}\n", ".\x0c.\x0c.\n"] {
+            let root = panache_parser::parse(input, None);
+            let paragraph = root.first_child().expect("expected a paragraph");
+            assert_eq!(paragraph.kind(), super::SyntaxKind::PARAGRAPH);
+            assert_eq!(paragraph.text().to_string(), input);
+            assert!(!is_presentation_pause_paragraph(&paragraph), "{input:?}");
+        }
+    }
 
     #[test]
     fn wrap_text_first_fit_wraps_normally_when_marker_like_piece_isnt_forbidden() {
