@@ -1,0 +1,53 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..88
+  LIST@0..84
+    LIST_ITEM@0..52
+      LIST_MARKER@0..1 "-"
+      WHITESPACE@1..2 " "
+      PLAIN@2..20
+        TEXT@2..11 "Read the "
+        LINK@11..18
+          LINK_START@11..12
+            LINK_START@11..12 "["
+          LINK_TEXT@12..17
+            TEXT@12..17 "guide"
+          TEXT@17..18 "]"
+        TEXT@18..19 "."
+        NEWLINE@19..20 "\n"
+      BLANK_LINE@20..21
+        BLANK_LINE@20..21 "\n"
+      WHITESPACE@21..23 "  "
+      REFERENCE_DEFINITION@23..52
+        LINK@23..30
+          LINK_START@23..24
+            LINK_START@23..24 "["
+          LINK_TEXT@24..29
+            TEXT@24..29 "guide"
+          TEXT@29..30 "]"
+        TEXT@30..31 ":"
+        NEWLINE@31..32 "\n"
+        REFERENCE_URL@32..39
+          TEXT@32..39 "/manual"
+        NEWLINE@39..40 "\n"
+        REFERENCE_TITLE@40..51
+          TEXT@40..51 "\"The guide\""
+        NEWLINE@51..52 "\n"
+    BLANK_LINE@52..53
+      BLANK_LINE@52..53 "\n"
+    LIST_ITEM@53..84
+      LIST_MARKER@53..54 "-"
+      WHITESPACE@54..55 " "
+      PLAIN@55..72
+        TEXT@55..71 "Missing [other]."
+        NEWLINE@71..72 "\n"
+      BLANK_LINE@72..73
+        BLANK_LINE@72..73 "\n"
+      PLAIN@73..84
+        TEXT@73..83 "  [other]:"
+        NEWLINE@83..84 "\n"
+  HORIZONTAL_RULE@84..88
+    HORIZONTAL_RULE@84..87 "---"
+    NEWLINE@87..88 "\n"

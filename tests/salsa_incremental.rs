@@ -15,7 +15,9 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use panache::Config;
-use panache::salsa::{FileConfig, FileText, SalsaDb, parse_syntax_errors, parsed_document};
+use panache::salsa::{
+    FileConfig, FileText, ParsedDocument, SalsaDb, parse_syntax_errors, parsed_document,
+};
 use rowan::{GreenNode, GreenNodeData, NodeOrToken};
 
 /// A document with two top-level headings and enough body to give the reparse
@@ -43,6 +45,18 @@ fn seed(db: &mut SalsaDb, name: &str, text: &str) -> (FileText, FileConfig) {
     let file = db.update_file_text(doc_path(name), text.to_string());
     let config = FileConfig::new(db, Config::default());
     (file, config)
+}
+
+#[test]
+fn parsed_document_preserves_public_fields() {
+    let mut db = SalsaDb::default();
+    let (file, config) = seed(&mut db, "public-parse", DOC);
+    let ParsedDocument { green, errors } = parsed_document(&db, file, config);
+    let document = ParsedDocument {
+        green: green.clone(),
+        errors: errors.clone(),
+    };
+    assert_eq!(usize::from(document.green.text_len()), DOC.len());
 }
 
 /// The document's top-level block nodes, kept *owned*.

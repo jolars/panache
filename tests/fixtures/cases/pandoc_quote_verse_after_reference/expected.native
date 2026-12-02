@@ -1,0 +1,15 @@
+[ BlockQuote
+    [ LineBlock
+        [ [ Str "First" , Space , Str "line" ]
+        , [ Str "Second" , Space , Str "line" ]
+        ]
+    ]
+, Para
+    [ Str "Read"
+    , Space
+    , Str "the"
+    , Space
+    , Link ( "" , [] , [] ) [ Str "guide" ] ( "/manual" , "" )
+    , Str "."
+    ]
+]

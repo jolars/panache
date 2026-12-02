@@ -834,8 +834,9 @@ fn plan_reference<'a>(
 ) -> Option<PlannedReference<'a>> {
     let ops = container_ops(frames);
     let quoted = ops.contains(&StripOp::BlockQuoteMarker);
-    let commonmark_quote = quoted && options.dialect == Dialect::CommonMark;
-    let strip_prefix = quoted || matches!(frames.last(), Some(Frame::Item { .. }));
+    let in_list = matches!(frames.last(), Some(Frame::Item { .. }));
+    let strip_prefix = quoted || in_list;
+    let commonmark_container = strip_prefix && options.dialect == Dialect::CommonMark;
     let strict_eol = !options.extensions.mmd_link_attributes;
     let spans_for = |text: &str| {
         reference_definition_spans(
@@ -850,20 +851,22 @@ fn plan_reference<'a>(
             .starts_with(['"', '\'', '('])
     };
     let first_spans = spans_for(first);
-    let mut lazy_title = commonmark_quote
-        && first_spans
-            .as_ref()
-            .is_some_and(|spans| spans.title.is_none())
-        && following.first().is_some_and(|raw| {
-            starts_title(ContainerPrefix::strip_required_ops(raw, &ops).unwrap_or(raw))
-        });
-    let continuation = |raw: &'a str, lazy_title: bool| -> Option<&'a str> {
+    let continuation = |raw: &'a str, allow_lazy: bool| -> Option<&'a str> {
         let tail = ContainerPrefix::strip_required_ops(raw, &ops).or_else(|| {
-            // Every line of an open title can continue its paragraph lazily.
-            (lazy_title
-                && (is_quote_prose(raw, options, true) || leading_indent(raw).0 >= 4)
-                && footnote_marker(raw, options).is_none())
-            .then_some(raw)
+            if !allow_lazy {
+                return None;
+            }
+            // A reference definition starts as paragraph text in CommonMark.
+            // Strip the matched outer prefixes before testing a lazy line.
+            let tail = ops
+                .iter()
+                .try_fold(raw, |tail, op| {
+                    ContainerPrefix::strip_required_ops(tail, std::slice::from_ref(op)).ok_or(tail)
+                })
+                .unwrap_or_else(|tail| tail);
+            ((is_quote_prose(tail, options, true) || leading_indent(tail).0 >= 4)
+                && footnote_marker(tail, options).is_none())
+            .then_some(tail)
         })?;
         (!is_blank_line(tail)
             && (options.dialect != Dialect::CommonMark
@@ -872,6 +875,14 @@ fn plan_reference<'a>(
                         .is_some_and(|fence| fence_enabled(&fence, options)))))
         .then_some(if strip_prefix { tail } else { raw })
     };
+    let mut lazy_title = commonmark_container
+        && first_spans
+            .as_ref()
+            .is_some_and(|spans| spans.title.is_none())
+        && following
+            .first()
+            .and_then(|raw| continuation(raw, true))
+            .is_some_and(starts_title);
     // A complete first line can extend only with a title on the next line.
     // Pandoc requires the destination on the opener in a quote, but it
     // accepts a title on the next marked line.
@@ -916,8 +927,10 @@ fn plan_reference<'a>(
     let mut markers = Vec::new();
     let mut starts = vec![0];
     for (index, &raw) in following.iter().enumerate() {
-        let tail = continuation(raw, lazy_title).or_else(|| {
-            if commonmark_quote
+        let lazy_destination =
+            commonmark_container && in_list && index == 0 && first_spans.is_none();
+        let tail = continuation(raw, lazy_title || lazy_destination).or_else(|| {
+            if commonmark_container
                 && !lazy_title
                 && first_spans.is_none()
                 && let Some(spans) = spans_for(&source)
@@ -927,7 +940,7 @@ fn plan_reference<'a>(
                 // Its title may then start (or finish) on a lazy line.
                 let pending = source[spans.consumed..].trim_start();
                 lazy_title = if pending.is_empty() {
-                    starts_title(raw)
+                    continuation(raw, true).is_some_and(starts_title)
                 } else {
                     starts_title(pending)
                 };
@@ -954,7 +967,7 @@ fn plan_reference<'a>(
                 .or_else(|| {
                     following
                         .get(index + 1)
-                        .and_then(|raw| continuation(raw, commonmark_quote))
+                        .and_then(|raw| continuation(raw, commonmark_container))
                 });
             if spans.title.is_some() || next.is_none_or(|tail| !starts_title(tail)) {
                 break;
@@ -2254,6 +2267,16 @@ pub(super) fn plan<'a>(
                 && pos > 0
                 && !is_blank_line(lines[pos - 1])
                 && (after_fence || after_quote_block);
+            let lazy_quote_after_block = after_pandoc_block
+                && planner.frames[matched..]
+                    .iter()
+                    .all(|frame| matches!(frame, Frame::Quote(_)))
+                && {
+                    let tail = remaining.trim_start_matches([' ', '\t']);
+                    (marker(tail, options).is_some() && try_parse_horizontal_rule(tail).is_none())
+                        || (options.extensions.line_blocks
+                            && try_parse_line_block_start(tail).is_some())
+                };
             let lazy_div_body = !commonmark
                 && !is_blank_line(remaining)
                 && matches!(
@@ -2352,10 +2375,7 @@ pub(super) fn plan<'a>(
                     && definition_term(lines, pos, &planner.frames, options).is_some())
                 || (!commonmark
                     && sibling.is_none()
-                    && matches!(
-                        planner.frames[matched..],
-                        [Frame::Quote(_) | Frame::Footnote]
-                    )
+                    && matches!(planner.frames[matched..], [Frame::Footnote])
                     && matches!(planner.events.last(), Some(Event::Rule(..)))
                     && marker(remaining, options).is_some()
                     && try_parse_horizontal_rule(remaining).is_none())
@@ -2410,16 +2430,7 @@ pub(super) fn plan<'a>(
                 // Dispatch those lines inside the quote, including new blocks.
                 matched += 1;
                 body_quote_run = true;
-            } else if continues_after_marked_blank
-                || lazy_div_body
-                || (after_pandoc_block
-                    && quote_indent >= 4
-                    && matches!(planner.events.last(), Some(Event::Rule(..)))
-                    && planner.frames[matched..]
-                        .iter()
-                        .all(|frame| matches!(frame, Frame::Quote(_)))
-                    && marker(remaining.trim_start_matches([' ', '\t']), options).is_some())
-            {
+            } else if continues_after_marked_blank || lazy_div_body || lazy_quote_after_block {
                 // Pandoc strips the indent on an unmarked quote line
                 // before parsing the next block in that quote.
                 let (indent, tail) = remaining.split_at(leading_indent(remaining).1);
@@ -5139,11 +5150,16 @@ pub(super) fn plan<'a>(
             && planner.paragraph.is_empty()
             && remaining.trim_start().starts_with('[')
             && (commonmark
-                || !matches!(planner.frames.last(), Some(Frame::Quote(_)))
+                || !matches!(
+                    planner.frames.last(),
+                    Some(Frame::Quote(_) | Frame::Item { .. })
+                )
                 || next_line.is_none_or(|next| {
                     ContainerPrefix::strip_required_ops(next, &container_ops(&planner.frames))
                         .is_none_or(|underline| {
                             has_quote_tab_indent(next, underline)
+                                || (list_columns > 0
+                                    && !pandoc_list_setext_indent(next, list_columns))
                                 || try_parse_setext_heading(&[remaining, underline], 0).is_none()
                         })
                 }))

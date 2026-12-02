@@ -1093,15 +1093,20 @@ fn commonmark_heading_interrupting_a_list_preserves_its_indent() {
 #[test]
 fn commonmark_multiline_reference_stays_inside_its_list_item() {
     let options = ParserOptions::for_flavor(Flavor::CommonMark);
-    check("- a\n\n  [ref]:\n  /url\n- next\n", &options);
-    let input = "- a\n\n  [ref]:\n/url\n";
-    let (tree, _) = Parser::new(input, &options).parse_with_errors();
-    assert_eq!(tree.to_string(), input);
-    assert!(
-        !tree
+    for input in [
+        "- a\n\n  [ref]:\n  /url\n- next\n\n[ref]\n",
+        "- a\n\n  [ref]:\n/url\n\n[ref]\n",
+    ] {
+        let tree = check(input, &options);
+        let definition = tree
             .descendants()
-            .any(|node| node.kind() == panache_parser::syntax::SyntaxKind::REFERENCE_DEFINITION)
-    );
+            .find(|node| node.kind() == K::REFERENCE_DEFINITION)
+            .unwrap();
+        assert_eq!(definition.parent().unwrap().kind(), K::LIST_ITEM);
+        let paragraph = tree.last_child().unwrap();
+        assert_eq!(paragraph.kind(), K::PARAGRAPH);
+        assert!(paragraph.children().any(|node| node.kind() == K::LINK));
+    }
 }
 
 #[test]

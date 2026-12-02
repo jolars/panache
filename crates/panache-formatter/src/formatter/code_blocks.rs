@@ -76,7 +76,7 @@ impl Formatter {
         {
             self.format_container_code_block(node, &" ".repeat(indent), indent, true, None, false);
         } else {
-            self.format_code_block(node);
+            self.format_code_block(node, indent);
         }
 
         if node.next_sibling().and_then(Paragraph::cast).is_some() && !self.output.ends_with("\n\n")
@@ -103,6 +103,7 @@ pub(super) fn format_code_block(
     node: &SyntaxNode,
     config: &Config,
     formatted_code: &FormattedCodeMap,
+    continuation_column: usize,
     output: &mut String,
 ) {
     if is_unclosed_fenced_code_block(node) {
@@ -147,8 +148,16 @@ pub(super) fn format_code_block(
                     let indent = &token.text()[..token.text().len() - tail.len()];
                     // A payload tab advances from its source column, which
                     // may move when list marker padding is normalized.
-                    let columns = indent_columns_from(indent, source_column(&token));
-                    output.extend(std::iter::repeat_n(' ', columns));
+                    let source = source_column(&token);
+                    let destination = continuation_column + source.saturating_sub(content_column);
+                    let columns = indent_columns_from(indent, source);
+                    if matches!(config.tab_stops, crate::config::TabStopMode::Preserve)
+                        && columns == indent_columns_from(indent, destination)
+                    {
+                        output.push_str(indent);
+                    } else {
+                        output.extend(std::iter::repeat_n(' ', columns));
+                    }
                     output.push_str(tail);
                 } else if token.kind() != SyntaxKind::LINE_PREFIX {
                     output.push_str(token.text());
@@ -662,6 +671,12 @@ fn extract_code_block_parts(
                                     at_line_start = false;
                                 }
                                 line_content.push_str(&node_text);
+                                if node_text.ends_with('\n') {
+                                    content.push_str(&line_content);
+                                    line_content.clear();
+                                    at_line_start = true;
+                                    saw_blockquote_marker = false;
+                                }
                             }
                         }
                     }

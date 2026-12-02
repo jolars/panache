@@ -1,0 +1,10 @@
+[ BulletList
+    [ [ Para
+          [ Str "Read" , Space , Str "the" , Space , Str "[guide]." ]
+      , Header
+          2
+          ( "guide-reference" , [] , [] )
+          [ Str "[guide]:" , Space , Str "reference" ]
+      ]
+    ]
+]

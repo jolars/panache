@@ -1256,7 +1256,7 @@ impl Formatter {
                     self.output.drain(block_start..block_start + hanging);
                 }
             } else if leading_block.kind() == SyntaxKind::CODE_BLOCK {
-                let raw = self.format_code_block_to_string(leading_block);
+                let raw = self.format_code_block_to_string(leading_block, hanging);
                 let raw = raw.strip_suffix('\n').unwrap_or(&raw);
                 let block_lines: Vec<&str> = raw.split('\n').collect();
                 let prefix = " ".repeat(hanging);

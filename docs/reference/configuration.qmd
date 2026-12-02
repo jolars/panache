@@ -878,8 +878,10 @@ tab-width = 4
     columns, to preserve their literal content.
 
 `preserve`
-:   Preserve tabs in literal code spans and fenced/indented code blocks. Tabs in
-    regular text are always normalized to spaces.
+:   Preserve tabs in literal code spans and fenced/indented code blocks. If a
+    change in container indentation would change how far a tab advances, the
+    formatter can use spaces to keep the original width. Tabs in regular text
+    are always normalized to spaces.
 
 `tab-width`
 :   Number of spaces per tab when normalizing (default 4).

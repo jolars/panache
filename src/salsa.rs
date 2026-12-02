@@ -94,7 +94,24 @@ pub fn resolve_path(db: &dyn Db, path: InternedPath<'_>) -> PathBuf {
 /// reference labels stay the same.
 #[salsa::tracked(returns(ref), lru = 512)]
 pub fn refdef_set(db: &dyn Db, file: FileText, config: FileConfig) -> crate::parser::RefdefMap {
-    parsed_document(db, file, config).refdefs.clone()
+    parsed_document_with_refdefs(db, file, config)
+        .refdefs
+        .clone()
+}
+
+/// A cached parse: the green tree plus the embedded-sublanguage syntax errors
+/// (host-ranged malformed YAML) the parser surfaced. Parsed once and cached
+/// together so both the tree and the diagnostics are available without a second
+/// pass.
+#[derive(Debug, Clone)]
+pub struct ParsedDocument {
+    pub green: rowan::GreenNode,
+    pub errors: Vec<crate::parser::SyntaxError>,
+}
+
+struct ParsedDocumentWithRefdefs {
+    document: ParsedDocument,
+    refdefs: crate::parser::RefdefMap,
 }
 
 /// Parse a `(file, config)` pair to a CST exactly once per `SalsaDb`. All
@@ -109,19 +126,8 @@ pub fn refdef_set(db: &dyn Db, file: FileText, config: FileConfig) -> crate::par
 /// in a fresh `SyntaxNode` via [`parsed_tree_root`] — that is cheap (a single
 /// atomic clone) and gives each caller its own cursor without leaking the
 /// salsa cell.
-///
-/// A full parse returns the reference labels it used to resolve inlines. An
-/// admitted incremental parse attempts reuse with that set and carries it
-/// forward only when the splice can retain reference resolution.
-/// A cached parse: the green tree plus the embedded-sublanguage syntax errors
-/// (host-ranged malformed YAML) the parser surfaced. Parsed once and cached
-/// together so both the tree and the diagnostics are available without a second
-/// pass.
-#[derive(Debug, Clone)]
-pub struct ParsedDocument {
-    pub green: rowan::GreenNode,
-    pub errors: Vec<crate::parser::SyntaxError>,
-    refdefs: crate::parser::RefdefMap,
+pub fn parsed_document(db: &dyn Db, file: FileText, config: FileConfig) -> &ParsedDocument {
+    &parsed_document_with_refdefs(db, file, config).document
 }
 
 /// Whether a spliced tree spans exactly the text it was spliced from.
@@ -169,12 +175,15 @@ fn splice_length_agrees(reparsed: &crate::parser::Reparsed, text: &str) -> bool 
 /// So this stays a pure function of `(file, config)` and salsa still sees only
 /// input changes.
 ///
-/// Reuse is refused unless the base was recorded under the *same* config and
-/// the *same* refdef set: retained blocks keep the reference resolution and
-/// parser options they were parsed with, so either changing invalidates the
-/// whole prefix at a distance.
+/// A full parse returns the reference labels it used to resolve inlines. A
+/// successful reparse carries that set forward from a base with the same config
+/// and reference resolution as the new document.
 #[salsa::tracked(returns(ref), lru = 512, no_eq, unsafe(non_salsa_values))]
-pub fn parsed_document(db: &dyn Db, file: FileText, config: FileConfig) -> ParsedDocument {
+fn parsed_document_with_refdefs(
+    db: &dyn Db,
+    file: FileText,
+    config: FileConfig,
+) -> ParsedDocumentWithRefdefs {
     let text = file.text(db).clone().unwrap_or_else(|| Arc::from(""));
     let cfg = config.config(db);
 
@@ -193,9 +202,11 @@ pub fn parsed_document(db: &dyn Db, file: FileText, config: FileConfig) -> Parse
         // itself by pointer rather than by walking the document.
         (Arc::ptr_eq(&prev.text, &text) || prev.text == text) && prev.config == *cfg
     }) {
-        return ParsedDocument {
-            green: prev.green.clone(),
-            errors: prev.errors.clone(),
+        return ParsedDocumentWithRefdefs {
+            document: ParsedDocument {
+                green: prev.green.clone(),
+                errors: prev.errors.clone(),
+            },
             refdefs: prev.refdefs.clone(),
         };
     }
@@ -224,29 +235,25 @@ pub fn parsed_document(db: &dyn Db, file: FileText, config: FileConfig) -> Parse
 
     let parsed = match reused {
         Some((reparsed, refdefs)) => {
-            let parsed = ParsedDocument {
+            let document = ParsedDocument {
                 green: reparsed.green,
                 errors: reparsed.errors,
-                refdefs,
             };
-            crate::incremental::assert_reuse_matches_full_parse(
-                &parsed,
-                &text,
-                cfg,
-                &parsed.refdefs,
-            );
+            crate::incremental::assert_reuse_matches_full_parse(&document, &text, cfg, &refdefs);
             log::trace!(
                 "parsed_document: {} splice over {:?}",
                 reparsed.strategy.as_str(),
                 reparsed.reparse_range
             );
-            parsed
+            ParsedDocumentWithRefdefs { document, refdefs }
         }
         None => {
             let (tree, errors, refdefs) = crate::parser::parse_and_collect_refdefs(&text, cfg);
-            ParsedDocument {
-                green: tree.green().to_owned(),
-                errors,
+            ParsedDocumentWithRefdefs {
+                document: ParsedDocument {
+                    green: tree.green().to_owned(),
+                    errors,
+                },
                 refdefs,
             }
         }
@@ -267,8 +274,8 @@ pub fn parsed_document(db: &dyn Db, file: FileText, config: FileConfig) -> Parse
             config,
             PrevParse {
                 text,
-                green: parsed.green.clone(),
-                errors: parsed.errors.clone(),
+                green: parsed.document.green.clone(),
+                errors: parsed.document.errors.clone(),
                 refdefs: parsed.refdefs.clone(),
                 config: cfg.clone(),
             },
@@ -4926,14 +4933,16 @@ mod tests {
         let file = db.update_file_text(path.clone(), before.to_owned());
         let config = FileConfig::new(&db, Config::default());
         db.reparse_admit(file, config);
-        let old = parsed_document(&db, file, config).refdefs.clone();
+        let old = parsed_document_with_refdefs(&db, file, config)
+            .refdefs
+            .clone();
 
         db.update_file_text(path, after.to_owned());
-        let parsed = parsed_document(&db, file, config);
+        let parsed = parsed_document_with_refdefs(&db, file, config);
 
         assert!(Arc::ptr_eq(&old, &parsed.refdefs));
         assert_eq!(
-            SyntaxNode::new_root(parsed.green.clone()).to_string(),
+            SyntaxNode::new_root(parsed.document.green.clone()).to_string(),
             after
         );
     }
@@ -4947,17 +4956,21 @@ mod tests {
         let file = db.update_file_text(path.clone(), before.to_owned());
         let config = FileConfig::new(&db, Config::default());
         db.reparse_admit(file, config);
-        let old = parsed_document(&db, file, config).refdefs.clone();
+        let old = parsed_document_with_refdefs(&db, file, config)
+            .refdefs
+            .clone();
 
         db.update_file_text(path, after.to_owned());
-        let parsed = parsed_document(&db, file, config);
+        let parsed = parsed_document_with_refdefs(&db, file, config);
 
         assert!(old.contains("ref"));
         assert!(parsed.refdefs.contains("other"));
         assert!(!parsed.refdefs.contains("ref"));
         let fresh = crate::parser::parse(after, Some(Config::default()));
         assert_eq!(
-            panache_parser::parser::fingerprint(&SyntaxNode::new_root(parsed.green.clone())),
+            panache_parser::parser::fingerprint(&SyntaxNode::new_root(
+                parsed.document.green.clone()
+            )),
             panache_parser::parser::fingerprint(&fresh),
         );
     }
@@ -4971,15 +4984,17 @@ mod tests {
         let file = db.update_file_text(path.clone(), before.to_owned());
         let config = FileConfig::new(&db, Config::default());
         db.reparse_admit(file, config);
-        let old = parsed_document(&db, file, config).refdefs.clone();
+        let old = parsed_document_with_refdefs(&db, file, config)
+            .refdefs
+            .clone();
 
         db.update_file_text(path, after.to_owned());
-        let parsed = parsed_document(&db, file, config);
+        let parsed = parsed_document_with_refdefs(&db, file, config);
 
         assert_eq!(old, parsed.refdefs);
         assert!(!Arc::ptr_eq(&old, &parsed.refdefs));
         assert_eq!(
-            SyntaxNode::new_root(parsed.green.clone()).to_string(),
+            SyntaxNode::new_root(parsed.document.green.clone()).to_string(),
             after
         );
     }
@@ -5047,7 +5062,7 @@ mod tests {
         // does not know about). Its half of this claim is asserted directly, and
         // more sharply, by `an_identical_write_leaves_no_stale_index` in
         // `tests/lsp/test_line_index_reuse.rs`.
-        for query in ["parsed_document", "refdef_set"] {
+        for query in ["parsed_document_with_refdefs", "refdef_set"] {
             assert_eq!(
                 executed(&log, query),
                 0,
@@ -5070,7 +5085,7 @@ mod tests {
         parsed_document(&db, root_file, config);
 
         assert_eq!(
-            executed(&log, "parsed_document"),
+            executed(&log, "parsed_document_with_refdefs"),
             1,
             "a real change must still invalidate"
         );
