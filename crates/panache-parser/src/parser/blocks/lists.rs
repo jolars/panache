@@ -283,7 +283,7 @@ pub(crate) fn try_parse_list_marker_with(
         if after_marker.starts_with(' ')
             || after_marker.starts_with('\t')
             || after_marker.is_empty()
-            || is_task
+            || (detect.dialect == crate::Dialect::Pandoc && is_task)
         {
             let (spaces_after_cols, spaces_after_bytes) =
                 marker_spaces_after(after_marker, _indent_cols + 1);

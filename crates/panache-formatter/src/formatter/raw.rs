@@ -54,6 +54,11 @@ impl Formatter {
                     .ancestors()
                     .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE)
         });
+        let directly_quoted_commonmark = self.config.dialect()
+            == panache_parser::Dialect::CommonMark
+            && node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::BLOCK_QUOTE);
         let mut text = String::new();
         let mut after_marker = false;
         let mut prefix_start = 0;
@@ -87,6 +92,15 @@ impl Formatter {
             }
             after_marker = false;
             let raw = token.text();
+            if directly_quoted_commonmark && let Some(columns) = quote_tab_indent(&token) {
+                // The quote consumed the first column of this tab. Once
+                // the formatter emits its own space after '>', only the
+                // tab's remaining source columns belong in the HTML.
+                text.extend(std::iter::repeat_n(' ', columns));
+                text.push_str(&raw[1..]);
+                prefix_start = text.len();
+                continue;
+            }
             if let Some(from) = quoted_commonmark_indent
                 && (text.is_empty() || text.ends_with('\n'))
             {
@@ -96,10 +110,11 @@ impl Formatter {
                     // Expand tabs that contribute to the container prefix.
                     // Tabs after that prefix belong to the raw HTML payload.
                     let start = crate::syntax::source_column(&token);
+                    let quote_padding = usize::from(quote_tab_indent(&token).is_some());
                     let mut column = start + spaces;
                     let mut bytes = spaces;
                     for byte in after_spaces.bytes() {
-                        if column - start >= from {
+                        if column - start >= from + quote_padding {
                             break;
                         }
                         match byte {
@@ -109,7 +124,7 @@ impl Formatter {
                         }
                         bytes += 1;
                     }
-                    text.extend(std::iter::repeat_n(' ', column - start));
+                    text.extend(std::iter::repeat_n(' ', column - start - quote_padding));
                     text.push_str(&raw[bytes..]);
                     prefix_start = text.len();
                     continue;

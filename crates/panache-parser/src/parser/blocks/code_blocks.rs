@@ -1129,6 +1129,9 @@ pub(crate) fn fenced_code_end(
                 strip_list_indent(line, list_column)
             };
             count_blockquote_markers(probe).0 >= bq_depth
+                || (prefix.allow_tabbed_quote_indent
+                    && probe.contains('\t')
+                    && prefix.strip_through_last_quote(line).is_some())
         };
         let lazy =
             dialect == crate::options::Dialect::Pandoc && bq_depth > 0 && !line.trim().is_empty();

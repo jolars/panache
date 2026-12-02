@@ -316,22 +316,6 @@ impl Formatter {
                 | SyntaxKind::HTML_BLOCK_RAW
                 | SyntaxKind::HTML_BLOCK_DIV => {
                     let html_output = self.render_to_buffer(child, indent, 0);
-                    // At a tab stop the normalized quote padding makes a
-                    // retained tab look like four columns of code indentation.
-                    let html_output = if self.config.dialect()
-                        == panache_parser::Dialect::CommonMark
-                        && content_prefix.len().is_multiple_of(4)
-                        && let Some(tail) = html_output.strip_prefix('\t')
-                        && let Some(columns) = child
-                            .first_token()
-                            .as_ref()
-                            .and_then(crate::syntax::quote_tab_indent)
-                    {
-                        format!("{}{tail}", " ".repeat(columns))
-                    } else {
-                        html_output
-                    };
-
                     self.append_blockquote_prefixed_block(
                         &html_output,
                         &content_prefix,

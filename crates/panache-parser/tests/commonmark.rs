@@ -525,7 +525,7 @@ fn reference_definitions_continue_inside_containers() {
         ),
         (
             "> [ref]:\n/url\n\n[ref]\n",
-            "<blockquote>\n<p>[ref]:\n/url</p>\n</blockquote>\n<p>[ref]</p>\n",
+            "<blockquote>\n</blockquote>\n<p><a href=\"/url\">ref</a></p>\n",
         ),
     ] {
         let (tree, errors) =

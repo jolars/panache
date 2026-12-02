@@ -5,6 +5,7 @@ use crate::syntax::{AstNode, DefinitionItem, FencedDiv, SyntaxKind, SyntaxNode};
 use panache_parser::parser::blocks::definition_lists::try_parse_definition_marker;
 use panache_parser::parser::blocks::headings::{try_parse_atx_heading, try_parse_setext_heading};
 use panache_parser::parser::blocks::horizontal_rules::try_parse_horizontal_rule;
+use panache_parser::parser::blocks::tables::try_parse_pipe_separator;
 use rowan::NodeOrToken;
 
 use super::Formatter;
@@ -1081,6 +1082,43 @@ impl Formatter {
         let first_non_blank_child = node
             .children()
             .find(|child| child.kind() != SyntaxKind::BLANK_LINE);
+        if self.config.dialect() == panache_parser::Dialect::Pandoc
+            && let Some(prose) = first_non_blank_child
+                .as_ref()
+                .filter(|child| child.kind() == SyntaxKind::PLAIN)
+            && prose
+                .first_token()
+                .is_some_and(|token| token.kind() == SyntaxKind::NEWLINE)
+        {
+            let source = crate::syntax::text_without_line_prefixes(prose);
+            if let Some((_, body)) = source.split_once('\n')
+                && body.lines().next().is_some_and(|line| {
+                    line.starts_with([' ', '\t']) && try_parse_atx_heading(line).is_some()
+                })
+            {
+                // Pandoc uses the indentation after a bare marker to keep
+                // this heading-shaped prose literal, including any dash run.
+                self.output
+                    .push_str(&" ".repeat(total_indent + list_indent.marker_padding));
+                self.output.push_str(&marker);
+                self.output.push('\n');
+                let bare_indent = if self.config.parser_extensions.four_space_rule {
+                    hanging
+                } else {
+                    hanging - list_indent.spaces_after
+                };
+                let prefix = " ".repeat(bare_indent);
+                for line in body.split_inclusive('\n') {
+                    self.output.push_str(&prefix);
+                    self.output.push_str(line);
+                }
+                if !self.output.ends_with('\n') {
+                    self.output.push('\n');
+                }
+                self.format_item_blocks_after_leading(node, prose, bare_indent);
+                return;
+            }
+        }
         // A bare marker can be followed by a placeholder PLAIN containing
         // just its newline. Blocks below it still lead the item.
         let empty_marker_line = first_non_blank_child.as_ref().filter(|child| {
@@ -1516,6 +1554,12 @@ impl Formatter {
                 self.output.push('\n');
             }
         } else if let Some(preserve_lines) = &preserve_lines {
+            let guard_pipe_separator = matches!(wrap_mode, WrapMode::Preserve)
+                && self.config.dialect() == panache_parser::Dialect::Pandoc
+                && self.config.parser_extensions.pipe_tables
+                && preserve_lines
+                    .first()
+                    .is_some_and(|line| line.contains('|'));
             for (i, line) in preserve_lines.iter().enumerate() {
                 if i == 0 {
                     self.output.push_str(&" ".repeat(total_indent));
@@ -1537,12 +1581,24 @@ impl Formatter {
                 {
                     self.output.push('\\');
                 }
-                self.output
-                    .push_str(if matches!(wrap_mode, WrapMode::Preserve) {
-                        line
-                    } else {
-                        trim_prose_indent(node, line)
-                    });
+                if guard_pipe_separator
+                    && i == 1
+                    && try_parse_pipe_separator(line).is_some()
+                    && let Some(delimiter) = line.find(['|', '+'])
+                {
+                    // Reindenting a lazy separator can turn this prose
+                    // into a pipe table while preserving its line breaks.
+                    self.output.push_str(&line[..delimiter]);
+                    self.output.push('\\');
+                    self.output.push_str(&line[delimiter..]);
+                } else {
+                    self.output
+                        .push_str(if matches!(wrap_mode, WrapMode::Preserve) {
+                            line
+                        } else {
+                            trim_prose_indent(node, line)
+                        });
+                }
                 if !has_only_empty_nested_list {
                     self.output.push('\n');
                 }

@@ -1976,3 +1976,153 @@ fn list_item_formatting_preserves_tabbed_code_and_quoted_html() {
         assert_eq!(format(&output, Some(config), None), output, "{input:?}");
     }
 }
+
+#[test]
+fn commonmark_formatting_preserves_tabbed_container_payloads() {
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        for (input, expected) in [
+            (
+                "  - >\t# Heading\n    >\t<!-- note -->\n",
+                "- > # Heading\n  >   <!-- note -->\n",
+            ),
+            (
+                "  - >\t<pre>\n    >\tinside\n    >\t</pre>\n",
+                "- >   <pre>\n  >   inside\n  >   </pre>\n",
+            ),
+            (
+                "- -\n      ```python\n    \tprint(1)\n        print(2)\n      ```\n",
+                "- - \n    ```python\n      print(1)\n      print(2)\n    ```\n",
+            ),
+            (
+                "> -\t<pre>\n>\tx\n>\t</pre>\n",
+                "> - <pre>\n>   x\n>   </pre>\n",
+            ),
+            (
+                "> -\n>   A title\n>   =======\n>   <pre>\n>   x\n>   </pre>\n",
+                "> - # A title\n>\n>   <pre>\n>   x\n>   </pre>\n",
+            ),
+        ] {
+            let output = format(input, Some(config.clone()), None);
+            assert_eq!(output, expected, "{input:?}");
+            assert_eq!(
+                format(&output, Some(config.clone()), None),
+                output,
+                "{input:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pandoc_bare_item_heading_shaped_prose_stays_literal_in_each_wrap_mode() {
+    use panache::config::WrapMode;
+
+    let input = "-\n  # First\n  ---\n";
+    for wrap in [
+        WrapMode::Reflow,
+        WrapMode::Preserve,
+        WrapMode::Sentence,
+        WrapMode::Semantic,
+    ] {
+        let config = Config {
+            wrap: Some(wrap),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, input);
+        assert_eq!(format(&output, Some(config), None), output);
+    }
+}
+
+#[test]
+fn pandoc_preserve_wrap_keeps_underindented_pipe_separator_as_prose() {
+    let input = "123. A | B\n    --|--\n    x|y\n";
+    let config = Config {
+        wrap: Some(panache::config::WrapMode::Preserve),
+        ..Config::default()
+    };
+    let output = format(input, Some(config.clone()), None);
+    assert_eq!(output, "123. A | B\n     --\\|--\n     x|y\n");
+    assert_eq!(format(&output, Some(config), None), output);
+}
+
+#[test]
+fn formatting_preserves_reviewed_container_blocks() {
+    use panache::config::HorizontalRuleStyle;
+
+    for (flavor, input, expected) in [
+        (
+            Flavor::VitePress,
+            "> > [!TIP]\n>\t> ~~~\n> > body\n>\t> ~~~\n",
+            "> > [!TIP]\n> > ```\n> > body\n> > ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "> [a]: /one\n[b]: /two\n\n[b]\n",
+            "> [a]: /one\n> [b]: /two\n\n[b]\n",
+        ),
+        (Flavor::CommonMark, "-[x] done\n", "-\\[x\\] done\n"),
+        (
+            Flavor::Pandoc,
+            "> ```\n> x\n> ```\n---\n",
+            "> ```\n> x\n> ```\n> ---\n",
+        ),
+        (
+            Flavor::Pandoc,
+            ">> # Heading\n- Item\n",
+            "> > # Heading\n> >\n> > - Item\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > Text\n# Heading\n",
+            "- > Text # Heading\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "Term\n:   > Text\n# Heading\n",
+            "Term\n\n:   > Text # Heading\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "[^n]: Title\n    ==\n- Item\n\nSee.[^n]\n",
+            "[^n]:\n    # Title\n\n    - Item\n\nSee.[^n]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> A | B\n> --|--\n> x | y\n> : Caption\n# Next\n",
+            "> | A   | B   |\n> | --- | --- |\n> | x   | y   |\n>\n> : Caption # Next\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "123. A | B\n    --|--\n    x|y\n",
+            "123. A \\| B --\\|-- x\\|y\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> ***\n<div>\nText\n</div>\n",
+            "> ---\n> <div>\n> Text\n> </div>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- <div>\n    A paragraph.\n    </div>\n",
+            "- <div>\n    A paragraph.\n    </div>\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            horizontal_rule_style: HorizontalRuleStyle::Compact,
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}

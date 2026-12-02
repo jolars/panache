@@ -419,8 +419,8 @@ fn commonmark_tabbed_fence_indent(node: &SyntaxNode, indent: &str) -> Option<(us
     None
 }
 
-// A tab can span both the optional quote padding and the code's own indent.
-fn strip_quoted_code_indent(
+// A tab can span both the container padding and the code's own indent.
+fn strip_code_indent_from(
     text: &str,
     mut column: usize,
     mut budget: usize,
@@ -624,7 +624,7 @@ fn extract_code_block_parts(
                                                 } else {
                                                     0
                                                 };
-                                            let (spaces, tail) = strip_quoted_code_indent(
+                                            let (spaces, tail) = strip_code_indent_from(
                                                 text,
                                                 column,
                                                 base_indent_cols,
@@ -637,7 +637,23 @@ fn extract_code_block_parts(
                                                 &line_indent,
                                                 base_indent_cols,
                                             );
-                                            if kept.is_empty() && budget > 0 {
+                                            if kept.is_empty()
+                                                && budget > 0
+                                                && commonmark
+                                                && has_fence
+                                                && !vitepress
+                                                && text.trim_start_matches(' ').starts_with('\t')
+                                            {
+                                                let (spaces, tail) = strip_code_indent_from(
+                                                    text,
+                                                    source_column(&t),
+                                                    budget,
+                                                    false,
+                                                );
+                                                line_content
+                                                    .extend(std::iter::repeat_n(' ', spaces));
+                                                text = tail;
+                                            } else if kept.is_empty() && budget > 0 {
                                                 text = strip_leading_spaces_budget(text, budget);
                                             }
                                             line_content.push_str(kept);

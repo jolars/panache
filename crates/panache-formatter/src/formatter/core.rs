@@ -570,7 +570,22 @@ impl Formatter {
     }
 
     fn marker_content_offset(&self, container: &SyntaxNode, marker: SyntaxKind) -> usize {
-        let mut col = 0usize;
+        // A tab in a quoted CommonMark list uses the source line's tab stops.
+        // The returned offset is relative to the beginning of the item.
+        let start = if marker == SyntaxKind::LIST_MARKER
+            && self.config.dialect() == panache_parser::Dialect::CommonMark
+            && container
+                .ancestors()
+                .any(|node| node.kind() == SyntaxKind::BLOCK_QUOTE)
+        {
+            container
+                .first_token()
+                .as_ref()
+                .map_or(0, crate::syntax::source_column)
+        } else {
+            0
+        };
+        let mut col = start;
         let mut saw_marker = false;
         let mut marker_end_col = 0usize;
         for el in container.children_with_tokens() {
@@ -592,16 +607,16 @@ impl Formatter {
                     // padding even when their source padding differs.
                     if marker == SyntaxKind::LIST_MARKER
                         && self.config.dialect() == panache_parser::Dialect::CommonMark
-                        && first_token.is_some_and(|t| t.kind() == SyntaxKind::NEWLINE)
+                        && first_token.is_some_and(|t| t.text().starts_with(['\r', '\n']))
                     {
-                        return marker_end_col + 1;
+                        return marker_end_col + 1 - start;
                     }
-                    return col;
+                    return col - start;
                 }
                 _ => {}
             }
         }
-        col
+        col - start
     }
 
     pub(super) fn advance_col(start: usize, s: &str) -> usize {

@@ -6251,3 +6251,196 @@ fn commonmark_quote_padding_tabs_are_html_prefixes() {
     assert_eq!(html[0].text(), "<div>\n");
     assert_eq!(html[1].text(), "</div>\n");
 }
+
+#[test]
+fn vitepress_alert_preserves_fence_markers_after_a_tabbed_quote_prefix() {
+    let options = ParserOptions::for_flavor(Flavor::VitePress);
+    for (input, marker_count) in [
+        ("> > [!TIP]\n>\t> ~~~\n> > body\n", 1),
+        ("> > [!TIP]\n>\t> ~~~\n> > body\n> > ~~~\n", 2),
+        ("> > [!TIP]\n>\t> ~~~\n> > body\n>\t> ~~~\n", 2),
+    ] {
+        let tree = check(input, &options);
+        let code = tree
+            .descendants()
+            .find(|node| node.kind() == K::CODE_BLOCK)
+            .unwrap();
+        assert_eq!(code.parent().unwrap().kind(), K::ALERT);
+        let markers = code
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == K::CODE_FENCE_MARKER)
+            .collect::<Vec<_>>();
+        assert_eq!(markers.len(), marker_count);
+        assert!(markers.iter().all(|marker| marker.text() == "~~~"));
+    }
+}
+
+#[test]
+fn commonmark_references_can_continue_across_lazy_quote_lines() {
+    for input in [
+        "> [a]: /one\n[b]: /two\n\n[b]\n",
+        "> [a]: /one\n[b]:\n/two\n\n[b]\n",
+    ] {
+        let tree = check(input, &ParserOptions::for_flavor(Flavor::CommonMark));
+        let quote = tree.first_child().unwrap();
+        assert_eq!(
+            quote
+                .children()
+                .filter(|node| node.kind() == K::REFERENCE_DEFINITION)
+                .count(),
+            2
+        );
+        assert_eq!(paragraph_links(&tree), ["[b]"]);
+    }
+}
+
+#[test]
+fn commonmark_checkboxes_require_whitespace_after_the_list_marker() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("-[x] done\n\n> -[x] done\n\n- first\n-[x] done\n", &options);
+    assert_eq!(
+        tree.descendants()
+            .filter(|node| node.kind() == K::LIST_ITEM)
+            .count(),
+        1
+    );
+    assert!(
+        !tree
+            .descendants()
+            .any(|node| node.kind() == K::TASK_CHECKBOX)
+    );
+}
+
+#[test]
+fn pandoc_unmarked_rules_follow_completed_blocks_inside_containers() {
+    for (input, owner) in [
+        ("> ```\n> x\n> ```\n---\n", K::BLOCK_QUOTE),
+        ("- ```\n  x\n  ```\n---\n", K::LIST_ITEM),
+        ("> Title\n> ==\n---\n", K::BLOCK_QUOTE),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        let rule = tree
+            .descendants()
+            .find(|node| node.kind() == K::HORIZONTAL_RULE)
+            .unwrap();
+        assert_eq!(rule.parent().unwrap().kind(), owner, "{input:?}");
+    }
+}
+
+#[test]
+fn pandoc_blocks_after_a_heading_stay_in_the_innermost_quote() {
+    for (input, kind) in [
+        (">> # Heading\n- Item\n", K::LIST),
+        (">> # Heading\n# Next\n", K::HEADING),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        let quote = tree
+            .descendants()
+            .filter(|node| node.kind() == K::BLOCK_QUOTE)
+            .last()
+            .unwrap();
+        assert_eq!(quote.last_child().unwrap().kind(), kind);
+        if kind == K::HEADING {
+            assert_eq!(
+                quote.children().filter(|node| node.kind() == kind).count(),
+                2
+            );
+        }
+    }
+}
+
+#[test]
+fn pandoc_heading_shaped_prose_stays_in_a_quote_inside_a_list_or_definition() {
+    for input in ["- > Text\n# Heading\n", "Term\n:   > Text\n# Heading\n"] {
+        let tree = check(input, &ParserOptions::default());
+        let quote = tree
+            .descendants()
+            .find(|node| node.kind() == K::BLOCK_QUOTE)
+            .unwrap();
+        assert_eq!(quote.last_child().unwrap().text(), "Text\n# Heading\n");
+    }
+}
+
+#[test]
+fn pandoc_unindented_lists_follow_completed_blocks_inside_footnotes() {
+    for input in [
+        "See.[^n]\n\n[^n]: Title\n    ==\n- Item\n",
+        "See.[^n]\n\n[^n]: A | B\n    --|--\n    a|b\n- Item\n",
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        let list = tree
+            .descendants()
+            .find(|node| node.kind() == K::LIST)
+            .unwrap();
+        assert_eq!(list.parent().unwrap().kind(), K::FOOTNOTE_DEFINITION);
+    }
+}
+
+#[test]
+fn pandoc_quoted_pipe_table_caption_accepts_lazy_continuations() {
+    let tree = check(
+        "> A | B\n> --|--\n> a|b\n> : Caption\n# Next\n",
+        &ParserOptions::default(),
+    );
+    let caption = tree
+        .descendants()
+        .find(|node| node.kind() == K::TABLE_CAPTION)
+        .unwrap();
+    assert!(caption.text().to_string().contains("# Next"));
+    assert!(!tree.descendants().any(|node| node.kind() == K::HEADING));
+}
+
+#[test]
+fn pandoc_pipe_separator_indent_must_be_consumed_by_the_list_or_below_four() {
+    for (input, has_table) in [
+        ("123. A | B\n   --|--\n   x|y\n", true),
+        ("123. A | B\n    --|--\n    x|y\n", false),
+        ("123. A | B\n     --|--\n     x|y\n", true),
+        ("- | A |\n| --- |\n| B |\n", true),
+        ("-   | A |\n  | --- |\n  | B |\n", true),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        assert_eq!(
+            tree.descendants().any(|node| node.kind() == K::PIPE_TABLE),
+            has_table
+        );
+    }
+}
+
+#[test]
+fn pandoc_indented_heading_markers_after_bare_item_stay_in_prose() {
+    let tree = check("-\n  # First\n  ---\n", &ParserOptions::default());
+    let item = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST_ITEM)
+        .unwrap();
+    assert_eq!(item.last_child().unwrap().kind(), K::PLAIN);
+    assert_eq!(item.last_child().unwrap().text(), "\n  # First\n  ---\n");
+}
+
+#[test]
+fn pandoc_lazy_native_div_stays_in_quote_after_horizontal_rule() {
+    let tree = check("> ***\n<div>\nText\n</div>\n", &ParserOptions::default());
+    let div = tree
+        .descendants()
+        .find(|node| node.kind() == K::HTML_BLOCK_DIV)
+        .unwrap();
+    assert_eq!(div.parent().unwrap().kind(), K::BLOCK_QUOTE);
+}
+
+#[test]
+fn pandoc_lifted_div_plain_paragraph_depends_on_closer_indentation_and_adjacency() {
+    for (input, kind) in [
+        ("- <div>\n    A paragraph.\n    </div>\n", K::PLAIN),
+        ("- <div>\n    A paragraph.\n\n    </div>\n", K::PARAGRAPH),
+        ("- <div>\n    A paragraph.\n  </div>\n", K::PARAGRAPH),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        let div = tree
+            .descendants()
+            .find(|node| node.kind() == K::HTML_BLOCK_DIV)
+            .unwrap();
+        assert_eq!(div.children().nth(1).unwrap().kind(), kind);
+    }
+}

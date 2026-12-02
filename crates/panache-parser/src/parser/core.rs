@@ -384,6 +384,13 @@ fn plan<'a>(
         };
 
         if html_closer_line == Some(pos) {
+            // A closer indented relative to the list item's content terminates
+            // adjacent prose as Plain, just like an inline closing tag.
+            if indent > 0
+                && let Some(Block::Paragraph(_, kind)) = blocks.last_mut()
+            {
+                *kind = K::PLAIN;
+            }
             blocks.push(Block::HtmlClose(pos));
             break;
         }
