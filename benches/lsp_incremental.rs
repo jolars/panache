@@ -911,6 +911,8 @@ fn synthetic_cases(default_iterations: usize) -> Vec<BenchCase> {
 
     let closed_divs = "<div class=\"note\">\n\nExample note.\n\n</div>\n\n".repeat(1000);
     let after_closed_divs = closed_divs.lines().count() as u32;
+    let multiline_divs = "<div\n class=\"note\">\n\nExample note.\n\n</div>\n\n".repeat(1000);
+    let after_multiline_divs = multiline_divs.lines().count() as u32;
 
     vec![
         // One word inside one prose token: the token tier's home shape, and
@@ -937,6 +939,13 @@ fn synthetic_cases(default_iterations: usize) -> Vec<BenchCase> {
             steps: vec![vec![insert_change(after_closed_divs, 11, "n")]],
             iterations: default_iterations,
             expect: Expect::reuses().strategy("token").max_edit_median_us(90.0),
+        },
+        BenchCase {
+            id: "token_after_many_multiline_html_tags".to_owned(),
+            input: format!("{multiline_divs}Last body text.\n"),
+            steps: vec![vec![insert_change(after_multiline_divs, 11, "n")]],
+            iterations: default_iterations,
+            expect: Expect::reuses().strategy("token").max_edit_median_us(110.0),
         },
         BenchCase {
             id: "multi_change_small_4".to_owned(),

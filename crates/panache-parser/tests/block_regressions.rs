@@ -5716,12 +5716,25 @@ fn commonmark_quoted_reference_can_take_a_lazy_title() {
     use panache_parser::syntax::{AstNode, ReferenceDefinition};
 
     let options = ParserOptions::for_flavor(Flavor::CommonMark);
-    let tree = check("> [x]: /u\n(title)\n\n[x]\n", &options);
+    for (input, title) in [
+        ("> [x]: /u\n(title)\n\n[x]\n", "title"),
+        ("> [x]: /u\n\"first\nsecond\"\n\n[x]\n", "first\nsecond"),
+        ("> [x]: /u\n> \"first\nsecond\"\n\n[x]\n", "first\nsecond"),
+    ] {
+        let tree = check(input, &options);
+        let reference = tree
+            .descendants()
+            .find_map(ReferenceDefinition::cast)
+            .unwrap_or_else(|| panic!("missing reference definition in {input:?}"));
+        assert_eq!(reference.title().as_deref(), Some(title));
+    }
+    let tree = check("> [x]: /u\n\"first\n# Heading\"\n\n[x]\n", &options);
     let reference = tree
         .descendants()
         .find_map(ReferenceDefinition::cast)
         .unwrap();
-    assert_eq!(reference.title().as_deref(), Some("title"));
+    assert!(reference.title().is_none());
+    assert!(tree.children().any(|node| node.kind() == K::HEADING));
 }
 
 #[test]
@@ -5765,4 +5778,154 @@ fn pandoc_bare_bullet_keeps_an_unindented_pipe_table() {
         .find(|node| node.kind() == K::PIPE_TABLE)
         .unwrap();
     assert_eq!(table.parent().unwrap().kind(), K::LIST_ITEM);
+}
+
+#[test]
+fn region_reparse_preserves_pandoc_setext_after_leading_blank() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let input = format!("\n> Quote\n---\n\n{}", "Filler.\n\n".repeat(16));
+    let tree = check(&input, &options);
+    let edit = Edit {
+        range: 3..8,
+        insert: "Heading".into(),
+    };
+    let updated = edit.apply(&input);
+    let result = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options).unwrap();
+    assert_eq!(result.strategy, ReparseStrategy::Region);
+    let full = check(&updated, &options);
+    assert_eq!(result.green, full.green().to_owned());
+    assert_eq!(full.children().nth(1).unwrap().kind(), K::HEADING);
+}
+
+#[test]
+fn gfm_bare_bullet_keeps_an_indented_pipe_table() {
+    let tree = check(
+        "-\n  a | b\n  ---|---\n  c | d\n",
+        &ParserOptions::for_flavor(Flavor::Gfm),
+    );
+    let table = tree
+        .descendants()
+        .find(|node| node.kind() == K::PIPE_TABLE)
+        .unwrap();
+    assert_eq!(table.parent().unwrap().kind(), K::LIST_ITEM);
+}
+
+#[test]
+fn pandoc_unmarked_fence_stays_in_quote_after_bare_item() {
+    let tree = check("> -\n```\n> x\n> ```\n", &ParserOptions::default());
+    let quote = tree.first_child().unwrap();
+    assert_eq!(quote.kind(), K::BLOCK_QUOTE);
+    assert_eq!(
+        quote.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::LIST, K::CODE_BLOCK]
+    );
+}
+
+#[test]
+fn pandoc_quoted_list_caption_ends_with_the_quote() {
+    let options = ParserOptions::default();
+    for (input, parent) in [
+        ("> - Table: Caption\n\n  ---\n  X\n  ---\n", K::DOCUMENT),
+        (
+            "> - Table: Caption\n>\n>   ---\n>   X\n>   ---\n",
+            K::LIST_ITEM,
+        ),
+    ] {
+        let tree = check(input, &options);
+        let table = tree
+            .descendants()
+            .find(|node| node.kind() == K::SIMPLE_TABLE)
+            .unwrap();
+        assert_eq!(table.parent().unwrap().kind(), parent);
+    }
+}
+
+#[test]
+fn commonmark_blank_keeps_a_tabbed_quote_in_the_inner_item() {
+    let tree = check(
+        "- - first\n\n\t> text\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    let quote = tree
+        .descendants()
+        .find(|node| node.kind() == K::BLOCK_QUOTE)
+        .unwrap();
+    assert_eq!(
+        quote
+            .ancestors()
+            .filter(|node| node.kind() == K::LIST_ITEM)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn pandoc_nested_list_tab_supplies_indentation_only_once() {
+    let tree = check("- - # A\n\tB\n", &ParserOptions::default());
+    let item = tree
+        .descendants()
+        .filter(|node| node.kind() == K::LIST_ITEM)
+        .last()
+        .unwrap();
+    assert_eq!(
+        item.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::HEADING, K::PLAIN]
+    );
+}
+
+#[test]
+fn pandoc_nested_bare_bullets_keep_dedented_prose() {
+    for input in ["- Outer\n\n  -\nText\n", "- -\nText\n"] {
+        let tree = check(input, &ParserOptions::default());
+        let paragraph = tree
+            .descendants()
+            .find(|node| node.kind() == K::PLAIN && node.text().to_string().contains("Text"))
+            .unwrap();
+        assert_eq!(
+            paragraph
+                .ancestors()
+                .filter(|node| node.kind() == K::LIST_ITEM)
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn pandoc_definition_body_list_keeps_lazy_pipe_rows() {
+    let tree = check(
+        "Term\n\n:   - A | B\n    --|--\n    a | b\n",
+        &ParserOptions::default(),
+    );
+    let table = tree
+        .descendants()
+        .find(|node| node.kind() == K::PIPE_TABLE)
+        .unwrap();
+    assert_eq!(table.parent().unwrap().kind(), K::LIST_ITEM);
+    assert!(table.ancestors().any(|node| node.kind() == K::DEFINITION));
+    assert!(table.text().to_string().contains("a | b"));
+}
+
+#[test]
+fn pandoc_list_div_keeps_the_existing_quote_on_a_lazy_line() {
+    let tree = check("- ::: {.a}\n  > A\n> B\n  :::\n", &ParserOptions::default());
+    let div = tree
+        .descendants()
+        .find(|node| node.kind() == K::FENCED_DIV)
+        .unwrap();
+    let quote = div
+        .children()
+        .find(|node| node.kind() == K::BLOCK_QUOTE)
+        .unwrap();
+    assert!(quote.text().to_string().contains("> B"));
+    assert!(div.children().any(|node| node.kind() == K::DIV_FENCE_CLOSE));
+}
+
+#[test]
+fn pandoc_bare_bullet_keeps_an_unfinished_html_tag_as_prose() {
+    let input = "-\n<div id=\"x\"\n";
+    let tree = check(input, &ParserOptions::default());
+    let list = tree.first_child().unwrap();
+    assert_eq!(list.kind(), K::LIST);
+    assert_eq!(list.text(), input);
 }

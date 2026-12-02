@@ -433,25 +433,32 @@ fn changes_pandoc_html_pairing(
 fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
     use super::blocks::blockquotes::count_blockquote_markers;
     use super::blocks::html_blocks::html_tag_has_unquoted_gt;
-    use memchr::memrchr;
+    use memchr::{memrchr, memrchr2};
 
     // Find a possible unfinished opener before walking the intervening
-    // text. Reuse CST boundaries for multiline tags, and jump over code
-    // even if it contains thousands of apparent openers.
+    // text. Reuse CST boundaries when the nearby tag bytes don't settle
+    // the guard, and jump over code containing apparent openers.
     let mut search_end = prefix.len();
     loop {
         let Some(offset) = memrchr(b'<', &prefix.as_bytes()[..search_end]) else {
             return false;
         };
+        let before_next_tag = &prefix[offset + 1..search_end];
         search_end = offset;
         let tail = &prefix[offset..];
-        // Complete single-line tags need neither tag classification nor a
-        // lookup in the old tree. Most HTML in a long document takes this path.
-        let before_next_tag = tail
-            .bytes()
-            .skip(1)
-            .take_while(|byte| !matches!(byte, b'\n' | b'<'));
-        if html_tag_has_unquoted_gt(before_next_tag) {
+        let mut lines = before_next_tag.split_inclusive('\n');
+        let first = lines.next().unwrap_or_default();
+        let continuations = lines.take_while(|line| {
+            let content = line.trim_start_matches([' ', '\t']);
+            !content.starts_with(['\r', '\n'])
+                && (!content.starts_with('>')
+                    || memrchr2(b'\n', b'>', &prefix.as_bytes()[..offset])
+                        .is_none_or(|i| prefix.as_bytes()[i] == b'\n'))
+        });
+        // A nearby unquoted terminator settles the guard without a CST
+        // lookup. When the opener followed a quote marker, leave any
+        // subsequent marker for the prefix-aware scan.
+        if html_tag_has_unquoted_gt(first.bytes().chain(continuations.flat_map(str::bytes))) {
             continue;
         }
         if !pandoc_html_block_tag_at(tail) {
@@ -2118,13 +2125,15 @@ fn reparse_region(
         return None;
     }
 
-    // TOML front matter can follow blank lines or a BOM. Include that prefix
-    // so the fragment retains the document origin needed to recognize it.
-    if config.extensions.toml_metadata_block
-        && region.start > 0
-        && input[..region.start]
-            .lines()
-            .all(|line| line.trim_start_matches('\u{feff}').trim().is_empty())
+    // The first nonblank region can depend on the document's leading blanks.
+    // In Pandoc, they allow a Setext heading that starts with a quote marker.
+    // TOML front matter can also follow a BOM.
+    if region.start > 0
+        && ((config.dialect == Dialect::Pandoc && region.prev.is_none())
+            || (config.extensions.toml_metadata_block
+                && input[..region.start]
+                    .lines()
+                    .all(|line| line.trim_start_matches('\u{feff}').trim().is_empty())))
     {
         region.start = 0;
         region.prev = None;
@@ -2227,6 +2236,23 @@ fn children_covering(
 mod tests {
     use super::*;
     use crate::parser::{SyntaxErrorSource, parse, parse_with_errors};
+
+    #[test]
+    fn pandoc_multiline_html_guard_requires_an_unquoted_tag_end() {
+        let options = ParserOptions::default();
+        for prefix in ["<div\n id=\"Attr >\n\n", "> <div\n> id=attr\n> more\n"] {
+            let tree = super::super::Parser::new(prefix, &options).parse();
+            assert!(pandoc_html_open_tag_before(&tree, prefix), "{prefix:?}");
+        }
+
+        for prefix in [
+            "<div\n id=\"Attr >\"\n class=\"note\">\n\n</div>\n\n",
+            "<div\n id=\"Attr >\"\n>\n\n</div>\n\n",
+        ] {
+            let tree = super::super::Parser::new(prefix, &options).parse();
+            assert!(!pandoc_html_open_tag_before(&tree, prefix), "{prefix:?}");
+        }
+    }
 
     fn edit(range: Range<usize>, insert: &str) -> Edit {
         Edit {

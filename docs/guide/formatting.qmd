@@ -224,6 +224,9 @@ In CommonMark, you can put a list marker on a line of its own. Once that item
 contains a block of content, later blocks stay in the item if they have the
 indentation that item requires, even after a blank line.
 
+A bare GFM list marker can introduce an indented pipe table. Panache places the
+table header after the marker and aligns the remaining rows beneath it.
+
 In CommonMark and GitHub-Flavored Markdown (GFM), a nested ordered list can
 start at any number if it immediately follows a heading or horizontal rule. If
 it follows paragraph text, it must start at `1` or have a blank line before it.

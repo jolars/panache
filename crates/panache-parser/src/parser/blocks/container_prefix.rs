@@ -1156,7 +1156,7 @@ pub(crate) struct StrippedLines<'a, 'p> {
     /// `line_pos`).
     dispatch: usize,
     dispatch_override: Option<(&'a str, &'a str)>,
-    strict_continuation: bool,
+    required_continuation_ops: Option<usize>,
     run_end: Option<(usize, bool)>,
     html_trailing_probe: bool,
     prefix: &'p ContainerPrefix,
@@ -1173,7 +1173,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
             dispatch: base,
             prefix,
             dispatch_override: None,
-            strict_continuation: false,
+            required_continuation_ops: None,
             run_end: None,
             html_trailing_probe: false,
             hugo_lookahead: None,
@@ -1196,7 +1196,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
             dispatch,
             prefix,
             dispatch_override: None,
-            strict_continuation: false,
+            required_continuation_ops: None,
             run_end: None,
             html_trailing_probe: false,
             hugo_lookahead: None,
@@ -1214,9 +1214,9 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
     }
 
     /// Use the planned body slice and its literal indent on the dispatch line.
-    pub(crate) fn with_dispatch_override(mut self, tail: &'a str, indent: &'a str) -> Self {
-        self.strict_continuation = true;
+    pub(crate) fn with_dispatch_override(self, tail: &'a str, indent: &'a str) -> Self {
         self.with_dispatch_tail(tail, indent)
+            .with_required_continuation_ops(self.prefix.ops().len())
     }
 
     pub(crate) fn with_dispatch_tail(mut self, tail: &'a str, indent: &'a str) -> Self {
@@ -1224,8 +1224,14 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
         self
     }
 
-    pub(crate) fn requires_continuation_prefix(&self) -> bool {
-        self.strict_continuation
+    pub(crate) fn with_required_continuation_ops(mut self, count: usize) -> Self {
+        self.required_continuation_ops = Some(count);
+        self
+    }
+
+    pub(crate) fn required_continuation_ops(&self) -> Option<&[StripOp]> {
+        self.required_continuation_ops
+            .map(|count| &self.prefix.ops()[..count])
     }
 
     /// Bound a scan at a line owned by the enclosing block.

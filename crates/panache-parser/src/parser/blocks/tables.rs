@@ -10,7 +10,9 @@ use crate::parser::inlines::sink::{InjectedMarker, InlineSink, MarkerInjectingSi
 use crate::parser::utils::attributes::{
     emit_attribute_node, try_parse_trailing_attributes_with_pos,
 };
-use crate::parser::utils::helpers::{emit_line_tokens, emit_separator_tokens, strip_newline};
+use crate::parser::utils::helpers::{
+    emit_line_tokens, emit_separator_tokens, is_blank_line, strip_newline,
+};
 use crate::parser::utils::inline_emission;
 
 use super::container_prefix::{
@@ -110,13 +112,16 @@ impl<'a, 'p> LineView for StrippedLines<'a, 'p> {
     }
     fn ends_container_lines(&self, i: usize) -> bool {
         let prefix = self.prefix();
+        let raw = self.raw()[i];
         (i > self.dispatch_pos()
-            && self.requires_continuation_prefix()
-            && ContainerPrefix::strip_required_ops(self.raw()[i], prefix.ops()).is_none())
+            && ((prefix.bq_depth() > 0 && is_blank_line(raw))
+                || self
+                    .required_continuation_ops()
+                    .is_some_and(|ops| ContainerPrefix::strip_required_ops(raw, ops).is_none())))
             || div_closer_at(self, i)
-            || note_marker_ends_lines(prefix, self.raw()[i])
-            || prefix.list_start_ends_line(self.raw()[i])
-            || html_closer_ends_lines(prefix, self.raw()[i])
+            || note_marker_ends_lines(prefix, raw)
+            || prefix.list_start_ends_line(raw)
+            || html_closer_ends_lines(prefix, raw)
             || self.run_end_at(i).is_some()
     }
     fn run_end_supplies_blank(&self, i: usize) -> bool {
@@ -526,7 +531,13 @@ pub(crate) fn is_caption_followed_by_table(
     }
 
     if pos < lines.line_count() && lines.line(pos).trim().is_empty() {
+        if lines.ends_container_lines(pos) {
+            return false;
+        }
         pos += 1;
+        if pos < lines.line_count() && !lines.starts_in_frame(pos) {
+            return false;
+        }
     }
 
     if pos < lines.line_count() && !inside_container(pos) {

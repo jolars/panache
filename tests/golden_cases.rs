@@ -1098,6 +1098,18 @@ golden_test_cases!(
     container_quote_bare_list_lazy_indent,
     container_quote_rule_lazy_list,
     container_footnote_rule_lazy_list,
+    gfm_pipe_table_after_bare_item,
+    pandoc_quoted_fence_after_bare_item,
+    pandoc_list_div_lazy_html,
+    pandoc_quoted_list_caption_boundary,
+    commonmark_quoted_multiline_reference_title,
+    commonmark_nested_list_quote_after_tab,
+    pandoc_nested_tab_after_heading,
+    pandoc_nested_bare_item_lazy_prose,
+    pandoc_definition_nested_lazy_pipe_table,
+    pandoc_list_div_lazy_quote,
+    pandoc_footnote_quoted_definition_list,
+    pandoc_bare_item_unclosed_html,
 );
 
 #[test]

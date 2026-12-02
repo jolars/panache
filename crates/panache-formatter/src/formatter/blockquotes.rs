@@ -429,7 +429,7 @@ impl Formatter {
                     }
                 }
                 SyntaxKind::DEFINITION_LIST => {
-                    let def_output = self.render_to_buffer(child, indent, 0);
+                    let def_output = self.render_to_buffer(child, 0, content_prefix.len());
 
                     self.append_blockquote_prefixed_block(
                         &def_output,

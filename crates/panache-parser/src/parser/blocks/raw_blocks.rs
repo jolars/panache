@@ -259,7 +259,7 @@ pub(crate) fn emit_raw_tex_block(
                 builder.token(SyntaxKind::LINE_PREFIX.into(), indent);
             }
             text
-        } else if window.requires_continuation_prefix() {
+        } else if window.required_continuation_ops().is_some() {
             window.emit_prefix_at(builder, pos)
         } else {
             let tail = window.prefix().strip_available_quote_prefix(line);

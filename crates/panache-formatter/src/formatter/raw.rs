@@ -30,8 +30,8 @@ impl Formatter {
     /// column (normalizing `-   ` to `- `, say), `reindent = Some((from, to))`
     /// swaps the source column `from` for the formatted column `to` on body
     /// lines. The first line skips this adjustment when it follows the list
-    /// marker, whose indentation has already been emitted. Lines that don't
-    /// reach `from`, and ignored regions, keep the source text.
+    /// marker, whose indentation has already been emitted. A Pandoc HTML div
+    /// inside a fenced div can have lazy lines with less than `from` columns.
     pub(super) fn format_html_block_reindented(
         &mut self,
         node: &SyntaxNode,
@@ -177,8 +177,14 @@ impl Formatter {
             } else {
                 from
             };
-            let moved = reindent_lines(&text, from, to, starts_on_marker_line);
-            if let Some(moved) = moved {
+            let allow_outdent = nested_div_reindent
+                && self.config.dialect() == panache_parser::Dialect::Pandoc
+                && node
+                    .parent()
+                    .is_some_and(|parent| parent.kind() == SyntaxKind::FENCED_DIV);
+            if let Some(moved) =
+                reindent_container_lines(&text, from, to, starts_on_marker_line, allow_outdent)
+            {
                 text = moved;
             } else if !node
                 .ancestors()
@@ -257,6 +263,16 @@ pub(super) fn reindent_lines(
     to: usize,
     skip_first_line: bool,
 ) -> Option<String> {
+    reindent_container_lines(text, from, to, skip_first_line, false)
+}
+
+fn reindent_container_lines(
+    text: &str,
+    from: usize,
+    to: usize,
+    skip_first_line: bool,
+    allow_outdent: bool,
+) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     for (i, line) in text.split_inclusive('\n').enumerate() {
         if i == 0 && skip_first_line {
@@ -283,7 +299,13 @@ pub(super) fn reindent_lines(
             bytes += 1;
         }
         if col < from {
-            return None;
+            if !allow_outdent {
+                return None;
+            }
+            // Pandoc retains a short line's leading space in the HTML body.
+            out.push_str(&" ".repeat(to));
+            out.push_str(line);
+            continue;
         }
         out.push_str(&" ".repeat(to + col - from));
         out.push_str(&body[bytes..]);

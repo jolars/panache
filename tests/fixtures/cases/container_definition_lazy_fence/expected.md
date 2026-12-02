@@ -1,7 +1,6 @@
 Term
 
 :   definition
-
     ```
     x
     ```
