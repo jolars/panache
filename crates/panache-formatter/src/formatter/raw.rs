@@ -12,19 +12,13 @@ use super::math;
 impl Formatter {
     pub(super) fn html_starts_on_marker_line(&self, node: &SyntaxNode) -> bool {
         let mut previous = node.first_token().and_then(|token| token.prev_token());
-        if self.config.dialect() == panache_parser::Dialect::CommonMark
-            || node
-                .parent()
-                .is_some_and(|parent| parent.kind() == SyntaxKind::FENCED_DIV)
+        // A continuation can have prefix tokens immediately before the
+        // opener. The preceding newline still starts a new line.
+        while let Some(prefix) = previous
+            .as_ref()
+            .filter(|token| token.kind() == SyntaxKind::LINE_PREFIX)
         {
-            // A continuation can have quote-prefix tokens immediately before
-            // the HTML opener. The preceding newline still starts a new line.
-            while let Some(prefix) = previous
-                .as_ref()
-                .filter(|token| token.kind() == SyntaxKind::LINE_PREFIX)
-            {
-                previous = prefix.prev_token();
-            }
+            previous = prefix.prev_token();
         }
         previous.is_some_and(|token| !token.text().ends_with('\n'))
     }
@@ -116,7 +110,39 @@ impl Formatter {
         if let Some((from, to)) = reindent
             && !self.directive_tracker.is_formatting_ignored()
         {
-            if let Some(moved) = reindent_lines(&text, from, to, starts_on_marker_line) {
+            // The paragraph can own a lazy raw HTML opener's indentation.
+            let from = if node.kind() == SyntaxKind::HTML_BLOCK_RAW
+                && !starts_on_marker_line
+                && node
+                    .parent()
+                    .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
+                && !node
+                    .ancestors()
+                    .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE)
+            {
+                if let Some(prefix) = node
+                    .first_token()
+                    .and_then(|token| token.prev_token())
+                    .filter(|token| {
+                        token.kind() == SyntaxKind::LINE_PREFIX
+                            && token
+                                .text()
+                                .bytes()
+                                .all(|byte| matches!(byte, b' ' | b'\t'))
+                            && token.parent() == node.prev_sibling()
+                    })
+                {
+                    text.insert_str(0, prefix.text());
+                }
+                let indent = text
+                    .split_once(|c| !matches!(c, ' ' | '\t'))
+                    .map_or("", |(indent, _)| indent);
+                Self::advance_col(0, indent)
+            } else {
+                from
+            };
+            let moved = reindent_lines(&text, from, to, starts_on_marker_line);
+            if let Some(moved) = moved {
                 text = moved;
             } else if !node
                 .ancestors()

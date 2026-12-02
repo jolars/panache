@@ -5284,3 +5284,106 @@ fn quoted_multiline_reference_title_excludes_container_prefixes() {
     assert_eq!(reference.title().as_deref(), Some("a\nb"));
     assert!(panache_parser::to_pandoc_ast(&tree).contains(r#""a b""#));
 }
+
+#[test]
+fn pandoc_container_boundaries_preserve_block_ownership() {
+    for (input, kind, parent, text) in [
+        ("- ```\n  x\n  ```\ntail\n", K::PLAIN, K::LIST_ITEM, "tail"),
+        ("- > - foo\n  - bar\n", K::LIST, K::LIST_ITEM, "bar"),
+        (
+            "-\nA | B\n--|--\na | b\n",
+            K::PIPE_TABLE,
+            K::LIST_ITEM,
+            "a | b",
+        ),
+        ("> [r]: /x\n> ===\n", K::HEADING, K::BLOCK_QUOTE, "[r]"),
+        (
+            "- > [r]: /x\ncontinued\n",
+            K::PARAGRAPH,
+            K::BLOCK_QUOTE,
+            "continued",
+        ),
+        ("> * * *\n    Hi\n", K::PARAGRAPH, K::BLOCK_QUOTE, "Hi"),
+        (
+            "> Quote\nTerm\n: definition\n",
+            K::PARAGRAPH,
+            K::BLOCK_QUOTE,
+            "definition",
+        ),
+        ("- <style>\n\n  foo\n", K::PLAIN, K::LIST_ITEM, "foo"),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        assert!(
+            tree.descendants().skip(1).any(|node| {
+                node.kind() == kind
+                    && node.parent().is_some_and(|node| node.kind() == parent)
+                    && node.text().to_string().contains(text)
+            }),
+            "{input:?}\n{tree:#?}"
+        );
+    }
+}
+
+#[test]
+fn pandoc_container_prose_does_not_promote_block_markers() {
+    for (input, kind, expected) in [
+        (
+            "Note[^n]\n\n[^n]: footnote\n~~~text\nx\n~~~\n",
+            K::CODE_BLOCK,
+            0,
+        ),
+        (">\tTitle\n>\t====\n", K::HEADING, 0),
+        (">\t::: note\n>\tbody\n>\t:::\n", K::FENCED_DIV, 0),
+        ("> - A\n>     ---\n", K::HEADING, 0),
+        ("- - a\n  - b\n\n  \tcode\n  \tmore\n", K::CODE_BLOCK, 0),
+        ("- # A\n   # B\n", K::HEADING, 1),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        assert_eq!(
+            tree.descendants()
+                .filter(|node| node.kind() == kind)
+                .count(),
+            expected,
+            "{input:?}\n{tree:#?}"
+        );
+    }
+}
+
+#[test]
+fn pandoc_definition_owns_its_lazy_closed_fence() {
+    let tree = check(
+        "Term\n: body\n\n  More\n```\ncode\n```\n",
+        &ParserOptions::default(),
+    );
+    let fence = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_BLOCK)
+        .unwrap();
+    assert_eq!(fence.parent().unwrap().kind(), K::DEFINITION);
+}
+
+#[test]
+fn commonmark_container_boundaries_respect_references_and_tab_stops() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("-\n  [r]:\n  /url\n\n[r]\n", &options);
+    assert!(
+        tree.descendants()
+            .any(|node| node.kind() == K::REFERENCE_DEFINITION)
+    );
+    let tree = check(">\t>> quote\n>\t>> next\n", &options);
+    assert_eq!(
+        tree.descendants()
+            .filter(|node| node.kind() == K::BLOCK_QUOTE)
+            .count(),
+        3
+    );
+    let tree = check("- 3. a\n  4. b\n\n  \tcode\n  \tmore\n", &options);
+    let outer_item = tree.first_child().unwrap().first_child().unwrap();
+    assert_eq!(
+        outer_item
+            .children()
+            .map(|node| node.kind())
+            .collect::<Vec<_>>(),
+        [K::LIST, K::BLANK_LINE, K::PLAIN]
+    );
+}

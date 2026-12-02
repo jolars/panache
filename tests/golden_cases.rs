@@ -1397,3 +1397,109 @@ fn reviewed_parser_precedence_formats_idempotently() {
         assert_eq!(format(&output, Some(config), None), output, "{input:?}");
     }
 }
+
+#[test]
+fn reviewed_container_boundary_fixes_format_idempotently() {
+    for (flavor, input, expected) in [
+        (
+            Flavor::Pandoc,
+            "- ```\n  x\n  ```\ntail\n",
+            "- ```\n  x\n  ```\n  tail\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "-\n  [r]:\n  /url\n\n[r]\n",
+            "- [r]:\n  /url\n\n[r]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > - foo\n  - bar\n",
+            "- > - foo\n  - bar\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "Note[^n]\n\n[^n]: footnote\n~~~text\nx\n~~~\n",
+            "Note[^n]\n\n[^n]: footnote ~~~text x ~~~\n",
+        ),
+        (
+            Flavor::Gfm,
+            "[^n]:\n    ```\n    x\n\nOutside.\n",
+            "[^n]:\n    ```\n    x\n    ```\n\nOutside.\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "-\nA | B\n--|--\na | b\n",
+            "- | A   | B   |\n  | --- | --- |\n  | a   | b   |\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- - a\n  - b\n  <pre>\n  raw\n  </pre>\n",
+            "- - a\n  - b\n    <pre>\n    raw\n    </pre>\n",
+        ),
+        (Flavor::Pandoc, "> [r]: /x\n> ===\n", "> # [r]: /x\n"),
+        (Flavor::Pandoc, ">\tTitle\n>\t====\n", "> Title ====\n"),
+        (
+            Flavor::CommonMark,
+            ">\t>> quote\n>\t>> next\n",
+            "> > > quote next\n",
+        ),
+        (
+            Flavor::Gfm,
+            "- > quote\n  ```{python}\n  #| x: y\n  ```\n",
+            "- > quote\n  ```{python}\n  #| x: y\n  ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > [r]: /x\ncontinued\n",
+            "- > [r]: /x\n  >\n  > continued\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> * * *\n    Hi\n",
+            "> ------------------------------------------------------------------------------\n> Hi\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> Quote\nTerm\n: definition\n",
+            "> Quote Term : definition\n",
+        ),
+        (Flavor::Pandoc, "> - A\n>     ---\n", "> - A ---\n"),
+        (
+            Flavor::Pandoc,
+            "Term\n: body\n\n  More\n```\ncode\n```\n",
+            "Term\n:   body\n\n    More\n    ```\n    code\n    ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- - a\n  - b\n\n  \tcode\n  \tmore\n",
+            "- - a\n\n  - b\n\n    code more\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- <style>\n\n  foo\n",
+            "- <style>\n\n  foo\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "- 3. a\n  4. b\n\n  \tcode\n  \tmore\n",
+            "- 3. a\n  4. b\n\n  code more\n",
+        ),
+        (Flavor::Pandoc, "- # A\n   # B\n", "- # A\n\n  \\# B\n"),
+        (
+            Flavor::Pandoc,
+            "- Item\n  > Quote\n  -",
+            "- Item\n  > Quote\n  -\n",
+        ),
+        (Flavor::Pandoc, ">\t::: note\n", "> \\::: note\n"),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}

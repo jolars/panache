@@ -88,14 +88,27 @@ impl Formatter {
                             self.output.push_str(&blank_prefix);
                         } else {
                             self.output.push_str(&content_prefix);
-                            // Removing indentation can expose a literal
-                            // underline after a MultiMarkdown hard break.
-                            if self.config.parser_extensions.mmd_link_attributes
-                                && index > 0
+                            // Reflow can expose a literal div fence at the
+                            // start of an indented quote paragraph.
+                            if index == 0
+                                && self.config.parser_extensions.fenced_divs
+                                && super::inline_layout::looks_like_div_fence_line(line)
+                                && child
+                                    .first_token()
+                                    .is_some_and(|token| token.text().starts_with('\t'))
+                            {
+                                self.output.push('\\');
+                            }
+                            // The quote prefix can hide the source indentation
+                            // that kept this underline in the paragraph.
+                            if index > 0
                                 && line.starts_with(['-', '='])
                                 && panache_parser::parser::blocks::headings::try_parse_setext_heading(
                                     &["text\n", line], 0,
                                 ).is_some()
+                                && (self.config.parser_extensions.mmd_link_attributes
+                                    || (self.config.dialect() == panache_parser::Dialect::Pandoc
+                                        && child.text().contains_char('\t')))
                             {
                                 self.output.push('\\');
                             }

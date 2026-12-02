@@ -610,7 +610,16 @@ fn extract_code_block_parts(
                                 _ => {}
                             },
                             NodeOrToken::Node(inner_node) => {
-                                let node_text = inner_node.text().to_string();
+                                let node_text = if commonmark
+                                    && inner_node.kind() == SyntaxKind::HASHPIPE_YAML_PREAMBLE
+                                {
+                                    let text = text_without_line_prefixes(&inner_node);
+                                    text.split_inclusive('\n')
+                                        .map(|line| strip_indent_columns(line, base_indent_cols))
+                                        .collect()
+                                } else {
+                                    inner_node.text().to_string()
+                                };
                                 if node_text.is_empty() {
                                     continue;
                                 }

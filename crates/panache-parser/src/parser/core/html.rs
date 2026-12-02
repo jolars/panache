@@ -336,6 +336,18 @@ pub(super) fn prepare_body<'a>(
     if let Some(blank_start) = blank_start {
         content.truncate(blank_start);
     }
+    // Pandoc only takes a verbatim body when its closing tag is present.
+    if matches!(
+        kind,
+        HtmlBlockType::BlockTag {
+            is_verbatim: true,
+            is_closing: false,
+            ..
+        }
+    ) && !content.iter().any(|line| is_closing_marker(line, &kind))
+    {
+        content.truncate(1);
+    }
     let inner = prepare_with_closer(
         StrippedLines::new(&content, 0, &ContainerPrefix::default()),
         kind,

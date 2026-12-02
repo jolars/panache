@@ -47,10 +47,30 @@ impl Formatter {
         }
     }
 
+    fn continues_tight_definition(&self, fence: &SyntaxNode) -> bool {
+        self.config.dialect() == panache_parser::Dialect::Pandoc
+            && fence.kind() == SyntaxKind::CODE_BLOCK
+            && fence
+                .prev_sibling()
+                .is_some_and(|block| block.kind() == SyntaxKind::PLAIN)
+            && fence
+                .children()
+                .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN)
+    }
+
     pub(super) fn format_definition_item(&mut self, node: &SyntaxNode, indent: usize) {
-        let is_compact_by_structure = DefinitionItem::cast(node.clone())
-            .map(|item| item.is_compact())
-            .unwrap_or(true);
+        let is_compact_by_structure = DefinitionItem::cast(node.clone()).is_none_or(|item| {
+            item.is_compact() || {
+                let mut definitions = item.definitions();
+                definitions.next().is_some_and(|definition| {
+                    definitions.next().is_none()
+                        && definition
+                            .syntax()
+                            .children()
+                            .any(|block| self.continues_tight_definition(&block))
+                })
+            }
+        });
         let mut has_blank_between_term_and_first_definition = false;
         let mut seen_term = false;
         let mut seen_definition = false;
@@ -228,7 +248,8 @@ impl Formatter {
                                 false,
                             );
                         } else {
-                            if !self.output.ends_with("\n\n") {
+                            if !self.output.ends_with("\n\n") && !self.continues_tight_definition(n)
+                            {
                                 self.output.push('\n');
                             }
                             self.format_indented_code_block(n, def_indent);
@@ -529,10 +550,15 @@ impl Formatter {
                     }
                 }
                 NodeOrToken::Node(n) => {
-                    if !matches!(
+                    let marker_trivia = matches!(
                         n.kind(),
                         SyntaxKind::LIST_MARKER | SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE
-                    ) {
+                    );
+                    // A marker with a terminating newline can have an empty PLAIN.
+                    if !marker_trivia
+                        && !(n.kind() == SyntaxKind::PLAIN
+                            && n.text().to_string().trim().is_empty())
+                    {
                         return false;
                     }
                 }
@@ -643,6 +669,15 @@ impl Formatter {
                 .output
                 .get(content_start..)
                 .is_some_and(|text| text.starts_with("| ") || text.starts_with("|\n"))
+        {
+            self.output.insert(content_start, '\\');
+        }
+        if self.config.dialect() == panache_parser::Dialect::Pandoc
+            && self
+                .output
+                .get(content_start..)
+                .and_then(|text| text.lines().next())
+                .is_some_and(|line| try_parse_atx_heading(line).is_some())
         {
             self.output.insert(content_start, '\\');
         }
@@ -965,7 +1000,15 @@ impl Formatter {
 
     /// Format a ListItem node
     pub(super) fn format_list_item(&mut self, node: &SyntaxNode, indent: usize) {
-        if Self::reflow_would_promote_a_definition_term(node) {
+        let preserve_before_empty_list = self.config.dialect() == panache_parser::Dialect::Pandoc
+            && node.children().any(|child| {
+                Self::is_item_content_block(child.kind())
+                    && child.text().to_string().lines().nth(1).is_some()
+                    && child
+                        .next_sibling()
+                        .is_some_and(|next| Self::is_empty_nested_list(&next))
+            });
+        if preserve_before_empty_list || Self::reflow_would_promote_a_definition_term(node) {
             let saved = self.config.wrap.clone();
             self.config.wrap = Some(WrapMode::Preserve);
             self.format_list_item_inner(node, indent);
@@ -1581,6 +1624,15 @@ impl Formatter {
                 }
                 SyntaxKind::LIST => {
                     if Self::is_empty_nested_list(&child) {
+                        if self.config.dialect() == panache_parser::Dialect::Pandoc
+                            && child.prev_sibling().is_some_and(|prev| {
+                                Self::is_item_content_block(prev.kind())
+                                    && prev.text().to_string().lines().nth(1).is_none()
+                            })
+                            && !self.output.ends_with("\n\n")
+                        {
+                            self.output.push('\n');
+                        }
                         if !has_only_empty_nested_list
                             || first_non_blank_child.as_ref() != Some(&child)
                         {
