@@ -1,4 +1,4 @@
-use crate::config::WrapMode;
+use crate::config::{Flavor, WrapMode};
 use crate::formatter::indent_utils::{calculate_list_item_indent, is_alignable_marker};
 use crate::formatter::inline_layout::{self, WrapStrategy};
 use crate::syntax::{AstNode, DefinitionItem, FencedDiv, SyntaxKind, SyntaxNode};
@@ -1261,14 +1261,27 @@ impl Formatter {
                 let block_lines: Vec<&str> = raw.split('\n').collect();
                 let prefix = " ".repeat(hanging);
                 let last = block_lines.len().saturating_sub(1);
-                let content_indent = block_lines
-                    .get(1..last)
-                    .unwrap_or(&[])
-                    .iter()
-                    .filter(|l| !l.trim().is_empty())
-                    .map(|l| l.len() - l.trim_start().len())
-                    .min()
-                    .unwrap_or(0);
+                let stripped_code_prefix = self.config.dialect()
+                    == panache_parser::Dialect::CommonMark
+                    && self.config.flavor != Flavor::VitePress
+                    && (leading_block
+                        .first_token()
+                        .is_some_and(|token| token.kind() == SyntaxKind::CODE_FENCE_MARKER)
+                        || !leading_block
+                            .children()
+                            .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN));
+                let content_indent = if stripped_code_prefix {
+                    0
+                } else {
+                    block_lines
+                        .get(1..last)
+                        .unwrap_or(&[])
+                        .iter()
+                        .filter(|l| !l.trim().is_empty())
+                        .map(|l| l.len() - l.trim_start().len())
+                        .min()
+                        .unwrap_or(0)
+                };
                 for (i, line) in block_lines.iter().enumerate() {
                     if i == 0 {
                         self.output.push_str(line.trim_start());
@@ -1378,7 +1391,9 @@ impl Formatter {
                 .filter(|child| {
                     matches!(
                         child.kind(),
-                        SyntaxKind::HORIZONTAL_RULE | SyntaxKind::HTML_BLOCK
+                        SyntaxKind::HORIZONTAL_RULE
+                            | SyntaxKind::HTML_BLOCK
+                            | SyntaxKind::HTML_BLOCK_DIV
                     )
                 });
         let content_node = Self::find_content_node(node)
@@ -1617,10 +1632,12 @@ impl Formatter {
             self.output.push_str(&marker);
             self.output.push(' '); // Space before nested marker
         }
-        if block_after_empty_marker
-            .as_ref()
-            .is_some_and(|block| block.kind() == SyntaxKind::HTML_BLOCK)
-        {
+        if block_after_empty_marker.as_ref().is_some_and(|block| {
+            matches!(
+                block.kind(),
+                SyntaxKind::HTML_BLOCK | SyntaxKind::HTML_BLOCK_DIV
+            )
+        }) {
             self.output
                 .push_str(&" ".repeat(total_indent + list_indent.marker_padding));
             self.output.push_str(&marker);

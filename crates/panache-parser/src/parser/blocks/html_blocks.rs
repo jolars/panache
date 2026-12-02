@@ -2262,6 +2262,7 @@ pub(crate) fn prepare_commonmark_html_block<'a>(
             let Some(content) = prefix.strip_through_last_quote(line) else {
                 break;
             };
+            let content = super::code_blocks::commonmark_quote_fence_padding(line, content, false);
             // An outer directive fence also bounds opaque HTML in its body.
             if myst_directive_closer.is_some_and(|closer| closer.matches(line)) {
                 break;

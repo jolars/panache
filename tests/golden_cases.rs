@@ -1383,6 +1383,103 @@ fn list_and_quote_boundary_regressions_format_idempotently() {
 }
 
 #[test]
+fn list_and_quote_blocks_preserve_payload_and_nesting() {
+    let rule = format!("- Item\n\n  {}\n  More text\n", "-".repeat(78));
+    for (flavor, input, expected) in [
+        (
+            Flavor::CommonMark,
+            "-     - one\n      - two\n",
+            "- ```\n  - one\n  - two\n  ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "-      one\n       two\n",
+            "- ```\n   one\n   two\n  ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > # Heading\n# Next\n",
+            "- > # Heading\n  >\n  > # Next\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- Item\n\n  ***\nMore text\n",
+            rule.as_str(),
+        ),
+        (
+            Flavor::Pandoc,
+            "- [ref]: /url\nMore text\n",
+            "- [ref]: /url\n  More text\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> | A |\n> | - |\n> | B |\n- Item\n",
+            "> | A   |\n> | --- |\n> | B   |\n> - Item\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "Text[^n]\n\n[^n]: ~~~\n    code\n    ~~~\n- Item\n",
+            "Text[^n]\n\n[^n]:\n    ```\n    code\n    ```\n    - Item\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> > 1. First\n> > 2. Second\n- Item\n",
+            "> > 1. First\n> > 2. Second\n> > - Item\n",
+        ),
+        (
+            Flavor::Gfm,
+            "* Item\n\n\t| a |\n\t| --- |\n\t| b |\n",
+            "* Item\n\n  | a   |\n  | --- |\n  | b   |\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > First\n\t> Second\n",
+            "- > First Second\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "- >\t<div>\n  >\n  >\t</div>\n",
+            "- > <div>\n  >\n  > </div>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- ::: {.note}\n\n    # Head\n\n    :::\n",
+            "- ::: {.note}\n   # Head\n\n   :::\n  :::\n",
+        ),
+        (
+            Flavor::VitePress,
+            "1. ***\n   First line\n   Second line\n   ---\n",
+            "1. ***\n   First line\n   Second line\n   ---\n",
+        ),
+        (
+            Flavor::Myst,
+            ">\t```{note}\n>\tbody\n>\t```\n",
+            "> ```{note}\n> body\n> ```\n",
+        ),
+        (
+            Flavor::Myst,
+            ">\t```{code-block}\n>\tbody\n>\t```\n",
+            ">   ```{code-block}\n> \tbody\n>   ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "-\n  <div>\n  Text\n  </div>\n",
+            "-\n  <div>\n  Text\n  </div>\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
+
+#[test]
 fn reviewed_parser_precedence_formats_idempotently() {
     for (flavor, input, expected) in [
         (Flavor::Pandoc, "1. 2. [x] done\n", "1. 2. [x] done\n"),

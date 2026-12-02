@@ -483,9 +483,14 @@ impl Formatter {
 
         let indent_str = " ".repeat(indent);
 
-        let strip_content_columns = (!is_fenced && self.config.flavor != Flavor::VitePress)
-            .then(|| self.container_content_offset(node))
-            .filter(|cols| *cols > 0);
+        let commonmark_list_code = self.config.dialect() == panache_parser::Dialect::CommonMark
+            && node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM);
+        let strip_content_columns =
+            (!is_fenced && self.config.flavor != Flavor::VitePress && !commonmark_list_code)
+                .then(|| self.container_content_offset(node))
+                .filter(|cols| *cols > 0);
         self.format_container_code_block(
             node,
             &indent_str,

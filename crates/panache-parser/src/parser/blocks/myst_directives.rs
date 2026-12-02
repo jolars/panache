@@ -26,6 +26,7 @@ use crate::parser::utils::helpers::{strip_leading_spaces, strip_newline};
 use crate::syntax::SyntaxKind;
 
 use super::blockquotes::count_blockquote_markers;
+use super::code_blocks::commonmark_quote_fence_padding;
 use super::container_prefix::{
     ContainerPrefix, StrippedLines, bq_outer_of_list, strip_list_indent,
 };
@@ -40,7 +41,7 @@ pub(crate) struct DirectiveCloser {
 impl DirectiveCloser {
     pub(crate) fn matches(&self, source_line: &str) -> bool {
         is_directive_closing_fence(
-            self.prefix.strip(source_line),
+            commonmark_quote_fence_padding(source_line, self.prefix.strip(source_line), true),
             self.fence_char,
             self.fence_count,
         )
@@ -232,7 +233,9 @@ impl PreparedDirective {
     pub(crate) fn new(lines: &StrippedLines<'_, '_>, open: &DirectiveOpen) -> Self {
         let mut options = Vec::new();
         for idx in 1..lines.remaining() {
-            let line = lines.peek_prefix_at(lines.pos() + idx);
+            let index = lines.pos() + idx;
+            let raw = lines.raw()[index];
+            let line = commonmark_quote_fence_padding(raw, lines.peek_prefix_at(index), true);
             if is_directive_closing_fence(line, open.fence_char, open.fence_count) {
                 break;
             }
@@ -260,8 +263,8 @@ impl PreparedDirective {
                 if count_blockquote_markers(probe).0 < prefix.bq_depth() {
                     break;
                 }
-                if is_directive_closing_fence(lines.strip_at(i), open.fence_char, open.fence_count)
-                {
+                let tail = commonmark_quote_fence_padding(raw, lines.peek_prefix_at(i), true);
+                if is_directive_closing_fence(tail, open.fence_char, open.fence_count) {
                     prepared.closed = true;
                     break;
                 }
@@ -284,8 +287,13 @@ impl PreparedDirective {
     ) {
         emit_directive_open(builder, first, open);
         for (i, option) in self.options.iter().enumerate() {
-            let tail = lines.emit_prefix_at(builder, lines.pos() + i + 1);
-            emit_directive_option(builder, tail, option);
+            let index = lines.pos() + i + 1;
+            let tail = lines.emit_prefix_at(builder, index);
+            let option_line = commonmark_quote_fence_padding(lines.raw()[index], tail, true);
+            if option_line != tail {
+                builder.token(SyntaxKind::LINE_PREFIX.into(), &tail[..1]);
+            }
+            emit_directive_option(builder, option_line, option);
         }
         let body_start = lines.pos() + 1 + self.options.len();
         let body_end = body_start + self.body_lines;
@@ -293,7 +301,11 @@ impl PreparedDirective {
             builder.start_node(SyntaxKind::MYST_DIRECTIVE_BODY.into());
             for i in body_start..body_end {
                 let tail = lines.emit_prefix_at(builder, i);
-                let (text, newline) = strip_newline(tail);
+                let content = commonmark_quote_fence_padding(lines.raw()[i], tail, false);
+                if content != tail {
+                    builder.token(SyntaxKind::LINE_PREFIX.into(), &tail[..1]);
+                }
+                let (text, newline) = strip_newline(content);
                 if !text.is_empty() {
                     builder.token(SyntaxKind::TEXT.into(), text);
                 }
@@ -305,7 +317,13 @@ impl PreparedDirective {
         }
         if self.closed {
             let tail = lines.emit_prefix_at(builder, body_end);
-            emit_directive_close(builder, tail, open.fence_char, "");
+            let content = commonmark_quote_fence_padding(lines.raw()[body_end], tail, true);
+            emit_directive_close(
+                builder,
+                content,
+                open.fence_char,
+                &tail[..tail.len() - content.len()],
+            );
         }
         if open.is_verbatim {
             builder.finish_node();

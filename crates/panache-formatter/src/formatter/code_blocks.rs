@@ -387,8 +387,13 @@ fn list_item_content_column(node: &SyntaxNode) -> Option<usize> {
     let marker_end = source_column(&marker) + marker.text().len();
     let padding = marker
         .next_token()
-        .filter(|token| token.kind() == SyntaxKind::WHITESPACE)?;
-    Some(marker_end + indent_columns_from(padding.text(), marker_end))
+        .filter(|token| token.kind() == SyntaxKind::WHITESPACE)
+        .filter(|token| {
+            token
+                .next_token()
+                .is_some_and(|next| next.kind() != SyntaxKind::NEWLINE)
+        });
+    Some(marker_end + padding.map_or(1, |token| indent_columns_from(token.text(), marker_end)))
 }
 
 // A tab that straddles the list content column stays whole in the CST.
@@ -472,11 +477,21 @@ fn extract_code_block_parts(
     // VitePress emits whole list and quote prefixes as LINE_PREFIX.
     // Only the code block's own indentation can dedent its payload.
     let vitepress = flavor == Flavor::VitePress;
-    let drop_container_indent = fenced_in_blockquote(
-        node,
-        node.children()
-            .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN),
-    );
+    let fenced = node
+        .children()
+        .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN);
+    let list_code_column = if commonmark
+        && !vitepress
+        && (!fenced
+            || node
+                .first_token()
+                .is_some_and(|token| token.kind() == SyntaxKind::CODE_FENCE_MARKER))
+    {
+        list_item_content_column(node).map(|column| column + if fenced { 0 } else { 4 })
+    } else {
+        None
+    };
+    let drop_container_indent = fenced_in_blockquote(node, fenced);
 
     for child in node.children_with_tokens() {
         match child {
@@ -522,7 +537,13 @@ fn extract_code_block_parts(
                     }
                 }
                 SyntaxKind::CODE_CONTENT => {
-                    let base_indent_cols = if has_fence { fence_indent_cols } else { 4 };
+                    let base_indent_cols = if has_fence {
+                        fence_indent_cols
+                    } else if list_code_column.is_some() {
+                        0
+                    } else {
+                        4
+                    };
                     let mut line_content = String::new();
                     let mut line_indent = String::new();
                     let mut at_line_start = true;
@@ -542,6 +563,15 @@ fn extract_code_block_parts(
                                     if at_line_start =>
                                 {
                                     if drop_container_indent {
+                                        saw_blockquote_marker = false;
+                                    } else if let Some(code_column) = list_code_column {
+                                        // Measure the prefix in source columns. On the first
+                                        // line of indented code, some of those columns may
+                                        // already belong to the list marker and its padding.
+                                        let start = source_column(&t);
+                                        let end = start + indent_columns_from(t.text(), start);
+                                        let columns = end.saturating_sub(start.max(code_column));
+                                        line_indent.push_str(&" ".repeat(columns));
                                         saw_blockquote_marker = false;
                                     } else if pandoc_quote && !has_fence && t.text().contains('\t')
                                     {

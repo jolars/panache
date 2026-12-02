@@ -1,7 +1,7 @@
 use crate::directives::extract_directive_from_node;
 use crate::formatter::Formatter;
 use crate::syntax::{
-    AstNode, MystDirective, SyntaxKind, SyntaxNode, TexBlock, TomlMetadata,
+    AstNode, MystDirective, SyntaxKind, SyntaxNode, TexBlock, TomlMetadata, quote_tab_indent,
     text_without_line_prefixes,
 };
 use rowan::NodeOrToken;
@@ -380,6 +380,13 @@ fn format_directive_fence(node: &SyntaxNode, minimum_length: usize) -> String {
 
 impl Formatter {
     pub(super) fn myst_directive_fence_offset(&self, node: &SyntaxNode) -> usize {
+        let quote_indent = node
+            .first_token()
+            .and_then(|token| token.prev_token())
+            .filter(|token| token.kind() == SyntaxKind::LINE_PREFIX)
+            .as_ref()
+            .and_then(quote_tab_indent)
+            .unwrap_or_default();
         node.children()
             .find(|child| child.kind() == SyntaxKind::MYST_DIRECTIVE_OPEN)
             .map_or(0, |open| {
@@ -391,6 +398,7 @@ impl Formatter {
                     .sum::<usize>()
                     .saturating_sub(self.container_content_offset(node))
             })
+            + quote_indent
     }
 
     pub(super) fn format_myst_directive(&mut self, node: &SyntaxNode, indent: usize) {

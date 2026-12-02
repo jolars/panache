@@ -156,6 +156,24 @@ impl Formatter {
                     child,
                     (from != indent).then_some((from, indent)),
                 );
+            } else if in_list_item
+                && matches!(child.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN)
+            {
+                let start = self.output.len();
+                self.format_node_sync(child, indent);
+                let paragraph = self.output.split_off(start);
+                let literal_heading = self.paragraph_starts_with_atx_heading_candidate(child);
+                for (line_index, line) in paragraph.split_inclusive('\n').enumerate() {
+                    let content = line.trim();
+                    if (content.len() >= 3 && content.bytes().all(|byte| byte == b':'))
+                        || (line_index == 0 && literal_heading && content.starts_with('#'))
+                    {
+                        // These lines rely on additional indentation to remain
+                        // text inside the div after the list prefix is removed.
+                        self.output.push(' ');
+                    }
+                    self.output.push_str(line);
+                }
             } else {
                 self.format_node_sync(child, indent);
             }

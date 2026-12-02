@@ -6132,3 +6132,122 @@ fn pandoc_tabbed_definition_in_a_list_has_plain_content() {
         );
     }
 }
+
+#[test]
+fn pandoc_lazy_blocks_keep_their_container() {
+    for (input, child_kind, parent_kind, count) in [
+        ("- > # Heading\n# Next\n", K::HEADING, K::BLOCK_QUOTE, 2),
+        ("- Item\n\n  ***\nMore text\n", K::PLAIN, K::LIST_ITEM, 2),
+        (
+            "- Item\n\n  [ref]: /url\nMore text\n",
+            K::PLAIN,
+            K::LIST_ITEM,
+            2,
+        ),
+        (
+            "> | A |\n> | - |\n> | B |\n- Item\n",
+            K::LIST,
+            K::BLOCK_QUOTE,
+            1,
+        ),
+        (
+            "Text[^n]\n\n[^n]: ~~~\n    code\n    ~~~\n- Item\n",
+            K::LIST,
+            K::FOOTNOTE_DEFINITION,
+            1,
+        ),
+        (
+            "> > 1. First\n> > 2. Second\n- Item\n",
+            K::LIST,
+            K::BLOCK_QUOTE,
+            2,
+        ),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        let parents = tree
+            .descendants()
+            .filter(|node| node.kind() == child_kind)
+            .map(|node| node.parent().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(parents.len(), count, "{input}");
+        assert!(
+            parents.iter().all(|node| node.kind() == parent_kind),
+            "{input}"
+        );
+        assert!(parents.windows(2).all(|pair| pair[0] == pair[1]), "{input}");
+    }
+}
+
+#[test]
+fn pandoc_pipe_table_takes_precedence_over_a_quoted_ordered_list() {
+    for (spaces, parent) in [(3, K::BLOCK_QUOTE), (4, K::LIST_ITEM)] {
+        let indent = " ".repeat(spaces + 1);
+        let input = format!("> 9. | a |\n>{indent}|---|\n>{indent}| b |\n");
+        let tree = check(&input, &ParserOptions::default());
+        let table = tree
+            .descendants()
+            .find(|node| node.kind() == K::PIPE_TABLE)
+            .unwrap();
+        assert_eq!(table.parent().unwrap().kind(), parent, "{input}");
+    }
+}
+
+#[test]
+fn pandoc_list_advance_leaves_room_for_a_quote_after_a_tab() {
+    let tree = check("- > First\n\t> Second\n", &ParserOptions::default());
+    let quote = tree
+        .descendants()
+        .find(|node| node.kind() == K::BLOCK_QUOTE)
+        .unwrap();
+    assert!(
+        quote
+            .descendants_with_tokens()
+            .filter_map(|elem| elem.into_token())
+            .any(|token| token.kind() == K::LINE_PREFIX && token.text() == ">")
+    );
+}
+
+#[test]
+fn gfm_pipe_table_can_start_at_a_tabbed_list_indent() {
+    let tree = check(
+        "* Item\n\n\t| a |\n\t| --- |\n\t| b |\n",
+        &ParserOptions::for_flavor(Flavor::Gfm),
+    );
+    let table = tree
+        .descendants()
+        .find(|node| node.kind() == K::PIPE_TABLE)
+        .unwrap();
+    assert_eq!(table.parent().unwrap().kind(), K::LIST_ITEM);
+}
+
+#[test]
+fn myst_quote_padding_tabs_allow_directive_openers_and_closers() {
+    let options = ParserOptions::for_flavor(Flavor::Myst);
+    for input in [
+        ">\t```{note}\n>\tbody\n>\t```\n",
+        ">\t```{code-block}\n>\tbody\n>\t```\n",
+        ">\t````{note}\n>\t```{note}\n>\tbody\n>\t````\n>\t````\n",
+    ] {
+        let tree = check(input, &options);
+        assert!(
+            tree.descendants()
+                .any(|node| node.kind() == K::MYST_DIRECTIVE_CLOSE)
+        );
+        assert!(!tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+    }
+}
+
+#[test]
+fn commonmark_quote_padding_tabs_are_html_prefixes() {
+    let tree = check(
+        "- >\t<div>\n  >\n  >\t</div>\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    let html = tree
+        .descendants()
+        .filter(|node| node.kind() == K::HTML_BLOCK)
+        .collect::<Vec<_>>();
+    assert_eq!(html.len(), 2);
+    assert_eq!(html[0].text(), "<div>\n");
+    assert_eq!(html[1].text(), "</div>\n");
+}
