@@ -1553,7 +1553,7 @@ fn should_preserve_paragraph_layout(config: &FormatContext, node: &SyntaxNode) -
 }
 
 /// True when a paragraph is a slide-show pause: exactly three dots separated
-/// by spaces on a single line (`. . .`). Pandoc and Quarto only recognize the
+/// by spaces or tabs on a single line (`. . .`). Pandoc and Quarto recognize the
 /// pause in that shape, so sentence and semantic wrapping must not treat each
 /// dot as its own sentence and split it across lines (issue #645). List items
 /// hold their text in `PLAIN` nodes, so those are checked as well.
@@ -1562,9 +1562,12 @@ fn is_presentation_pause_paragraph(node: &SyntaxNode) -> bool {
         return false;
     }
     let text = node.text().to_string();
-    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    let mut lines = text.lines();
     match (lines.next(), lines.next()) {
-        (Some(line), None) => line.split_ascii_whitespace().eq([".", ".", "."]),
+        (Some(line), None) => line
+            .split([' ', '\t'])
+            .filter(|part| !part.is_empty())
+            .eq([".", ".", "."]),
         _ => false,
     }
 }
@@ -1788,9 +1791,21 @@ mod tests {
         is_decimal_ordered_list_marker_piece, is_definition_marker_piece,
         is_example_list_marker_piece, is_fancy_alpha_marker_piece,
         is_fancy_paren_alpha_or_roman_marker_piece, is_fancy_paren_decimal_marker_piece,
-        is_fancy_roman_marker_piece, is_setext_or_thematic_marker_piece, is_tilde_fence_piece,
-        is_unsafe_list_line_start_piece, wrap_text_first_fit,
+        is_fancy_roman_marker_piece, is_presentation_pause_paragraph,
+        is_setext_or_thematic_marker_piece, is_tilde_fence_piece, is_unsafe_list_line_start_piece,
+        wrap_text_first_fit,
     };
+
+    #[test]
+    fn presentation_pause_detector_rejects_non_pause_whitespace() {
+        for input in [". . .\n\u{00a0}\n", ".\x0c.\x0c.\n"] {
+            let root = panache_parser::parse(input, None);
+            let paragraph = root.first_child().expect("expected a paragraph");
+            assert_eq!(paragraph.kind(), super::SyntaxKind::PARAGRAPH);
+            assert_eq!(paragraph.text().to_string(), input);
+            assert!(!is_presentation_pause_paragraph(&paragraph), "{input:?}");
+        }
+    }
 
     #[test]
     fn wrap_text_first_fit_wraps_normally_when_marker_like_piece_isnt_forbidden() {
