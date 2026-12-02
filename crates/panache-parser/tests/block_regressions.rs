@@ -5387,3 +5387,39 @@ fn commonmark_container_boundaries_respect_references_and_tab_stops() {
         [K::LIST, K::BLANK_LINE, K::PLAIN]
     );
 }
+
+#[test]
+fn commonmark_fences_preserve_tabbed_quote_prefixes_and_markers() {
+    let source = ">\t> ~~~\n>\t> x\n>\t> ~~~\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::CommonMark));
+    let code = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_BLOCK)
+        .unwrap();
+    let markers: Vec<_> = code
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|token| token.kind() == K::CODE_FENCE_MARKER)
+        .collect();
+    assert_eq!(markers.len(), 2);
+    assert!(markers.iter().all(|token| token.text() == "~~~"));
+}
+
+#[test]
+fn gfm_unclosed_footnote_fences_keep_indented_blank_lines() {
+    let tree = check(
+        "[^n]:\n    ~~~\n    x\n    \nOutside\n\n[^n]\n",
+        &ParserOptions::for_flavor(Flavor::Gfm),
+    );
+    let content = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_CONTENT)
+        .unwrap();
+    assert_eq!(
+        content
+            .children_with_tokens()
+            .filter(|element| element.kind() == K::NEWLINE)
+            .count(),
+        2
+    );
+}

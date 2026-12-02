@@ -1503,3 +1503,124 @@ fn reviewed_container_boundary_fixes_format_idempotently() {
         assert_eq!(format(&output, Some(config), None), output, "{input:?}");
     }
 }
+
+#[test]
+fn reviewed_tabs_and_container_boundaries_format_idempotently() {
+    for (flavor, wrap, input, expected) in [
+        (
+            Flavor::CommonMark,
+            None,
+            ">\t> ~~~\n>\t> x\n>\t> ~~~\n",
+            "> > ```\n> > x\n> > ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            None,
+            "> > a\n>\t>\t<style>\n>\t> x\n>\t> </style>\n",
+            "> > a\n> >   <style>\n> > x\n> > </style>\n",
+        ),
+        (
+            Flavor::Gfm,
+            None,
+            "- - A\n\t  - B\n\n\t   \t> q\n",
+            "- - A\n    - B\n\n      > q\n",
+        ),
+        (
+            Flavor::Gfm,
+            None,
+            "[^n]:\n    ~~~\n    x\n    \nOutside\n\n[^n]\n",
+            "[^n]:\n    ```\n    x\n\n    ```\n\nOutside\n\n[^n]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "Term\n: body\n```python\nx\n```\n",
+            "Term\n:   body\n```python\nx\n```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "Term\n: body\n ```python\nx\n```\n",
+            "Term\n:   body\n```python\nx\n```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "> > * * *\n>     > q\n",
+            "> > ----------------------------------------------------------------------------\n> ```\n> > q\n> ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "> > [r]: /x\n> Term\n: def\n",
+            "> > [r]: /x\n> >\n> > Term\n> > :   def\n",
+        ),
+        (Flavor::Pandoc, None, "> - A\n> \t----\n", "> - ## A\n"),
+        (
+            Flavor::Pandoc,
+            Some(panache::config::WrapMode::Preserve),
+            "> > Text\n>    \t-----\n",
+            "> > ## Text\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "-\n> A | B\n--|--\n",
+            "- | > A | B   |\n  | --- | --- |\n",
+        ),
+        (Flavor::Pandoc, None, "- -\n\tX\n", "- - X\n"),
+        (
+            Flavor::Pandoc,
+            None,
+            "> - # H\n    # A\n",
+            "> - # H\n>\n>   # A\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "> [r]: /x\n> ***\n>\n> [r]\n",
+            "> [r]: /x\n>\n> ------------------------------------------------------------------------------\n>\n> [r]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "- <pre>\n  a   b\n  </pre >\n",
+            "- <pre>\n  a   b\n  </pre >\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "- - P\n\n      <pre>\n    x\n    </pre>\n",
+            "- - P\n\n      <pre>\n    x\n    </pre>\n",
+        ),
+        (
+            Flavor::Gfm,
+            None,
+            "- >   ```{python}\n  > #| key: |\n\t> #|   more\n  > ```\n",
+            "- >   ```{python}\n  >   #| key: |\n  >   #|   more\n  >   ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            None,
+            "-\n   [a]: /url\n",
+            "- [a]: /url\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "- - \u{a0}\n\nTest\n",
+            "- - \u{a0}\n\nTest\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            wrap,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}

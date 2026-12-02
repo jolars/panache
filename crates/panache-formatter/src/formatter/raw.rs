@@ -133,11 +133,19 @@ impl Formatter {
                     })
                 {
                     text.insert_str(0, prefix.text());
+                    Self::advance_col(0, prefix.text())
+                } else {
+                    // The opener can carry extra indentation beyond the
+                    // list column. Use the shared indent of the raw lines.
+                    text.lines()
+                        .filter(|line| !line.trim_matches([' ', '\t', '\r']).is_empty())
+                        .map(|line| {
+                            let bytes = line.len() - line.trim_start_matches([' ', '\t']).len();
+                            Self::advance_col(0, &line[..bytes])
+                        })
+                        .min()
+                        .unwrap_or(from)
                 }
-                let indent = text
-                    .split_once(|c| !matches!(c, ' ' | '\t'))
-                    .map_or("", |(indent, _)| indent);
-                Self::advance_col(0, indent)
             } else {
                 from
             };

@@ -557,7 +557,10 @@ impl Formatter {
                     // A marker with a terminating newline can have an empty PLAIN.
                     if !marker_trivia
                         && !(n.kind() == SyntaxKind::PLAIN
-                            && n.text().to_string().trim().is_empty())
+                            && n.text()
+                                .to_string()
+                                .trim_matches([' ', '\t', '\r', '\n'])
+                                .is_empty())
                     {
                         return false;
                     }
@@ -1261,6 +1264,11 @@ impl Formatter {
                 }
             } else {
                 self.format_node_sync(leading_block, 0);
+                if leading_block.kind() == SyntaxKind::REFERENCE_DEFINITION {
+                    let leading = &self.output[block_start..];
+                    let bytes = leading.len() - leading.trim_start_matches([' ', '\t']).len();
+                    self.output.drain(block_start..block_start + bytes);
+                }
                 if self.output.as_bytes().get(block_start) == Some(&b'\n') {
                     self.output.remove(block_start);
                 }

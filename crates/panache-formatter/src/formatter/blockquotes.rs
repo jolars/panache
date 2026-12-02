@@ -108,7 +108,8 @@ impl Formatter {
                                 ).is_some()
                                 && (self.config.parser_extensions.mmd_link_attributes
                                     || (self.config.dialect() == panache_parser::Dialect::Pandoc
-                                        && child.text().contains_char('\t')))
+                                        && child.first_token().is_some_and(|token| token.text().starts_with('\t')
+                                            || token.prev_token().is_some_and(|padding| padding.text() == "\t"))))
                             {
                                 self.output.push('\\');
                             }
@@ -204,9 +205,11 @@ impl Formatter {
                 }
                 SyntaxKind::HORIZONTAL_RULE => {
                     if child.prev_sibling().is_some_and(|prev| {
-                        prev.kind() == SyntaxKind::LINE_BLOCK
-                            || (self.config.dialect() == panache_parser::Dialect::CommonMark
-                                && matches!(prev.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN))
+                        matches!(
+                            prev.kind(),
+                            SyntaxKind::LINE_BLOCK | SyntaxKind::REFERENCE_DEFINITION
+                        ) || (self.config.dialect() == panache_parser::Dialect::CommonMark
+                            && matches!(prev.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN))
                     }) {
                         self.output.push_str(&blank_prefix);
                         self.output.push('\n');
@@ -268,6 +271,21 @@ impl Formatter {
                 | SyntaxKind::HTML_BLOCK_RAW
                 | SyntaxKind::HTML_BLOCK_DIV => {
                     let html_output = self.render_to_buffer(child, indent, 0);
+                    // At a tab stop the normalized quote padding makes a
+                    // retained tab look like four columns of code indentation.
+                    let html_output = if self.config.dialect()
+                        == panache_parser::Dialect::CommonMark
+                        && content_prefix.len().is_multiple_of(4)
+                        && let Some(tail) = html_output.strip_prefix('\t')
+                        && let Some(columns) = child
+                            .first_token()
+                            .as_ref()
+                            .and_then(crate::syntax::quote_tab_indent)
+                    {
+                        format!("{}{tail}", " ".repeat(columns))
+                    } else {
+                        html_output
+                    };
 
                     self.append_blockquote_prefixed_block(
                         &html_output,

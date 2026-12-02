@@ -337,14 +337,15 @@ pub(super) fn prepare_body<'a>(
         content.truncate(blank_start);
     }
     // Pandoc only takes a verbatim body when its closing tag is present.
-    if matches!(
-        kind,
-        HtmlBlockType::BlockTag {
-            is_verbatim: true,
-            is_closing: false,
-            ..
-        }
-    ) && !content.iter().any(|line| is_closing_marker(line, &kind))
+    if let HtmlBlockType::BlockTag {
+        is_verbatim: true,
+        is_closing: false,
+        tag_name,
+        ..
+    } = &kind
+        && !content
+            .iter()
+            .any(|line| super::super::blocks::html_blocks::count_tag_balance(line, tag_name).1 > 0)
     {
         content.truncate(1);
     }

@@ -228,10 +228,14 @@ impl Formatter {
         if children.is_empty() {
             self.output.push('\n');
         }
-        if node
-            .next_sibling()
-            .is_some_and(|next| next.kind() == SyntaxKind::FOOTNOTE_DEFINITION)
-            && !self.output.ends_with("\n\n")
+        if node.next_sibling().is_some_and(|next| {
+            next.kind() == SyntaxKind::FOOTNOTE_DEFINITION
+                || (next.kind() != SyntaxKind::BLANK_LINE
+                    && self.config.dialect() == panache_parser::Dialect::CommonMark
+                    && children
+                        .last()
+                        .is_some_and(super::code_blocks::is_unclosed_fenced_code_block))
+        }) && !self.output.ends_with("\n\n")
         {
             self.output.push('\n');
         }
@@ -262,8 +266,14 @@ impl Formatter {
                 lines.push(line);
             }
         }
-        while lines.last().is_some_and(String::is_empty) {
-            lines.pop();
+        let preserve_code_blanks = self.config.dialect() == panache_parser::Dialect::CommonMark
+            && node
+                .children()
+                .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN);
+        if !preserve_code_blanks {
+            while lines.last().is_some_and(String::is_empty) {
+                lines.pop();
+            }
         }
         self.output.push_str(&" ".repeat(indent));
         self.output.push_str("```\n");

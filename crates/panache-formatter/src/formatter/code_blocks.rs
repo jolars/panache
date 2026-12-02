@@ -613,7 +613,25 @@ fn extract_code_block_parts(
                                 let node_text = if commonmark
                                     && inner_node.kind() == SyntaxKind::HASHPIPE_YAML_PREAMBLE
                                 {
-                                    let text = text_without_line_prefixes(&inner_node);
+                                    let text: String = inner_node
+                                        .descendants_with_tokens()
+                                        .filter_map(NodeOrToken::into_token)
+                                        .filter(|token| token.kind() != SyntaxKind::LINE_PREFIX)
+                                        .map(|token| {
+                                            let text = token.text();
+                                            if drop_container_indent
+                                                && token.kind() == SyntaxKind::YAML_LINE_PREFIX
+                                            {
+                                                text.rsplit_once('>')
+                                                    .map_or(text, |(_, tail)| {
+                                                        tail.strip_prefix(' ').unwrap_or(tail)
+                                                    })
+                                                    .to_owned()
+                                            } else {
+                                                text.to_owned()
+                                            }
+                                        })
+                                        .collect();
                                     text.split_inclusive('\n')
                                         .map(|line| strip_indent_columns(line, base_indent_cols))
                                         .collect()

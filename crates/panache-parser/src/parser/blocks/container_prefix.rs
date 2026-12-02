@@ -525,7 +525,12 @@ impl ContainerPrefix {
         else {
             return Some(line);
         };
-        Self::strip_required_ops(line, &self.ops()[..=last])
+        Self::strip_required_ops_in_frame(
+            line,
+            &self.ops()[..=last],
+            self.allow_tabbed_quote_indent,
+            self.allow_tabbed_quote_indent,
+        )
     }
 
     /// Strip as much of the enclosing quote prefix as a lazy line supplies.
@@ -1640,15 +1645,27 @@ fn prefix_pieces<'a>(
             }
             StripOp::BlockQuoteMarker => {
                 let run = blockquote_run_len(&ops[i..]);
-                if prefix.allow_tabbed_quote_indent {
-                    let bytes = tabbed_quote_indent(content_line, s);
-                    if bytes > 0 {
-                        pieces.push((RawPieceKind::Indent, offset(s)..offset(s) + bytes));
-                        s = &s[bytes..];
+                let (stripped, consumed) = if prefix.allow_tabbed_quote_indent {
+                    let mut consumed = 0;
+                    for _ in 0..run {
+                        let bytes = tabbed_quote_indent(content_line, s);
+                        let (tail, count) = strip_blockquote_markers_counted(&s[bytes..], 1);
+                        if count == 0 {
+                            break;
+                        }
+                        if bytes > 0 {
+                            pieces.push((RawPieceKind::Indent, offset(s)..offset(s) + bytes));
+                        }
+                        pieces.push((RawPieceKind::BqRun, offset(&s[bytes..])..offset(tail)));
+                        s = tail;
+                        consumed += 1;
                     }
-                }
-                let (stripped, consumed) = strip_blockquote_markers_counted(s, run);
-                pieces.push((RawPieceKind::BqRun, offset(s)..offset(stripped)));
+                    (s, consumed)
+                } else {
+                    let (tail, consumed) = strip_blockquote_markers_counted(s, run);
+                    pieces.push((RawPieceKind::BqRun, offset(s)..offset(tail)));
+                    (tail, consumed)
+                };
                 s = stripped;
                 if prefix.lazy_blockquote_gobble && consumed < run {
                     let gobbled = lazy_gobble_trim(s);
