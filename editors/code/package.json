@@ -237,11 +237,11 @@
   "dependencies": {
     "adm-zip": "^0.6.1",
     "tar": "^8.0.5",
-    "vscode-languageclient": "^11.0.1"
+    "vscode-languageclient": "^12.0.0"
   },
   "devDependencies": {
     "@types/adm-zip": "^0.6.0",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@types/vscode": "1.91.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
