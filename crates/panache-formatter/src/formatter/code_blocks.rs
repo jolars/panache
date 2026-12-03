@@ -508,6 +508,7 @@ fn extract_code_block_parts(
         None
     };
     let drop_container_indent = fenced_in_blockquote(node, fenced);
+    let pandoc_quote_fence = !commonmark && drop_container_indent;
     let pandoc_inline_list_fence = !commonmark
         && fenced
         && node
@@ -534,6 +535,7 @@ fn extract_code_block_parts(
                 if (t.kind() == SyntaxKind::WHITESPACE
                     || (t.kind() == SyntaxKind::LINE_PREFIX && !vitepress))
                     && !has_fence
+                    && !pandoc_quote_fence
                 {
                     fence_indent.push_str(t.text());
                 }
@@ -541,7 +543,14 @@ fn extract_code_block_parts(
             NodeOrToken::Node(n) => match n.kind() {
                 SyntaxKind::CODE_FENCE_OPEN => {
                     has_fence = true;
-                    fence_indent_cols = if let Some(tab) = commonmark_quote_tab {
+                    fence_indent_cols = if pandoc_quote_fence {
+                        // Quote padding and the fence's own indent have
+                        // distinct token kinds in the CST.
+                        CodeBlock::cast(node.clone())
+                            .expect("a fenced code block")
+                            .opening_fence_indent()
+                            + opening_quote_tab.unwrap_or(0)
+                    } else if let Some(tab) = commonmark_quote_tab {
                         // CommonMark's fence offset counts the leftover tab
                         // as one byte after consuming the quote padding.
                         tab + indent_columns(fence_indent.trim_start_matches('\t'))

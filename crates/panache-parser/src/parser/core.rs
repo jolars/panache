@@ -21,8 +21,8 @@ use super::SyntaxError;
 use super::blocks::blockquotes::{count_blockquote_markers, try_parse_blockquote_marker};
 use super::blocks::code_blocks::fence_enabled;
 use super::blocks::code_blocks::{
-    FenceInfo, emit_planned_fenced_code_block, emit_planned_fenced_math_block, is_closing_fence,
-    is_gfm_math_fence, try_parse_fence_open,
+    FenceInfo, emit_planned_fenced_code_block, emit_planned_fenced_math_block, is_gfm_math_fence,
+    scan_fence_body, try_parse_fence_open,
 };
 use super::blocks::container_prefix::{ContainerPrefix, StrippedLines};
 use super::blocks::fenced_divs::{DivFenceInfo, is_div_closing_fence, try_parse_div_fence_open};
@@ -509,13 +509,10 @@ fn plan<'a>(
             && let Some(fence) = try_parse_fence_open(line, options.dialect)
             && fence_enabled(&fence, options)
             && (commonmark || fresh || (fence.fence_char != '~' && indent == 0))
-            && let close = lines[pos + 1..]
-                .iter()
-                .position(|line| is_closing_fence(line, &fence))
-            && (close.is_some() || commonmark)
+            && let (end, closed) = scan_fence_body(lines, pos + 1, &fence, |_, line| Some(line))
+            && (closed || commonmark)
         {
-            let end = close.map_or(lines.len(), |close| pos + close + 2);
-            blocks.push(Block::Code(pos..end, fence, close.is_some()));
+            blocks.push(Block::Code(pos..end, fence, closed));
             pos = end;
             continue;
         } else if options.extensions.fenced_divs

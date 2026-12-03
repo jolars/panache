@@ -7507,6 +7507,63 @@ fn pandoc_nested_quote_lazy_fence() {
 }
 
 #[test]
+fn pandoc_lazy_fence_uses_the_closers_quote_depth() {
+    use panache_parser::syntax::{AstNode, CodeBlock};
+
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for (closer, depth, payload) in [
+        ("  ```", 1, ">   result\n"),
+        ("> \t```", 1, ">   result\n"),
+        ("> > ```", 2, "  result\n"),
+        ("> > \t```", 3, "result\n"),
+        ("> > > ```", 3, "result\n"),
+        ("> > >\t```", 3, "result\n"),
+    ] {
+        let input = format!("> > > Intro\n  ```text\n> >   result\n{closer}\n");
+        let tree = check(&input, &options);
+        let code = tree.descendants().find_map(CodeBlock::cast).unwrap();
+        assert_eq!(
+            code.syntax()
+                .ancestors()
+                .filter(|node| node.kind() == K::BLOCK_QUOTE)
+                .count(),
+            depth,
+            "{input}"
+        );
+        assert_eq!(code.code_source(), payload, "{input}");
+    }
+}
+
+#[test]
+fn pandoc_marked_blank_ends_the_inner_quote_before_a_fence_closer() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("> > Intro\n  ```text\n  result\n>\n> > ```\n", &options);
+    assert!(!tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+}
+
+#[test]
+fn pandoc_reparse_updates_the_fences_quote_owner() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let input = format!(
+        "{}> > Intro\n  ```text\n  result\n  ```\n\n{}",
+        "Paragraph before.\n\n".repeat(32),
+        "Paragraph after.\n\n".repeat(32)
+    );
+    let (tree, errors) = Parser::new(&input, &options).parse_with_errors();
+    let offset = input.rfind("  ```").unwrap();
+    let edit = Edit {
+        range: offset..offset + 2,
+        insert: "> > ".into(),
+    };
+    let edited = edit.apply(&input);
+    let result = reparse(&tree.green().to_owned(), &errors, &edit, &edited, &options)
+        .expect("the surrounding paragraphs allow incremental reuse");
+    let (fresh, fresh_errors) = Parser::new(&edited, &options).parse_with_errors();
+    assert_eq!(result.green, fresh.green().to_owned());
+    assert_eq!(result.errors, fresh_errors);
+}
+
+#[test]
 fn pandoc_list_marker_after_pending_math() {
     let options = ParserOptions::for_flavor(Flavor::Pandoc);
     let tree = check("- $$\n2. next\n", &options);

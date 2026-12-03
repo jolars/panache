@@ -1278,6 +1278,7 @@ golden_test_cases!(
     list_lazy_html_div_after_rule,
     list_literal_dash_after_reference,
     pandoc_nested_quote_lazy_fence,
+    pandoc_nested_quote_lazy_fence_marked_closer,
     pandoc_list_marker_after_pending_math,
     pandoc_quoted_lazy_list_type_change,
     pandoc_quote_rule_after_lazy_html,

@@ -747,7 +747,7 @@ pub(crate) fn commonmark_quote_fence_padding<'a>(
     tail
 }
 
-pub(crate) fn commonmark_fence_closer_tail<'a>(raw: &str, tail: &'a str) -> &'a str {
+fn commonmark_fence_closer_tail<'a>(raw: &str, tail: &'a str) -> &'a str {
     let indent = tail.len() - tail.trim_start_matches([' ', '\t']).len();
     if tail[..indent].contains('\t')
         && super::vitepress_containers::frame_indent(tail, &raw[..raw.len() - tail.len()]).0 < 4
@@ -764,6 +764,17 @@ pub(crate) fn pandoc_quote_tab_padding<'a>(raw: &str, tail: &'a str) -> Option<&
         && prefix.ends_with('>')
         && super::vitepress_containers::frame_indent(tail, prefix).0 < 4)
         .then(|| &tail[1..])
+}
+
+pub(crate) fn fence_closer_tail<'a>(
+    raw: &str,
+    tail: &'a str,
+    dialect: crate::options::Dialect,
+) -> &'a str {
+    match dialect {
+        crate::options::Dialect::CommonMark => commonmark_fence_closer_tail(raw, tail),
+        crate::options::Dialect::Pandoc => pandoc_quote_tab_padding(raw, tail).unwrap_or(tail),
+    }
 }
 
 /// Check if a line is a valid closing fence for the given fence info.
@@ -1117,6 +1128,27 @@ fn emit_code_info_node(
     builder.finish_node(); // CodeInfo
 }
 
+/// Scan from the line after the opener. The caller projects each line into
+/// the owning container, or returns `None` at its boundary.
+/// Returns the exclusive end and whether it includes a closing fence.
+pub(crate) fn scan_fence_body<'a>(
+    lines: &[&'a str],
+    body_start: usize,
+    fence: &FenceInfo,
+    mut content: impl FnMut(usize, &'a str) -> Option<&'a str>,
+) -> (usize, bool) {
+    for (offset, &line) in lines[body_start..].iter().enumerate() {
+        let pos = body_start + offset;
+        let Some(tail) = content(pos, line) else {
+            return (pos, false);
+        };
+        if is_closing_fence(tail, fence) {
+            return (pos + 1, true);
+        }
+    }
+    (lines.len(), false)
+}
+
 /// Resolve the code span within the active block window.
 pub(crate) fn fenced_code_end(
     window: &StrippedLines<'_, '_>,
@@ -1133,8 +1165,7 @@ pub(crate) fn fenced_code_end(
         .iter()
         .position(|op| matches!(op, StripOp::ListAdvance(_)))
         .is_some_and(|index| ops[index + 1..].contains(&StripOp::BlockQuoteMarker));
-    let mut end = window.pos() + 1;
-    for &line in &window.raw()[end..] {
+    scan_fence_body(window.raw(), window.pos() + 1, fence, |pos, line| {
         let has_quotes = if quote_in_list {
             // The list indent can sit between two quote markers.
             prefix.strip_required_fence_prefix(line).is_some()
@@ -1152,28 +1183,23 @@ pub(crate) fn fenced_code_end(
         let lazy =
             dialect == crate::options::Dialect::Pandoc && bq_depth > 0 && !line.trim().is_empty();
         if !has_quotes && !lazy {
-            break;
+            return None;
         }
         // The outer directive limits the code block, including unfinished code.
         if closer.is_some_and(|closer| closer.matches(line)) {
-            break;
+            return None;
         }
         let tail = if dialect == crate::options::Dialect::CommonMark && bq_depth > 0 {
-            window.peek_commonmark_fence_prefix(end)
+            window.peek_commonmark_fence_prefix(pos)
         } else {
-            window.peek_prefix_at(end)
+            window.peek_prefix_at(pos)
         };
-        let tail = if dialect == crate::options::Dialect::CommonMark {
+        Some(if dialect == crate::options::Dialect::CommonMark {
             commonmark_fence_closer_tail(line, tail)
         } else {
             tail
-        };
-        end += 1;
-        if is_closing_fence(tail, fence) {
-            return (end, true);
-        }
-    }
-    (end, false)
+        })
+    })
 }
 
 fn emit_fence_content_prefix<'a>(
@@ -1361,11 +1387,7 @@ pub(crate) fn emit_planned_fenced_code_block(
         let closing_stripped =
             emit_fence_content_prefix(builder, window, current_pos - 1, tab_quote_dialect, true);
         let (closing_without_newline, newline_str) = strip_newline(closing_stripped);
-        let closing_trimmed_start = if options.dialect == crate::options::Dialect::CommonMark {
-            closing_without_newline.trim_start_matches([' ', '\t'])
-        } else {
-            strip_leading_spaces(closing_without_newline)
-        };
+        let closing_trimmed_start = closing_without_newline.trim_start_matches([' ', '\t']);
         let leading_ws_len = closing_without_newline.len() - closing_trimmed_start.len();
         let closing_count = closing_trimmed_start
             .chars()
