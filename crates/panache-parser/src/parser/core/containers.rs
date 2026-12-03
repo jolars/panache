@@ -61,7 +61,7 @@ use super::super::blocks::myst_targets::Leaf as MystLeaf;
 use super::super::blocks::raw_blocks::{self, emit_raw_tex_block};
 use super::super::blocks::reference_links::emit_reference_definition_spans;
 use super::super::blocks::reference_links::{
-    emit_footnote_marker, line_is_mmd_link_attribute_continuation,
+    emit_footnote_marker, line_is_mmd_link_attribute_continuation, probe_reference_definition,
 };
 use super::super::blocks::svelte::SvelteBlockInfo;
 use super::super::blocks::tables::{
@@ -930,20 +930,26 @@ fn plan_reference<'a>(
     for (index, &raw) in following.iter().enumerate() {
         let lazy_destination = commonmark_container && index == 0 && first_spans.is_none();
         let tail = continuation(raw, lazy_title || lazy_destination).or_else(|| {
-            if commonmark_container
-                && !lazy_title
-                && first_spans.is_none()
-                && let Some(spans) = spans_for(&source)
-                && spans.title.is_none()
-            {
+            if commonmark_container && !lazy_title && first_spans.is_none() {
                 // A destination can start on a marked continuation line.
                 // Its title may then start (or finish) on a lazy line.
-                let pending = source[spans.consumed..].trim_start();
-                lazy_title = if pending.is_empty() {
-                    continuation(raw, true).is_some_and(starts_title)
-                } else {
-                    starts_title(pending)
-                };
+                let (spans, unclosed_inline_title) = probe_reference_definition(
+                    &source,
+                    strict_eol,
+                    options.dialect,
+                    options.extensions.hugo_shortcodes,
+                );
+                lazy_title = unclosed_inline_title
+                    || spans
+                        .filter(|spans| spans.title.is_none())
+                        .is_some_and(|spans| {
+                            let pending = source[spans.consumed..].trim_start();
+                            if pending.is_empty() {
+                                continuation(raw, true).is_some_and(starts_title)
+                            } else {
+                                starts_title(pending)
+                            }
+                        });
             }
             continuation(raw, lazy_title)
         });
@@ -2122,12 +2128,17 @@ pub(super) fn plan<'a>(
                     )
                 {
                     planner.close_to(matched);
-                } else if let [quotes @ .., Frame::List { .. }, Frame::Item { .. }] =
-                    &planner.frames[matched..]
-                    && !quotes.is_empty()
-                    && quotes.iter().all(|frame| matches!(frame, Frame::Quote(_)))
+                } else if let quotes @ 1.. = planner.frames[matched..]
+                    .iter()
+                    .take_while(|frame| matches!(frame, Frame::Quote(_)))
+                    .count()
+                    && let lists @ [Frame::List { .. }, Frame::Item { .. }, ..] =
+                        &planner.frames[matched + quotes..]
+                    && lists
+                        .iter()
+                        .all(|frame| matches!(frame, Frame::List { .. } | Frame::Item { .. }))
                 {
-                    matched += quotes.len();
+                    matched += quotes;
                     planner.close_to(matched);
                 }
             }
@@ -2135,9 +2146,8 @@ pub(super) fn plan<'a>(
             let after_commonmark_reference =
                 commonmark && matches!(planner.events.last(), Some(Event::Reference(..)));
             if after_commonmark_reference
-                && let candidate = remaining.trim_start_matches([' ', '\t'])
-                && candidate.starts_with('[')
-                && !candidate.starts_with("[^")
+                && remaining.starts_with('[')
+                && !remaining.starts_with("[^")
             {
                 lazy_reference =
                     plan_reference(remaining, &lines[pos + 1..], &planner.frames, options);
@@ -2190,9 +2200,9 @@ pub(super) fn plan<'a>(
                 && options.extensions.raw_html
                 && (!planner.paragraph.is_empty()
                     || after_line_or_tex_block
-                    || (matches!(unmatched, Some(Frame::Quote(_)))
-                        && (after_pandoc_heading
-                            || matches!(planner.events.last(), Some(Event::Rule(..))))))
+                    || (matches!(unmatched, Some(Frame::Quote(_))) && after_pandoc_heading)
+                    || (matches!(unmatched, Some(Frame::Quote(_) | Frame::Item { .. }))
+                        && matches!(planner.events.last(), Some(Event::Rule(..)))))
                 && matches!(
                     unmatched,
                     Some(
@@ -2312,6 +2322,7 @@ pub(super) fn plan<'a>(
                     (marker(tail, options).is_some() && try_parse_horizontal_rule(tail).is_none())
                         || (options.extensions.line_blocks
                             && try_parse_line_block_start(tail).is_some())
+                        || (after_quote_table && try_parse_atx_heading(tail).is_some())
                 };
             let lazy_div_body = !commonmark
                 && !is_blank_line(remaining)
@@ -2323,7 +2334,14 @@ pub(super) fn plan<'a>(
                     .iter()
                     .all(|frame| matches!(frame, Frame::Quote(_) | Frame::Div { .. }));
             let continues_after_pandoc_block = after_pandoc_block
-                && ((quote_indent >= 4 && matched == 0 && planner.frames.len() == 1)
+                && ((quote_indent >= 4
+                    && only_unmatched_quotes
+                    && (planner.frames.len() == 1
+                        || is_quote_prose(
+                            remaining.trim_start_matches([' ', '\t']),
+                            options,
+                            false,
+                        )))
                     || is_quote_prose(remaining, options, false));
             lazy_definition_fence = !commonmark
                 && matches!(planner.frames[matched..], [Frame::Definition { .. }])
@@ -2490,10 +2508,13 @@ pub(super) fn plan<'a>(
                     && (marker(remaining, options).is_some()
                         || try_parse_atx_heading(remaining).is_some()
                         || try_parse_horizontal_rule(remaining).is_some()))
+                    || (matches!(planner.frames[matched..], [Frame::Item { .. }])
+                        && try_parse_horizontal_rule(remaining).is_some())
                     || (matches!(
                         planner.frames[matched..],
                         [Frame::Item { .. } | Frame::Quote(_)]
                             | [Frame::Item { .. }, Frame::Quote(_)]
+                            | [Frame::Quote(_), Frame::List { .. }, Frame::Item { .. }]
                     ) && try_parse_atx_heading(remaining).is_some())
                     || (matches!(unmatched, Some(Frame::Quote(_)))
                         && options.extensions.line_blocks
@@ -3082,6 +3103,7 @@ pub(super) fn plan<'a>(
                 }
                 continue;
             }
+            let continues_existing_list = sibling.is_some();
             if let Some(mut next) = sibling.take().or_else(|| {
                 (indent < 4)
                     .then(|| try_parse_list_marker(remaining, options, OpenListHint::None))
@@ -3140,7 +3162,10 @@ pub(super) fn plan<'a>(
                         .frames
                         .iter()
                         .any(|frame| matches!(frame, Frame::Item { .. }));
-                if !planner.paragraph.is_empty()
+                let after_reference = commonmark
+                    && !continues_existing_list
+                    && matches!(planner.events.last(), Some(Event::Reference(..)));
+                if (!planner.paragraph.is_empty() || after_reference)
                     && (commonmark || (in_quote && !marked_quote_in_item))
                     && !list_interrupts_quote_paragraph(&next, tail, options)
                 {

@@ -1,0 +1,30 @@
+[ BlockQuote
+    [ Table
+        ( "" , [] , [] )
+        (Caption Nothing [])
+        [ ( AlignDefault , ColWidthDefault )
+        , ( AlignDefault , ColWidthDefault )
+        ]
+        (TableHead
+           ( "" , [] , [] )
+           [ Row
+               ( "" , [] , [] )
+               [ Cell
+                   ( "" , [] , [] )
+                   AlignDefault
+                   (RowSpan 1)
+                   (ColSpan 1)
+                   [ Plain [ Str "A" ] ]
+               , Cell
+                   ( "" , [] , [] )
+                   AlignDefault
+                   (RowSpan 1)
+                   (ColSpan 1)
+                   [ Plain [ Str "B" ] ]
+               ]
+           ])
+        [ TableBody ( "" , [] , [] ) (RowHeadColumns 0) [] [] ]
+        (TableFoot ( "" , [] , [] ) [])
+    , Header 1 ( "next" , [] , [] ) [ Str "Next" ]
+    ]
+]

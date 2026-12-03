@@ -9,6 +9,7 @@ use panache_parser::normalize_reference_label;
 use panache_parser::parser::blocks::definition_lists::try_parse_definition_marker;
 use panache_parser::parser::blocks::headings::try_parse_atx_heading;
 use panache_parser::parser::blocks::horizontal_rules::try_parse_horizontal_rule;
+use panache_parser::parser::blocks::reference_links::try_parse_reference_definition;
 use panache_parser::parser::utils::attributes::{AttrComponent, attribute_content_spans};
 use rowan::NodeOrToken;
 
@@ -831,6 +832,32 @@ impl Formatter {
             .expect("marker parsed above")
             .saturating_add(prefix_len);
         self.output.insert(start + marker, '\\');
+    }
+
+    /// Adding a container prefix can turn lazy prose into a reference
+    /// definition. Escape the colon to keep any shortcut link intact.
+    pub(super) fn guard_reference_definition_start(&self, lines: &mut [String]) {
+        let dialect = self.config.dialect();
+        if dialect != panache_parser::Dialect::CommonMark
+            || !self.config.parser_extensions.reference_links
+            || !lines
+                .first()
+                .is_some_and(|line| line.trim_start_matches(' ').starts_with('['))
+        {
+            return;
+        }
+        let text = lines.join("\n");
+        let Some((_, label, _, _)) = try_parse_reference_definition(&text, dialect) else {
+            return;
+        };
+        let mut colon = text.len() - text.trim_start_matches(' ').len() + label.len() + 2;
+        for line in lines {
+            if colon < line.len() {
+                line.insert(colon, '\\');
+                break;
+            }
+            colon -= line.len() + 1;
+        }
     }
 
     fn block_prefix_len(line: &str) -> usize {

@@ -113,6 +113,35 @@ pub(crate) fn reference_definition_spans(
     dialect: crate::options::Dialect,
     hugo_shortcodes: bool,
 ) -> Option<ReferenceSpans> {
+    probe_reference_definition(text, strict_eol, dialect, hugo_shortcodes).0
+}
+
+/// Report when an unclosed title starts on the destination line and prevents
+/// the definition from being complete.
+pub(in crate::parser) fn probe_reference_definition(
+    text: &str,
+    strict_eol: bool,
+    dialect: crate::options::Dialect,
+    hugo_shortcodes: bool,
+) -> (Option<ReferenceSpans>, bool) {
+    let mut unclosed_inline_title = false;
+    let spans = scan_reference_definition(
+        text,
+        strict_eol,
+        dialect,
+        hugo_shortcodes,
+        &mut unclosed_inline_title,
+    );
+    (spans, unclosed_inline_title)
+}
+
+fn scan_reference_definition(
+    text: &str,
+    strict_eol: bool,
+    dialect: crate::options::Dialect,
+    hugo_shortcodes: bool,
+    unclosed_inline_title: &mut bool,
+) -> Option<ReferenceSpans> {
     let leading_spaces = text.chars().take_while(|&c| c == ' ').count();
     if leading_spaces > 3 {
         return None;
@@ -276,6 +305,7 @@ pub(crate) fn reference_definition_spans(
             }
             None => {
                 if !crossed_newline {
+                    *unclosed_inline_title = true;
                     return None;
                 }
             }

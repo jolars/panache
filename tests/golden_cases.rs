@@ -1130,6 +1130,18 @@ golden_test_cases!(
     quoted_multiline_destination_lazy_title,
     quoted_list_raw_html_payload_tab,
     list_separator_after_unclosed_fence,
+    quoted_list_python_tab_padding,
+    list_reference_lazy_title_close,
+    bare_list_reference_indent,
+    quoted_multiline_setext_hard_break,
+    quoted_literal_indented_reference,
+    list_lazy_rule_after_setext,
+    quoted_list_lazy_atx_after_heading,
+    nested_quote_lazy_prose_after_rule,
+    quoted_pipe_table_lazy_atx,
+    quoted_nested_list_lazy_marker_change,
+    list_lazy_html_div_after_rule,
+    list_literal_dash_after_reference,
 );
 
 #[test]
@@ -1178,6 +1190,11 @@ fn reviewed_block_boundaries_format_idempotently() {
             "- ::: info\n  Some text\n  :::\n",
         ),
         (Flavor::CommonMark, "- x\n\ty\n\t---\n", "- ## x y\n"),
+        (
+            Flavor::CommonMark,
+            "- > A  \n  > B\n  > ---\n",
+            "- > A  \n  > B\n  > ---\n",
+        ),
     ] {
         let config = Config {
             flavor,

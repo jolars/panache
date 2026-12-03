@@ -136,16 +136,18 @@ Output
     wrapping mode for your project.
     ```
 
-Panache preserves hard line breaks in every wrapping mode. It writes them as a
-backslash at the end of the line, which is easier to see than two trailing
-spaces.
+Panache preserves hard line breaks in every wrapping mode. In paragraphs, it
+writes them as a backslash at the end of the line, which is easier to see than
+two trailing spaces.
 
 ### Headings
 
-Panache writes headings with `#`, `##`, and so on (ATX headings). It removes
-decorative hashes at the end and adds blank lines around each heading. It also
-separates attributes with a single space. In Pandoc, Quarto, and R Markdown, it
-expands the `{-}` shorthand to the heading attribute `{.unnumbered}`.
+Panache writes headings with `#`, `##`, and so on (ATX headings). It keeps the
+underline (Setext syntax) for headings containing a hard line break. Panache
+removes decorative hashes at the end of ATX headings, adds blank lines around
+headings, and separates attributes with a single space. In Pandoc, Quarto, and R
+Markdown, it expands the `{-}` shorthand to the heading attribute
+`{.unnumbered}`.
 
 Input
 

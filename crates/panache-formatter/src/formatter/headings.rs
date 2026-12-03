@@ -8,28 +8,33 @@ use super::smart::smart_token_text;
 use crate::config::Flavor;
 use crate::syntax::{AstNode, Heading, SyntaxKind, SyntaxNode, text_without_line_prefixes};
 
-/// Render a single heading line (`### content {attrs}`), formatting inline
-/// elements and normalizing attributes. Surrounding blank lines and the
-/// trailing newline are the caller's responsibility.
+/// Render a heading, keeping Setext syntax if its line breaks are significant.
+/// Surrounding blank lines and the trailing newline are the caller's
+/// responsibility.
 ///
 /// This is the single source of truth for heading content: both the
 /// document-body `HEADING` branch and the list-nested heading path call it, so
 /// inline content (code spans, links, emphasis) and attributes are reformatted
-/// identically regardless of where the heading appears. The `#` prefix means
-/// the rendered line can never collide with a thematic break.
+/// identically regardless of where the heading appears.
 pub(super) fn format_heading(node: &SyntaxNode, config: &FormatContext) -> String {
     let vitepress_heading =
         (config.flavor == Flavor::VitePress).then(|| Heading::cast(node.clone()).expect("heading"));
-    if let Some(heading) = &vitepress_heading
-        && node
-            .children()
-            .any(|child| child.kind() == SyntaxKind::SETEXT_HEADING_UNDERLINE)
-        && heading
-            .content()
+    if node
+        .children()
+        .any(|child| child.kind() == SyntaxKind::SETEXT_HEADING_UNDERLINE)
+        && (vitepress_heading
+            .as_ref()
+            .and_then(Heading::content)
             .is_some_and(|content| content.syntax().text().contains_char('\n'))
+            || node
+                .descendants_with_tokens()
+                .filter_map(NodeOrToken::into_token)
+                .any(|token| {
+                    token.kind() == SyntaxKind::HARD_LINE_BREAK && token.text().contains('\n')
+                }))
     {
-        // VitePress omits soft breaks from the anchor text and uses hard
-        // breaks in the rendered title. Preserve the original line structure.
+        // ATX syntax cannot hold a hard break within a heading. VitePress
+        // also omits soft breaks from the anchor text.
         return text_without_line_prefixes(node)
             .trim_end_matches(['\r', '\n'])
             .to_string();

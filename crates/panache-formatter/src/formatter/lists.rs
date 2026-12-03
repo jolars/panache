@@ -627,41 +627,28 @@ impl Formatter {
         let wrap_mode = self.config.wrap.clone().unwrap_or(WrapMode::Reflow);
         let para_start = self.output.len();
 
-        match wrap_mode {
+        let mut lines = match wrap_mode {
             WrapMode::Preserve => {
                 let escaped = self.config.formatter_extensions.escaped_line_breaks;
-                for (index, line) in preserve_lines_unprefixed(node, escaped).iter().enumerate() {
-                    self.output.push_str(&" ".repeat(indent));
-                    if self.config.dialect() == panache_parser::Dialect::CommonMark
-                        && index > 0
-                        && is_literal_setext_underline(line)
-                    {
-                        self.output.push('\\');
-                    }
-                    self.output.push_str(line);
-                    self.output.push('\n');
-                }
+                preserve_lines_unprefixed(node, escaped)
             }
-            WrapMode::Reflow => {
-                let lines = self.wrapped_lines_for_paragraph(node, line_width);
-                for line in lines {
-                    self.output.push_str(&" ".repeat(indent));
-                    self.output.push_str(&line);
-                    self.output.push('\n');
-                }
+            WrapMode::Reflow => self.wrapped_lines_for_paragraph(node, line_width),
+            WrapMode::Sentence => self.sentence_lines_for_paragraph(node),
+            WrapMode::Semantic => self.semantic_lines_for_paragraph(node),
+        };
+        self.guard_reference_definition_start(&mut lines);
+        let prefix = " ".repeat(indent);
+        for (index, line) in lines.iter().enumerate() {
+            self.output.push_str(&prefix);
+            if matches!(wrap_mode, WrapMode::Preserve)
+                && self.config.dialect() == panache_parser::Dialect::CommonMark
+                && index > 0
+                && is_literal_setext_underline(line)
+            {
+                self.output.push('\\');
             }
-            WrapMode::Sentence | WrapMode::Semantic => {
-                let lines = if matches!(wrap_mode, WrapMode::Semantic) {
-                    self.semantic_lines_for_paragraph(node)
-                } else {
-                    self.sentence_lines_for_paragraph(node)
-                };
-                for line in lines {
-                    self.output.push_str(&" ".repeat(indent));
-                    self.output.push_str(&line);
-                    self.output.push('\n');
-                }
-            }
+            self.output.push_str(line);
+            self.output.push('\n');
         }
 
         // A paragraph following a block can start with an indented literal

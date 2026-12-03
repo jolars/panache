@@ -71,7 +71,7 @@ impl Formatter {
                         continue;
                     }
                     let para_start = self.output.len();
-                    let lines = match wrap_mode {
+                    let mut lines = match wrap_mode {
                         WrapMode::Preserve => preserve_lines_unprefixed(
                             child,
                             self.config.formatter_extensions.escaped_line_breaks,
@@ -83,6 +83,7 @@ impl Formatter {
                         WrapMode::Sentence => self.sentence_lines_for_paragraph(child),
                         WrapMode::Semantic => self.semantic_lines_for_paragraph(child),
                     };
+                    self.guard_reference_definition_start(&mut lines);
                     for (index, line) in lines.iter().enumerate() {
                         if matches!(wrap_mode, WrapMode::Preserve) && line.is_empty() {
                             self.output.push_str(&blank_prefix);

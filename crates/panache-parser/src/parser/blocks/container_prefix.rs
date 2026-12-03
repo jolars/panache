@@ -1645,9 +1645,12 @@ fn prefix_pieces<'a>(
         match ops[i] {
             StripOp::ListAdvance(n) => {
                 let stripped = if source_tab_stops {
-                    let start =
-                        super::vitepress_containers::prefix_column(&content_line[..offset(s)]);
-                    &s[byte_index_at_column_from(s, n as usize, start)..]
+                    let consumed = &content_line[..offset(s)];
+                    let start = super::vitepress_containers::prefix_column(consumed);
+                    // The quote marker consumes the first column of its
+                    // padding tab before the list indent starts.
+                    let padding = usize::from(consumed.ends_with('>') && s.starts_with('\t'));
+                    &s[byte_index_at_column_from(s, n as usize + padding, start)..]
                 } else {
                     strip_list_indent(s, n as usize)
                 };

@@ -126,7 +126,11 @@ impl Formatter {
                 text.trim_start_matches([' ', '\t']).to_owned()
             }
             Some(SyntaxKind::LIST_ITEM) if indent > 0 => {
-                super::raw::reindent_lines(&text, 0, indent, false).unwrap_or(text)
+                // The first line can still carry source indentation when
+                // the parser accepts a definition in a bare list item.
+                let text = text.trim_start_matches([' ', '\t']);
+                super::raw::reindent_lines(text, 0, indent, false)
+                    .unwrap_or_else(|| text.to_owned())
             }
             _ => text,
         };

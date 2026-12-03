@@ -6444,3 +6444,129 @@ fn pandoc_lifted_div_plain_paragraph_depends_on_closer_indentation_and_adjacency
         assert_eq!(div.children().nth(1).unwrap().kind(), kind);
     }
 }
+
+#[test]
+fn commonmark_fenced_code_consumes_quote_padding_before_list_indent() {
+    let tree = check(
+        "> -\t ```python\n>\t print(1)\n>\t ```\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    let code = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_CONTENT)
+        .unwrap();
+    assert_eq!(
+        panache_parser::syntax::text_without_line_prefixes(&code),
+        "print(1)\n"
+    );
+}
+
+#[test]
+fn commonmark_lazy_title_can_close_after_a_marked_destination() {
+    let tree = check(
+        "[a]\n\n- Item.\n\n  [a]:\n  /a \"first\nsecond\"\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    assert_eq!(paragraph_links(&tree), ["[a]"]);
+    let title = tree
+        .descendants()
+        .find(|node| node.kind() == K::REFERENCE_TITLE)
+        .unwrap();
+    assert_eq!(title.text(), "\"first\nsecond\"");
+}
+
+#[test]
+fn commonmark_indented_lazy_reference_after_quoted_definition_is_literal() {
+    let tree = check(
+        "> [a]: /a\n [b]: /b\n\n[b]\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    let quote = tree.first_child().unwrap();
+    assert_eq!(quote.last_child().unwrap().kind(), K::PARAGRAPH);
+    assert!(paragraph_links(&tree).is_empty());
+}
+
+#[test]
+fn pandoc_lazy_blocks_after_a_heading_stay_in_the_list_item() {
+    for (input, kinds) in [
+        ("- Title\n  ==\n---\n", [K::HEADING, K::HORIZONTAL_RULE]),
+        ("> - # First\n# Second\n", [K::HEADING, K::HEADING]),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        let item = tree
+            .descendants()
+            .find(|node| node.kind() == K::LIST_ITEM)
+            .unwrap();
+        assert_eq!(
+            item.children().map(|node| node.kind()).collect::<Vec<_>>(),
+            kinds,
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn pandoc_indented_lazy_prose_after_a_rule_stays_in_the_inner_quote() {
+    let tree = check(">> ***\n    a\n", &ParserOptions::default());
+    let quote = tree
+        .descendants()
+        .filter(|node| node.kind() == K::BLOCK_QUOTE)
+        .last()
+        .unwrap();
+    assert_eq!(
+        quote.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::HORIZONTAL_RULE, K::PARAGRAPH]
+    );
+}
+
+#[test]
+fn pandoc_lazy_heading_after_a_pipe_table_stays_in_quote() {
+    let tree = check("> A | B\n> --|--\n# Next\n", &ParserOptions::default());
+    let heading = tree
+        .descendants()
+        .find(|node| node.kind() == K::HEADING)
+        .unwrap();
+    assert_eq!(heading.parent().unwrap().kind(), K::BLOCK_QUOTE);
+}
+
+#[test]
+fn pandoc_lazy_marker_starts_a_different_list_after_a_nested_list_in_quote() {
+    let tree = check("> - - First\n2. Next\n", &ParserOptions::default());
+    let quote = tree.first_child().unwrap();
+    let lists = quote
+        .children()
+        .filter(|node| node.kind() == K::LIST)
+        .collect::<Vec<_>>();
+    assert_eq!(lists.len(), 2);
+    assert!(lists[1].text().to_string().starts_with("2. "));
+}
+
+#[test]
+fn pandoc_lazy_native_div_stays_in_list_item_after_horizontal_rule() {
+    let tree = check("- ***\n<div>\nText\n</div>\n", &ParserOptions::default());
+    let div = tree
+        .descendants()
+        .find(|node| node.kind() == K::HTML_BLOCK_DIV)
+        .unwrap();
+    let item = div.parent().unwrap();
+    assert_eq!(item.kind(), K::LIST_ITEM);
+    assert_eq!(item.first_child().unwrap().kind(), K::HORIZONTAL_RULE);
+}
+
+#[test]
+fn commonmark_bare_dash_after_reference_is_literal_in_list_item() {
+    let tree = check(
+        "-\n  [a]: /a\n  -\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    let item = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST_ITEM)
+        .unwrap();
+    let text = item.last_child().unwrap();
+    assert_eq!(text.kind(), K::PLAIN);
+    assert_eq!(
+        panache_parser::syntax::text_without_line_prefixes(&text).trim(),
+        "-"
+    );
+}
