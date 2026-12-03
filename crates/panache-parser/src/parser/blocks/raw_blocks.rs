@@ -15,13 +15,12 @@
 //! - Only enabled when `raw_tex` extension is active
 
 use crate::options::ParserOptions;
-use crate::parser::utils::container_stack::{byte_index_at_column_from, leading_indent_from};
 use crate::parser::utils::helpers::{is_blank_line, strip_newline};
 use crate::syntax::SyntaxKind;
 use rowan::GreenNodeBuilder;
 
 use super::container_prefix::{
-    ContainerPrefix, StripOp, StrippedLines, emit_blockquote_prefix_tokens,
+    ContainerPrefix, PrefixCursor, StripOp, StrippedLines, emit_blockquote_prefix_tokens,
     emit_container_prefix_tokens,
 };
 use super::tables::LineView;
@@ -240,25 +239,15 @@ pub(crate) fn emit_raw_tex_block(
         } else if let Some(outside_list) = &outside_list {
             let (outer, text) = outside_list.split_pieces(line);
             emit_container_prefix_tokens(builder, &outer);
-            let before = &line[..line.len() - text.len()];
-            let column = before.bytes().fold(0, |col, byte| {
-                if byte == b'\t' {
-                    col + 4 - col % 4
-                } else {
-                    col + 1
-                }
-            });
-            let quote_padding = usize::from(before.ends_with('>') && text.starts_with('\t'));
-            let indent = leading_indent_from(text, column).0;
+            let mut cursor = PrefixCursor::after_prefix(line, text);
             // Pandoc only gobbles a list item's indent if the line reaches
             // that column. Lazy lines keep the remaining spaces as TeX.
-            let consumed =
-                prefix.list_start_band_start(indent.saturating_sub(quote_padding)) + quote_padding;
-            let (indent, text) = text.split_at(byte_index_at_column_from(text, consumed, column));
+            cursor.advance(prefix.list_start_band_start(cursor.indent()));
+            let indent = &text[..text.len() - cursor.tail.len()];
             if !indent.is_empty() {
                 builder.token(SyntaxKind::LINE_PREFIX.into(), indent);
             }
-            text
+            cursor.tail
         } else if window.required_continuation_ops().is_some() {
             window.emit_prefix_at(builder, pos)
         } else {

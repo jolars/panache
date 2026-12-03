@@ -66,29 +66,7 @@ pub(crate) fn leading_indent_from(line: &str, start_col: usize) -> (usize, usize
 /// it in the payload keeps all its columns, and the ones it should have lost to
 /// the gobble are subtracted downstream by column.
 pub(crate) fn gobbled_indent_prefix_len(line: &str, content_col: usize) -> usize {
-    let mut consumed = 0usize;
-    let mut col = 0usize;
-    for &b in line.as_bytes() {
-        if col >= content_col {
-            break;
-        }
-        match b {
-            b' ' => {
-                col += 1;
-                consumed += 1;
-            }
-            b'\t' => {
-                let next = (col / TAB_STOP + 1) * TAB_STOP;
-                if next > content_col {
-                    break;
-                }
-                col = next;
-                consumed += 1;
-            }
-            _ => break,
-        }
-    }
-    consumed
+    match_indent(line, 0, content_col).bytes
 }
 
 /// Return byte index at a given column (tabs = 4).
@@ -99,24 +77,49 @@ pub(crate) fn byte_index_at_column(line: &str, target_col: usize) -> usize {
 /// Peel the leading whitespace that reaches a budget of columns from
 /// `start_col`, retaining a whole tab when it crosses the boundary.
 pub(crate) fn byte_index_at_column_from(line: &str, columns: usize, start_col: usize) -> usize {
-    let target_col = start_col + columns;
-    let mut col = start_col;
-    let mut idx = 0usize;
-    for (i, b) in line.bytes().enumerate() {
-        if col >= target_col {
-            return idx;
+    match_indent(line, start_col, columns).bytes_through_tab()
+}
+
+/// Indent up to a requested width. A tab that crosses the boundary stays
+/// separate so callers can retain its original byte or account for its full width.
+pub(crate) struct IndentMatch {
+    pub(crate) bytes: usize,
+    pub(crate) columns: usize,
+    pub(crate) straddling_tab_width: usize,
+}
+
+impl IndentMatch {
+    pub(crate) fn bytes_through_tab(&self) -> usize {
+        self.bytes + usize::from(self.straddling_tab_width != 0)
+    }
+}
+
+#[inline]
+pub(crate) fn match_indent(line: &str, start_column: usize, width: usize) -> IndentMatch {
+    let mut bytes = 0;
+    let mut columns = 0;
+    let mut straddling_tab_width = 0;
+    for byte in line.bytes() {
+        if columns == width {
+            break;
         }
-        match b {
-            b' ' => {
-                col += 1;
-                idx = i + 1;
-            }
+        match byte {
+            b' ' => columns += 1,
             b'\t' => {
-                col += TAB_STOP - (col % TAB_STOP);
-                idx = i + 1;
+                let width_on_line = TAB_STOP - (start_column + columns) % TAB_STOP;
+                if columns + width_on_line > width {
+                    straddling_tab_width = width_on_line;
+                    break;
+                }
+                columns += width_on_line;
             }
             _ => break,
         }
+        bytes += 1;
     }
-    idx
+    IndentMatch {
+        bytes,
+        columns,
+        straddling_tab_width,
+    }
 }

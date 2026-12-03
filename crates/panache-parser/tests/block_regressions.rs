@@ -1,5 +1,5 @@
 use panache_parser::parser::{
-    Edit, Parser, ReparseStrategy, parse_and_collect_refdefs, parse_with_errors,
+    Edit, Parser, ReparseStrategy, diff_edit, parse_and_collect_refdefs, parse_with_errors,
     parse_with_refdefs_and_errors, reparse, reparse_with_cost_guards,
 };
 use panache_parser::syntax::SyntaxKind as K;
@@ -15,6 +15,155 @@ fn check_fragment(input: &str, options: &ParserOptions) -> SyntaxNode {
     let tree = Parser::new_fragment(input, options).parse();
     assert_eq!(tree.text(), input);
     tree
+}
+
+#[test]
+fn pandoc_unmarked_quote_heading_after_reference() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for line in ["    # Beta\n", ">     # Beta\n", "> > # Beta\n"] {
+        let tree = check(&format!("> > [ref]: /url\n{line}"), &options);
+        let heading = tree
+            .descendants()
+            .find(|node| node.kind() == K::HEADING)
+            .expect("an ATX heading inside both quotes");
+        assert_eq!(
+            heading
+                .ancestors()
+                .filter(|n| n.kind() == K::BLOCK_QUOTE)
+                .count(),
+            2,
+        );
+    }
+
+    let tree = check("> > [ref]: /url\n\n    # Beta\n", &options);
+    assert_eq!(tree.children().last().unwrap().kind(), K::CODE_BLOCK);
+}
+
+#[test]
+fn pandoc_unmarked_quote_verbatim_after_fence() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let raw = "\\begin{verbatim}\nx\n\\end{verbatim}\n";
+    for (separator, owner) in [("", K::BLOCK_QUOTE), ("\n", K::DOCUMENT)] {
+        let tree = check(&format!("> ~~~\n> raw\n> ~~~\n{separator}{raw}"), &options);
+        let block = tree
+            .descendants()
+            .find(|node| node.kind() == K::TEX_BLOCK)
+            .expect("a raw TeX block");
+        assert_eq!(block.parent().unwrap().kind(), owner);
+        assert_eq!(block.text(), raw);
+    }
+}
+
+#[test]
+fn pandoc_nested_list_tab_after_marked_blank() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for (indent, item_depth) in [("\t", 2), ("    ", 2), ("  ", 1)] {
+        let tree = check(
+            &format!("- - first\n    - second\n  \n{indent}other\n"),
+            &options,
+        );
+        let text = tree
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.text().trim_start() == "other")
+            .unwrap();
+        assert_eq!(
+            text.parent_ancestors()
+                .filter(|n| n.kind() == K::LIST_ITEM)
+                .count(),
+            item_depth,
+            "indent {indent:?}",
+        );
+    }
+}
+
+#[test]
+fn commonmark_quote_in_list_fence_counts_columns_left_in_a_tab() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("- > ~~~\n\t  > raw\n  > ~~~\n", &options);
+    let item = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST_ITEM)
+        .unwrap();
+    assert_eq!(
+        item.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::BLOCK_QUOTE, K::CODE_BLOCK, K::BLOCK_QUOTE],
+    );
+
+    let tree = check("- > ~~~\n\t > raw\n  > ~~~\n", &options);
+    let item = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST_ITEM)
+        .unwrap();
+    assert_eq!(
+        item.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::BLOCK_QUOTE]
+    );
+    assert!(
+        item.descendants()
+            .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
+    );
+}
+
+#[test]
+fn pandoc_container_ownership_edits_match_document_parse() {
+    let document = |content: &str| {
+        format!(
+            "# Before\n\n{}\n{content}\n# After\n\n{}",
+            "An unchanged paragraph.\n\n".repeat(16),
+            "Another unchanged paragraph.\n\n".repeat(16),
+        )
+    };
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for variants in [
+        [
+            "> > [ref]: /url\n    # Beta\n",
+            "> > [ref]: /url\n>     # Beta\n",
+            "> > [ref]: /url\n\n    # Beta\n",
+        ],
+        [
+            "> ~~~\n> raw\n> ~~~\n\\begin{verbatim}\nx\n\\end{verbatim}\n",
+            "> ~~~\n> raw\n> ~~~\n> \\begin{verbatim}\nx\n\\end{verbatim}\n",
+            "> ~~~\n> raw\n> ~~~\n\n\\begin{verbatim}\nx\n\\end{verbatim}\n",
+        ],
+        [
+            "- - first\n    - second\n  \n\tother\n",
+            "- - first\n    - second\n  \n  other\n",
+            "- - first\n    - second\n  \n    other\n",
+        ],
+    ] {
+        let mut before = document(variants[0]);
+        let (tree, mut errors, mut labels) =
+            parse_and_collect_refdefs(&before, Some(options.clone()));
+        let mut green = tree.green().to_owned();
+        for variant in [variants[1], variants[2], variants[0]] {
+            let after = document(variant);
+            let (fresh, fresh_errors, fresh_labels) =
+                parse_and_collect_refdefs(&after, Some(options.clone()));
+            let incremental_options = ParserOptions {
+                refdef_labels: Some(labels.clone()),
+                ..options.clone()
+            };
+            if let Some(result) = reparse(
+                &green,
+                &errors,
+                &diff_edit(&before, &after),
+                &after,
+                &incremental_options,
+            ) {
+                assert_eq!(result.green, fresh.green().to_owned(), "{variant:?}");
+                assert_eq!(result.errors, fresh_errors, "{variant:?}");
+                assert_eq!(labels, fresh_labels);
+                green = result.green;
+                errors = result.errors;
+            } else {
+                green = fresh.green().to_owned();
+                errors = fresh_errors;
+                labels = fresh_labels;
+            }
+            before = after;
+        }
+    }
 }
 
 #[test]

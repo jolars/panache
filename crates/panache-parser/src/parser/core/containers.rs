@@ -1,9 +1,11 @@
 //! Plan mixed container transitions before writing any CST nodes.
 
 mod bodies;
+mod continuation;
 
 use bodies::{body_blank_depth, body_column, definition_marker, definition_term};
 pub(super) use bodies::{footnote_marker, root_definition_term};
+use continuation::{FrameMatch, QuoteBlock, follows_closed_fence};
 
 use std::{borrow::Cow, cell::RefCell, ops::Range};
 
@@ -21,7 +23,8 @@ use super::super::blocks::code_blocks::{
     is_closing_fence, is_gfm_math_fence, pandoc_quote_tab_padding, try_parse_fence_open,
 };
 use super::super::blocks::container_prefix::{
-    ContainerPrefix, ContainerPrefixLine, ContainerPrefixState, StripOp, StrippedLines,
+    ContainerPrefix, ContainerPrefixLine, ContainerPrefixState, PrefixCursor, StripOp,
+    StrippedLines, match_quote_prefix,
 };
 use super::super::blocks::definition_lists::{
     emit_definition_marker, emit_term, try_parse_definition_marker,
@@ -77,12 +80,12 @@ use super::super::diagnostics::Diagnostics;
 use super::super::inlines::math::pending_jupyter_math;
 use super::super::inlines::sink::{InjectedMarker, MarkerInjectingSink};
 use super::super::utils::container_stack::{
-    FOOTNOTE_INDENT_COLUMNS, OpenDisplayMath, byte_index_at_column, byte_index_at_column_from,
-    gobbled_indent_prefix_len, leading_indent, leading_indent_from,
+    FOOTNOTE_INDENT_COLUMNS, OpenDisplayMath, byte_index_at_column, gobbled_indent_prefix_len,
+    leading_indent, leading_indent_from,
 };
 use super::super::utils::graft::graft_node;
 use super::super::utils::helpers::{is_blank_line, strip_newline};
-use super::super::utils::marker_utils::{count_blockquote_markers, try_parse_blockquote_marker};
+use super::super::utils::marker_utils::count_blockquote_markers;
 use super::super::utils::text_buffer::ParagraphBuffer;
 use super::{
     HtmlBlockType, ParagraphMath, ReferenceSpans, SoftbreakFusion, bare_backtick_run, emit_blank,
@@ -470,10 +473,10 @@ impl<'a> Planner<'a, '_> {
 }
 
 fn quote_prefix(line: &str) -> Option<(Prefix<'_>, &str)> {
-    let (marker_end, tail) = try_parse_blockquote_marker(line)?;
+    let matched = match_quote_prefix(line, None)?;
     Some((
-        Prefix::Quote(marker_end - 1, tail > marker_end),
-        &line[tail..],
+        Prefix::Quote(matched.leading_spaces, matched.trailing_space),
+        matched.tail,
     ))
 }
 
@@ -482,17 +485,14 @@ fn quote_prefix_with_indent<'a>(
     indent: usize,
     prefixes: &mut Vec<Prefix<'a>>,
 ) -> Option<(Prefix<'a>, &'a str)> {
-    if indent >= 4 {
-        return None;
+    let matched = match_quote_prefix(line, Some(indent))?;
+    if !matched.indent.is_empty() {
+        prefixes.push(Prefix::Indent(matched.indent));
     }
-    quote_prefix(line).or_else(|| {
-        // A tab can start before the list content column and end inside
-        // it. Keep the whole byte as trivia before the quote marker.
-        let (_, bytes) = leading_indent(line);
-        let (prefix, tail) = quote_prefix(&line[bytes..])?;
-        prefixes.push(Prefix::Indent(&line[..bytes]));
-        Some((prefix, tail))
-    })
+    Some((
+        Prefix::Quote(matched.leading_spaces, matched.trailing_space),
+        matched.tail,
+    ))
 }
 
 fn has_quote_tab_indent(line: &str, tail: &str) -> bool {
@@ -516,8 +516,8 @@ fn pandoc_list_setext_indent(line: &str, list_columns: usize) -> bool {
 }
 
 fn commonmark_list_indent(line: &str, frame_start: &str, list_columns: usize) -> usize {
-    vitepress::frame_indent(frame_start, &line[..line.len() - frame_start.len()])
-        .0
+    PrefixCursor::after_prefix(line, frame_start)
+        .indent()
         .saturating_sub(list_columns)
 }
 
@@ -618,8 +618,17 @@ fn absorb_quote_indent(prefix: &mut Prefix<'_>, prefixes: &mut Vec<Prefix<'_>>) 
 }
 
 fn list_tail(line: &str, column: usize) -> Option<&str> {
-    (is_blank_line(line) || leading_indent(line).0 >= column)
-        .then(|| &line[byte_index_at_column(line, column)..])
+    advance_list_indent(PrefixCursor::new(line), column).map(|cursor| cursor.tail)
+}
+
+fn advance_list_indent(mut cursor: PrefixCursor<'_>, column: usize) -> Option<PrefixCursor<'_>> {
+    if cursor.advance(column) {
+        return Some(cursor);
+    }
+    is_blank_line(cursor.tail).then(|| {
+        cursor.advance(cursor.indent());
+        cursor
+    })
 }
 
 fn pandoc_scalar_fence_tail<'a>(
@@ -876,22 +885,16 @@ fn plan_reference<'a>(
     };
     let first_spans = spans_for(first);
     let continuation = |raw: &'a str, allow_lazy: bool| -> Option<&'a str> {
-        let tail = ContainerPrefix::strip_required_ops(raw, &ops).or_else(|| {
-            if !allow_lazy {
-                return None;
-            }
+        let matched = ContainerPrefix::match_required_ops(raw, &ops);
+        let tail = matched.tail;
+        if matched.matched_ops != ops.len()
+            && !(allow_lazy
             // A reference definition starts as paragraph text in CommonMark.
-            // Strip the matched outer prefixes before testing a lazy line.
-            let tail = ops
-                .iter()
-                .try_fold(raw, |tail, op| {
-                    ContainerPrefix::strip_required_ops(tail, std::slice::from_ref(op)).ok_or(tail)
-                })
-                .unwrap_or_else(|tail| tail);
-            ((is_quote_prose(tail, options, true) || leading_indent(tail).0 >= 4)
+                && (is_quote_prose(tail, options, true) || leading_indent(tail).0 >= 4)
                 && footnote_marker(tail, options).is_none())
-            .then_some(tail)
-        })?;
+        {
+            return None;
+        }
         (!is_blank_line(tail)
             && (options.dialect != Dialect::CommonMark
                 || (quote_prefix(tail).is_none()
@@ -1173,190 +1176,17 @@ pub(super) fn plan<'a>(
         let mut lazy_html_opener = false;
         let mut lazy_reference = None;
         let mut lazy_tex_environment = false;
-        let mut remaining = line;
-        let mut prefixes = Vec::new();
-        let mut matched = 0;
-        let mut sibling = None;
-        let mut list_columns = 0;
-        let mut list_frame_start = line;
-        let mut indented_quote_tail = None;
-        let mut tabbed_definition_indent = None;
-        let mut myst_close = None;
-        while let Some(frame) = planner.frames.get(matched) {
-            let (indent, indent_bytes) = leading_indent(remaining);
-            let indent =
-                if commonmark && (list_columns > 0 || remaining[..indent_bytes].contains('\t')) {
-                    commonmark_list_indent(line, list_frame_start, list_columns)
-                } else if list_columns > 0
-                    && prefixes.iter().all(|p| matches!(p, Prefix::Indent(_)))
-                    && remaining[..indent_bytes].contains('\t')
-                {
-                    leading_indent(line).0.saturating_sub(list_columns)
-                } else {
-                    indent
-                };
-            match frame {
-                Frame::Quote(_) => {
-                    let quote = if commonmark
-                        || (list_columns > 0 && remaining[..indent_bytes].contains('\t'))
-                    {
-                        quote_prefix_with_indent(remaining, indent, &mut prefixes)
-                    } else {
-                        quote_prefix(remaining)
-                    };
-                    let Some((mut prefix, tail)) = quote else {
-                        if !commonmark
-                            && !matches!(planner.frames[..matched].last(), Some(Frame::Item { .. }))
-                            && let Some(list_index) = (matched + 1..planner.frames.len())
-                                .find(|&index| !matches!(planner.frames[index], Frame::Quote(_)))
-                            && let Frame::List {
-                                marker: first,
-                                indent: base,
-                            } = &planner.frames[list_index]
-                        {
-                            // Pandoc can gobble indentation on an unmarked
-                            // quote line before recognizing a sibling item.
-                            let lazy_sibling = (after_marked_blank || indent >= 4)
-                                && !planner.frames[..matched]
-                                    .iter()
-                                    .any(|frame| matches!(frame, Frame::Item { .. }));
-                            let (candidate, columns) = if lazy_sibling {
-                                (&remaining[indent_bytes..], 0)
-                            } else {
-                                (remaining, indent)
-                            };
-                            let hint = if columns == *base {
-                                alpha_hint(first)
-                            } else {
-                                OpenListHint::None
-                            };
-                            sibling = (columns.abs_diff(*base) <= 3
-                                && (indent < 4 || try_parse_horizontal_rule(candidate).is_none()))
-                            .then(|| try_parse_list_marker(candidate, options, hint))
-                            .flatten()
-                            .filter(|next| markers_match(first, &next.marker, options.dialect));
-                            if sibling.is_some() {
-                                if lazy_sibling && indent_bytes > 0 {
-                                    prefixes.push(Prefix::Indent(&remaining[..indent_bytes]));
-                                    remaining = candidate;
-                                }
-                                matched = list_index + 1;
-                            }
-                        }
-                        break;
-                    };
-                    if commonmark {
-                        absorb_quote_indent(&mut prefix, &mut prefixes);
-                        list_frame_start = tail;
-                        list_columns = 0;
-                    } else if matches!(
-                        prefixes.as_slice(),
-                        [.., Prefix::Indent(_), Prefix::Indent(_)]
-                    ) && planner.frames[..matched]
-                        .iter()
-                        .any(|frame| body_column(frame).is_some())
-                    {
-                        let first = restore_trailing_indent(line, remaining, &mut prefixes);
-                        prefixes.push(Prefix::Indent(&first[..first.len() - remaining.len()]));
-                    }
-                    prefixes.push(prefix);
-                    remaining = tail;
-                    indented_quote_tail = Some(tail);
-                    if !commonmark && let Some(content) = pandoc_quote_dispatch_tail(line, tail) {
-                        prefixes.push(Prefix::Indent(&tail[..1]));
-                        remaining = content;
-                    }
-                }
-                Frame::MystDirective {
-                    fence_char,
-                    fence_count,
-                } => {
-                    let tail = commonmark_quote_fence_padding(line, remaining, true);
-                    if is_directive_closing_fence(tail, *fence_char, *fence_count) {
-                        myst_close = Some((matched, remaining, prefixes.len(), *fence_char));
-                    }
-                }
-                Frame::Alert
-                | Frame::DefinitionList
-                | Frame::DefinitionItem
-                | Frame::Div { .. }
-                | Frame::VitePress { .. } => {}
-                Frame::Definition { .. } | Frame::Footnote | Frame::Admonition { .. } => {
-                    let column = body_column(frame).unwrap();
-                    if indent < column || is_blank_line(remaining) {
-                        break;
-                    }
-                    let prefix_len = line.len() - remaining.len();
-                    let bytes = if !commonmark
-                        && matches!(frame, Frame::Definition { .. })
-                        && prefixes
-                            .iter()
-                            .all(|part| matches!(part, Prefix::Indent(_)))
-                        && remaining[..indent_bytes].contains('\t')
-                        && vitepress::prefix_column(&line[..prefix_len]) < list_columns
-                    {
-                        // A single tab can span both the item and definition
-                        // prefixes. Measure both from the physical line.
-                        let content_column = list_columns + column;
-                        tabbed_definition_indent =
-                            Some(leading_indent(line).0.saturating_sub(content_column));
-                        gobbled_indent_prefix_len(line, content_column) - prefix_len
-                    } else {
-                        gobbled_indent_prefix_len(remaining, column)
-                    };
-                    let (indent, tail) = remaining.split_at(bytes);
-                    prefixes.push(Prefix::Indent(indent));
-                    remaining = tail;
-                    if commonmark {
-                        list_frame_start = tail;
-                        list_columns = 0;
-                    }
-                }
-                Frame::List {
-                    marker: first,
-                    indent: list_indent,
-                } => {
-                    let hint = if indent == *list_indent {
-                        alpha_hint(first)
-                    } else {
-                        OpenListHint::None
-                    };
-                    let item_column = match planner.frames.get(matched + 1) {
-                        Some(Frame::Item { column, .. }) => *column,
-                        _ => 4,
-                    };
-                    sibling = (indent < item_column && indent < 4)
-                        .then(|| try_parse_list_marker(remaining, options, hint))
-                        .flatten()
-                        .filter(|next| markers_match(first, &next.marker, options.dialect));
-                    if sibling.is_some() {
-                        matched += 1;
-                        break;
-                    }
-                }
-                Frame::Item {
-                    column,
-                    empty_opener,
-                } => {
-                    if indent < *column || (!commonmark && is_blank_line(remaining)) {
-                        break;
-                    }
-                    let bytes = gobbled_indent_prefix_len(remaining, *column);
-                    let (indent, tail) = remaining.split_at(bytes);
-                    list_columns += column;
-                    prefixes.push(Prefix::Indent(indent));
-                    remaining = tail;
-                    if commonmark
-                        && *empty_opener
-                        && !is_blank_line(remaining)
-                        && let Frame::Item { empty_opener, .. } = &mut planner.frames[matched]
-                    {
-                        *empty_opener = false;
-                    }
-                }
-            }
-            matched += 1;
-        }
+        let FrameMatch {
+            mut remaining,
+            mut prefixes,
+            mut matched,
+            mut sibling,
+            mut list_columns,
+            mut list_frame_start,
+            mut indented_quote_tail,
+            tabbed_definition_indent,
+            myst_close,
+        } = planner.match_frames(line, after_marked_blank);
 
         if inline_comment_end.is_some_and(|end| pos <= end) {
             planner.push_text(remaining, prefixes);
@@ -1551,87 +1381,11 @@ pub(super) fn plan<'a>(
             } else {
                 next_nonblank
             };
-            let mut tail = lines.get(next).copied();
-            let raw = tail.unwrap_or_default();
-            let mut depth = 0;
-            let mut source_column = 0;
-            let mut list_column = 0;
-            for frame in &planner.frames {
-                if matches!(frame, Frame::MystDirective { .. } | Frame::VitePress { .. }) {
-                    depth += 1;
-                    continue;
-                }
-                let Some(next) = tail else { break };
-                match frame {
-                    Frame::Quote(_) if marked_list_blank && depth < matched => {
-                        let Some(inner) = quote_tail(next, 1) else {
-                            break;
-                        };
-                        tail = Some(inner);
-                        let prefix = &raw[..raw.len() - inner.len()];
-                        source_column = vitepress::prefix_column(prefix);
-                        list_column = source_column
-                            + usize::from(prefix.ends_with('>') && inner.starts_with('\t'));
-                    }
-                    Frame::Quote(_) => break,
-                    Frame::Div { .. } => {}
-                    Frame::List { marker: first, .. } => {
-                        let Some(Frame::Item {
-                            column,
-                            empty_opener,
-                        }) = planner.frames.get(depth + 1)
-                        else {
-                            if marker(next, options).is_some_and(|next| {
-                                markers_match(first, &next.marker, options.dialect)
-                            }) {
-                                depth += 1;
-                            }
-                            break;
-                        };
-                        let next_indent = (source_column
-                            + leading_indent_from(next, source_column).0)
-                            .saturating_sub(list_column);
-                        if next_indent < *column || *empty_opener {
-                            if let Some(next) = marker(next, options)
-                                && markers_match(first, &next.marker, options.dialect)
-                            {
-                                // Keep the blank in an ordered sublist
-                                // when the next marker also matches
-                                // that list within its indentation tolerance.
-                                depth += if matches!(
-                                    planner.frames.get(depth + 2),
-                                    Some(Frame::List { marker: inner @ ListMarker::Ordered(_), indent })
-                                        if (*column + indent).abs_diff(next_indent) <= 3
-                                            && markers_match(inner, &next.marker, options.dialect)
-                                ) {
-                                    3
-                                } else {
-                                    1
-                                };
-                            }
-                            break;
-                        }
-                    }
-                    Frame::Item { column, .. } => {
-                        list_column += column;
-                        let bytes = byte_index_at_column_from(
-                            next,
-                            list_column.saturating_sub(source_column),
-                            source_column,
-                        );
-                        source_column += leading_indent_from(&next[..bytes], source_column).0;
-                        tail = Some(&next[bytes..]);
-                    }
-                    _ => unreachable!("Pandoc body in CommonMark planner"),
-                }
-                depth += 1;
-            }
-            if marked_list_blank {
-                let explicit = planner.frames[..matched]
-                    .iter()
-                    .rposition(|frame| matches!(frame, Frame::Quote(_)));
-                depth = depth.max(explicit.map_or(0, |index| index + 1));
-            }
+            let depth = planner.commonmark_blank_depth(
+                lines.get(next).copied(),
+                matched,
+                marked_list_blank,
+            );
             if depth == 0 {
                 break;
             }
@@ -2000,70 +1754,10 @@ pub(super) fn plan<'a>(
                     blank_lookahead = (next, quote_depth);
                 }
                 let next = lines.get(blank_lookahead.0);
-                let mut tail = next.copied();
-                let mut inside_item = false;
-                for frame in &planner.frames[..matched] {
-                    tail = match frame {
-                        Frame::Quote(_) => {
-                            tail.and_then(|line| {
-                                quote_prefix(line).map(|(_, tail)| tail).or_else(|| {
-                                    // An unmarked sibling can continue a
-                                    // Pandoc list inside this marked quote.
-                                    (!commonmark && !inside_item && quote_depth > 0)
-                                        .then(|| line.trim_start_matches([' ', '\t']))
-                                })
-                            })
-                        }
-                        Frame::Item { column, .. } => {
-                            inside_item = true;
-                            tail.and_then(|line| list_tail(line, *column))
-                        }
-                        _ => tail,
-                    };
-                }
-                if let Some(Frame::Item { column, .. }) = planner.frames.get(matched)
-                    && let Some(tail) = tail.and_then(|line| {
-                        (!commonmark || leading_indent(line).0 >= *column)
-                            .then(|| list_tail(line, *column))
-                            .flatten()
-                    })
+                if let Some(depth) =
+                    planner.list_depth_after_blank(next.copied(), matched, quote_depth)
                 {
-                    let mut depth = matched + 1;
-                    let mut tail = tail;
-                    while let Some(frame) = planner.frames.get(depth) {
-                        match frame {
-                            Frame::List { marker, indent } => {
-                                if !pandoc_list_continues(tail, marker, *indent, options)
-                                    && !matches!(planner.frames.get(depth + 1),
-                                        Some(Frame::Item { column, .. }) if list_tail(tail, *column).is_some())
-                                {
-                                    break;
-                                }
-                            }
-                            Frame::Item { column, .. } => {
-                                let Some(content) = list_tail(tail, *column) else {
-                                    break;
-                                };
-                                tail = content;
-                            }
-                            Frame::Quote(_) => break,
-                            _ => {}
-                        }
-                        depth += 1;
-                    }
                     planner.close_to(depth);
-                    planner.structural_prefixes(prefixes);
-                    planner.events.push(Event::Blank(remaining));
-                    pos += 1;
-                    continue;
-                }
-                if let Some(Frame::List {
-                    marker: first,
-                    indent,
-                }) = planner.frames.get(matched.wrapping_sub(1))
-                    && tail.is_some_and(|line| pandoc_list_continues(line, first, *indent, options))
-                {
-                    planner.close_to(matched);
                     planner.structural_prefixes(prefixes);
                     planner.events.push(Event::Blank(remaining));
                     pos += 1;
@@ -2380,14 +2074,7 @@ pub(super) fn plan<'a>(
                     Some(Event::PipeTable(..) | Event::BodyPipeTable(..))
                 );
             let after_fence = matches!(unmatched, Some(Frame::Quote(_) | Frame::Item { .. }))
-                && matches!(
-                    planner.events.last(),
-                    Some(
-                        Event::Fence(_, _, _, _, true)
-                            | Event::PlannedFence(_, _, _, _, true, _)
-                            | Event::BodyFence(_, _, _, _, _, true, false)
-                    )
-                );
+                && follows_closed_fence(planner.events.last());
             let after_pandoc_block = !commonmark
                 && pos > 0
                 && !is_blank_line(lines[pos - 1])
@@ -2495,7 +2182,18 @@ pub(super) fn plan<'a>(
                     [Frame::Quote(_), Frame::List { .. }, Frame::Item { .. }]
                 )
                 && leading_indent(remaining).0 >= 4;
-            if (lazy_atx_heading || atx_after_quoted_list_heading)
+            if let Some((block, indent, content)) = planner.unmarked_quote_block(
+                remaining,
+                matched,
+                pos.checked_sub(1).map(|pos| lines[pos]),
+            ) {
+                if !indent.is_empty() {
+                    prefixes.push(Prefix::Indent(indent));
+                }
+                remaining = content;
+                matched = planner.frames.len();
+                lazy_tex_environment = block == QuoteBlock::RawTex;
+            } else if (lazy_atx_heading || atx_after_quoted_list_heading)
                 && let Some(level) =
                     try_parse_atx_heading(remaining.trim_start_matches([' ', '\t']))
             {

@@ -36,8 +36,9 @@ use crate::options::{Dialect, ParserOptions};
 use crate::syntax::SyntaxKind;
 
 use super::super::utils::container_stack::{
-    byte_index_at_column, byte_index_at_column_from, leading_indent, leading_indent_from,
+    byte_index_at_column, leading_indent, leading_indent_from, match_indent,
 };
+use super::super::utils::marker_utils::try_parse_blockquote_marker;
 use super::blockquotes::{strip_blockquote_markers_counted, strip_n_blockquote_markers};
 use super::lists::ListMarkerDetect;
 
@@ -66,6 +67,119 @@ pub(crate) enum StripOp {
     /// on [`Container`]); nested content containers contribute one op
     /// each, applied sequentially, summing to the absolute column.
     ContentIndent(u32),
+}
+
+pub(in crate::parser) struct QuotePrefix<'a> {
+    pub indent: &'a str,
+    pub leading_spaces: usize,
+    pub trailing_space: bool,
+    pub tail: &'a str,
+}
+
+/// A quote marker can be preceded by a tab whose effective width depends on
+/// the surrounding frames. Keep that indent separate from the marker bytes.
+#[inline]
+pub(in crate::parser) fn match_quote_prefix(
+    line: &str,
+    tab_aware_indent: Option<usize>,
+) -> Option<QuotePrefix<'_>> {
+    if tab_aware_indent.is_some_and(|columns| columns >= 4) {
+        return None;
+    }
+    let (indent, marker) = if let Some(marker) = try_parse_blockquote_marker(line) {
+        (0, marker)
+    } else {
+        tab_aware_indent?;
+        let (_, indent) = leading_indent(line);
+        (indent, try_parse_blockquote_marker(&line[indent..])?)
+    };
+    let (end, content) = marker;
+    Some(QuotePrefix {
+        indent: &line[..indent],
+        leading_spaces: end - 1,
+        trailing_space: content > end,
+        tail: &line[indent + content..],
+    })
+}
+
+/// A lookahead can consume a whole source tab while only spending part of its
+/// width. Preserve those remaining columns for the next nested item.
+#[derive(Clone, Copy)]
+pub(in crate::parser) struct PrefixCursor<'a> {
+    pub tail: &'a str,
+    source_column: usize,
+    column: usize,
+}
+
+impl<'a> PrefixCursor<'a> {
+    pub fn new(tail: &'a str) -> Self {
+        Self {
+            tail,
+            source_column: 0,
+            column: 0,
+        }
+    }
+
+    pub fn after_prefix(raw: &str, tail: &'a str) -> Self {
+        let prefix = &raw[..raw.len() - tail.len()];
+        let source_column = super::vitepress_containers::prefix_column(prefix);
+        let column = source_column + usize::from(prefix.ends_with('>') && tail.starts_with('\t'));
+        Self {
+            tail,
+            source_column,
+            column,
+        }
+    }
+
+    pub fn indent(self) -> usize {
+        let (columns, _) = leading_indent_from(self.tail, self.source_column);
+        (self.source_column + columns).saturating_sub(self.column)
+    }
+
+    pub fn advance(&mut self, columns: usize) -> bool {
+        self.advance_indent(columns, false)
+    }
+
+    fn advance_indent(&mut self, columns: usize, allow_short: bool) -> bool {
+        let target = self.column + columns;
+        let width = target.saturating_sub(self.source_column);
+        let matched = match_indent(self.tail, self.source_column, width);
+        let covered = matched.columns + matched.straddling_tab_width;
+        if covered < width && !allow_short {
+            return false;
+        }
+        self.tail = &self.tail[matched.bytes_through_tab()..];
+        self.source_column += covered;
+        self.column = target.min(self.source_column);
+        true
+    }
+
+    fn match_quote(self, allow_tabbed_indent: bool) -> Option<QuotePrefix<'a>> {
+        if allow_tabbed_indent {
+            match_quote_prefix(self.tail, Some(self.indent()))
+        } else if self.source_column > self.column && self.indent() >= 4 {
+            None
+        } else {
+            match_quote_prefix(self.tail, None)
+        }
+    }
+
+    fn advance_quote(&mut self, quote: &QuotePrefix<'a>) {
+        self.source_column += leading_indent_from(quote.indent, self.source_column).0
+            + quote.leading_spaces
+            + 1
+            + usize::from(quote.trailing_space);
+        // A tab can supply the quote's single optional column of padding.
+        // Leave the byte in the tail so the content can use the remaining width.
+        let padding = !quote.trailing_space && quote.tail.starts_with('\t');
+        self.column = self.source_column + usize::from(padding);
+        self.tail = quote.tail;
+    }
+}
+
+pub(in crate::parser) struct RequiredPrefix<'a> {
+    pub tail: &'a str,
+    pub matched_ops: usize,
 }
 
 const INLINE_STRIP_OPS: usize = 8;
@@ -534,7 +648,7 @@ impl ContainerPrefix {
     }
 
     /// Strip as much of the enclosing quote prefix as a lazy line supplies.
-    pub(crate) fn strip_available_quote_prefix<'a>(&self, mut line: &'a str) -> &'a str {
+    pub(crate) fn strip_available_quote_prefix<'a>(&self, line: &'a str) -> &'a str {
         let Some(last) = self
             .ops()
             .iter()
@@ -542,17 +656,19 @@ impl ContainerPrefix {
         else {
             return line;
         };
-        for op in &self.ops()[..=last] {
-            let Some(tail) = Self::strip_required_ops(line, std::slice::from_ref(op)) else {
-                break;
-            };
-            line = tail;
-        }
-        line
+        Self::match_required_ops(line, &self.ops()[..=last]).tail
     }
 
     pub fn strip_required_ops<'a>(line: &'a str, ops: &[StripOp]) -> Option<&'a str> {
-        Self::strip_required_ops_in_frame(line, ops, false, false)
+        let matched = Self::match_required_ops(line, ops);
+        (matched.matched_ops == ops.len()).then_some(matched.tail)
+    }
+
+    pub(in crate::parser) fn match_required_ops<'a>(
+        line: &'a str,
+        ops: &[StripOp],
+    ) -> RequiredPrefix<'a> {
+        Self::match_required_ops_in_frame(line, ops, false, false)
     }
 
     pub(crate) fn strip_required_fence_prefix<'a>(&self, line: &'a str) -> Option<&'a str> {
@@ -565,35 +681,58 @@ impl ContainerPrefix {
         allow_tabbed_quote_indent: bool,
         source_tab_stops: bool,
     ) -> Option<&'a str> {
-        let mut line = raw;
-        for &op in ops {
+        let matched = Self::match_required_ops_in_frame(
+            raw,
+            ops,
+            allow_tabbed_quote_indent,
+            source_tab_stops,
+        );
+        (matched.matched_ops == ops.len()).then_some(matched.tail)
+    }
+
+    fn match_required_ops_in_frame<'a>(
+        raw: &'a str,
+        ops: &[StripOp],
+        allow_tabbed_quote_indent: bool,
+        source_tab_stops: bool,
+    ) -> RequiredPrefix<'a> {
+        let mut cursor = PrefixCursor::new(raw);
+        for (index, &op) in ops.iter().enumerate() {
             match op {
                 StripOp::BlockQuoteMarker => {
-                    if allow_tabbed_quote_indent {
-                        let bytes = tabbed_quote_indent(raw, line);
-                        line = &line[bytes..];
+                    let Some(quote) = cursor.match_quote(allow_tabbed_quote_indent) else {
+                        return RequiredPrefix {
+                            tail: cursor.tail,
+                            matched_ops: index,
+                        };
+                    };
+                    if source_tab_stops {
+                        cursor.advance_quote(&quote);
+                    } else {
+                        cursor = PrefixCursor::new(quote.tail);
                     }
-                    let (tail, count) = strip_blockquote_markers_counted(line, 1);
-                    if count == 0 {
-                        return None;
-                    }
-                    line = tail;
                 }
                 StripOp::ListAdvance(columns) | StripOp::ContentIndent(columns) => {
                     let column = columns as usize;
-                    let start = if source_tab_stops {
-                        super::vitepress_containers::prefix_column(&raw[..raw.len() - line.len()])
-                    } else {
-                        0
-                    };
-                    if leading_indent_from(line, start).0 < column && !line.trim().is_empty() {
-                        return None;
+                    if !cursor.advance(column) {
+                        if !cursor.tail.trim().is_empty() {
+                            return RequiredPrefix {
+                                tail: cursor.tail,
+                                matched_ops: index,
+                            };
+                        }
+                        cursor.advance_indent(column, true);
                     }
-                    line = &line[byte_index_at_column_from(line, column, start)..];
+                    if !source_tab_stops {
+                        cursor = PrefixCursor::new(cursor.tail);
+                    }
                 }
             }
         }
-        Some(line)
+        RequiredPrefix {
+            tail: cursor.tail,
+            matched_ops: ops.len(),
+        }
     }
 
     /// Strip every op in order, reading every `ListAdvance` as the
@@ -911,50 +1050,6 @@ impl<'a> FrameVerdict<'a> {
     }
 }
 
-enum ColumnAdvance<'a> {
-    /// The target column falls on a byte boundary; holds the tail.
-    Reached(&'a str),
-    /// A tab spans the target column; holds the tail starting at the
-    /// tab and the column where the tab begins.
-    Straddled { rest: &'a str, cols_before_tab: u32 },
-    /// The leading whitespace ends short of the target; holds the
-    /// columns it does cover.
-    Short { cols_have: u32 },
-}
-
-fn advance_ws_columns(s: &str, target: u32) -> ColumnAdvance<'_> {
-    let mut col = 0u32;
-    let mut bytes = 0usize;
-    for &b in s.as_bytes() {
-        if col >= target {
-            break;
-        }
-        match b {
-            b' ' => {
-                col += 1;
-                bytes += 1;
-            }
-            b'\t' => {
-                let next = (col / 4 + 1) * 4;
-                if next > target {
-                    return ColumnAdvance::Straddled {
-                        rest: &s[bytes..],
-                        cols_before_tab: col,
-                    };
-                }
-                col = next;
-                bytes += 1;
-            }
-            _ => break,
-        }
-    }
-    if col >= target {
-        ColumnAdvance::Reached(&s[bytes..])
-    } else {
-        ColumnAdvance::Short { cols_have: col }
-    }
-}
-
 impl ContainerPrefix {
     /// Resolve `line` against this prefix's frame: the typed
     /// counterpart of [`Self::strip`], for continuation lines and
@@ -992,49 +1087,31 @@ impl ContainerPrefix {
                     i += run;
                     continue;
                 }
-                StripOp::ListAdvance(n) => {
-                    if skip_op != Some(i) {
-                        match advance_ws_columns(s, n) {
-                            ColumnAdvance::Reached(rest) => s = rest,
-                            ColumnAdvance::Straddled {
-                                rest,
-                                cols_before_tab,
-                            } => {
-                                return FrameVerdict::StraddlingTab {
-                                    rest,
-                                    cols_before_tab,
-                                    content_column: n,
-                                };
-                            }
-                            ColumnAdvance::Short { .. } => {
-                                return FrameVerdict::FakedIndent {
-                                    rest: strip_list_indent(s, n as usize),
-                                    op_index: i,
-                                };
-                            }
-                        }
-                    }
-                }
-                StripOp::ContentIndent(n) => match advance_ws_columns(s, n) {
-                    ColumnAdvance::Reached(rest) => s = rest,
-                    ColumnAdvance::Straddled {
-                        rest,
-                        cols_before_tab,
-                    } => {
+                StripOp::ListAdvance(_) if skip_op == Some(i) => {}
+                StripOp::ListAdvance(n) | StripOp::ContentIndent(n) => {
+                    let matched = match_indent(s, 0, n as usize);
+                    let rest = &s[matched.bytes..];
+                    if matched.straddling_tab_width != 0 {
                         return FrameVerdict::StraddlingTab {
                             rest,
-                            cols_before_tab,
+                            cols_before_tab: matched.columns as u32,
                             content_column: n,
                         };
                     }
-                    ColumnAdvance::Short { cols_have } => {
-                        return FrameVerdict::Dedented {
-                            rest: strip_content_indent(s, n as usize).0,
-                            op_index: i,
-                            cols_short: n - cols_have,
+                    if matched.columns < n as usize {
+                        return match ops[i] {
+                            StripOp::ListAdvance(_) => {
+                                FrameVerdict::FakedIndent { rest, op_index: i }
+                            }
+                            _ => FrameVerdict::Dedented {
+                                rest: strip_content_indent(s, n as usize).0,
+                                op_index: i,
+                                cols_short: n - matched.columns as u32,
+                            },
                         };
                     }
-                },
+                    s = rest;
+                }
             }
             i += 1;
         }
@@ -1639,57 +1716,63 @@ fn prefix_pieces<'a>(
     let ops = prefix.ops();
     let mut pieces = RawPieces::new();
     let offset = |s: &str| content_line.len() - s.len();
-    let mut s = content_line;
+    let mut cursor = PrefixCursor::new(content_line);
     let mut i = 0;
     while i < ops.len() {
+        let s = cursor.tail;
         match ops[i] {
             StripOp::ListAdvance(n) => {
-                let stripped = if source_tab_stops {
-                    let consumed = &content_line[..offset(s)];
-                    let start = super::vitepress_containers::prefix_column(consumed);
-                    // The quote marker consumes the first column of its
-                    // padding tab before the list indent starts.
-                    let padding = usize::from(consumed.ends_with('>') && s.starts_with('\t'));
-                    &s[byte_index_at_column_from(s, n as usize + padding, start)..]
-                } else {
-                    strip_list_indent(s, n as usize)
-                };
-                if stripped.len() < s.len() {
-                    pieces.push((RawPieceKind::Indent, offset(s)..offset(stripped)));
-                    s = stripped;
+                cursor.advance_indent(n as usize, true);
+                if cursor.tail.len() < s.len() {
+                    pieces.push((RawPieceKind::Indent, offset(s)..offset(cursor.tail)));
+                }
+                if !source_tab_stops {
+                    cursor = PrefixCursor::new(cursor.tail);
                 }
                 i += 1;
             }
             StripOp::BlockQuoteMarker => {
                 let run = blockquote_run_len(&ops[i..]);
-                let (stripped, consumed) = if prefix.allow_tabbed_quote_indent {
-                    let mut consumed = 0;
-                    for _ in 0..run {
-                        let bytes = tabbed_quote_indent(content_line, s);
-                        let (tail, count) = strip_blockquote_markers_counted(&s[bytes..], 1);
-                        if count == 0 {
+                let mut consumed = 0;
+                if source_tab_stops || prefix.allow_tabbed_quote_indent {
+                    if !source_tab_stops {
+                        cursor = PrefixCursor::after_prefix(content_line, s);
+                    }
+                    while consumed < run {
+                        let before_quote = cursor.tail;
+                        let Some(quote) = cursor.match_quote(prefix.allow_tabbed_quote_indent)
+                        else {
                             break;
+                        };
+                        if prefix.allow_tabbed_quote_indent {
+                            let start = offset(before_quote);
+                            let marker = start + quote.indent.len();
+                            if !quote.indent.is_empty() {
+                                pieces.push((RawPieceKind::Indent, start..marker));
+                            }
+                            pieces.push((RawPieceKind::BqRun, marker..offset(quote.tail)));
                         }
-                        if bytes > 0 {
-                            pieces.push((RawPieceKind::Indent, offset(s)..offset(s) + bytes));
-                        }
-                        pieces.push((RawPieceKind::BqRun, offset(&s[bytes..])..offset(tail)));
-                        s = tail;
+                        cursor.advance_quote(&quote);
                         consumed += 1;
                     }
-                    (s, consumed)
                 } else {
-                    let (tail, consumed) = strip_blockquote_markers_counted(s, run);
-                    pieces.push((RawPieceKind::BqRun, offset(s)..offset(tail)));
-                    (tail, consumed)
-                };
-                s = stripped;
+                    let (tail, count) = strip_blockquote_markers_counted(s, run);
+                    cursor = PrefixCursor::new(tail);
+                    consumed = count;
+                }
+                if !prefix.allow_tabbed_quote_indent {
+                    pieces.push((RawPieceKind::BqRun, offset(s)..offset(cursor.tail)));
+                }
                 if prefix.lazy_blockquote_gobble && consumed < run {
+                    let s = cursor.tail;
                     let gobbled = lazy_gobble_trim(s);
                     if gobbled.len() < s.len() {
                         pieces.push((RawPieceKind::LazyGobble, offset(s)..offset(gobbled)));
-                        s = gobbled;
+                        cursor = PrefixCursor::after_prefix(content_line, gobbled);
                     }
+                }
+                if !source_tab_stops {
+                    cursor = PrefixCursor::new(cursor.tail);
                 }
                 i += run;
             }
@@ -1697,13 +1780,17 @@ fn prefix_pieces<'a>(
                 let (stripped, consumed) = strip_content_indent(s, n as usize);
                 if consumed.is_some() {
                     pieces.push((RawPieceKind::Indent, offset(s)..offset(stripped)));
-                    s = stripped;
+                    cursor = if source_tab_stops {
+                        PrefixCursor::after_prefix(content_line, stripped)
+                    } else {
+                        PrefixCursor::new(stripped)
+                    };
                 }
                 i += 1;
             }
         }
     }
-    (pieces, s)
+    (pieces, cursor.tail)
 }
 
 fn walk_content_line_prefix<'a>(
