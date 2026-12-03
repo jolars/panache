@@ -1935,6 +1935,9 @@ pub(crate) fn parse_html_block(
             break;
         }
         let (line_bq_depth, inner) = count_blockquote_markers(line);
+        if line_bq_depth < bq_depth && super::tables::div_closer_at(&window, current_pos) {
+            break;
+        }
 
         let gobbled_lazily = config.dialect == crate::options::Dialect::Pandoc
             && bq_depth > 0

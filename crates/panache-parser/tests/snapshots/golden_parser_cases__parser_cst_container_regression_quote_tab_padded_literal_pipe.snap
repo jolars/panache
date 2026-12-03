@@ -1,0 +1,10 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..4
+  BLOCK_QUOTE@0..4
+    BLOCK_QUOTE_MARKER@0..1 ">"
+    PARAGRAPH@1..4
+      TEXT@1..3 "\t|"
+      NEWLINE@3..4 "\n"

@@ -680,28 +680,50 @@ fn extract_code_block_parts(
                                 let node_text = if commonmark
                                     && inner_node.kind() == SyntaxKind::HASHPIPE_YAML_PREAMBLE
                                 {
+                                    // YAML prefixes retain the source list and quote
+                                    // markers inside the embedded document.
+                                    let list_payload_column = list_item_content_column(node)
+                                        .and_then(|_| node.first_token())
+                                        .map(|first| source_column(&first) + base_indent_cols);
                                     let text: String = inner_node
                                         .descendants_with_tokens()
                                         .filter_map(NodeOrToken::into_token)
                                         .filter(|token| token.kind() != SyntaxKind::LINE_PREFIX)
                                         .map(|token| {
                                             let text = token.text();
-                                            if drop_container_indent
-                                                && token.kind() == SyntaxKind::YAML_LINE_PREFIX
-                                            {
-                                                text.rsplit_once('>')
-                                                    .map_or(text, |(_, tail)| {
-                                                        tail.strip_prefix(' ').unwrap_or(tail)
-                                                    })
-                                                    .to_owned()
+                                            if token.kind() != SyntaxKind::YAML_LINE_PREFIX {
+                                                return text.to_owned();
+                                            }
+                                            let tail =
+                                                text.rsplit_once('>').map_or(text, |(_, tail)| {
+                                                    tail.strip_prefix(' ').unwrap_or(tail)
+                                                });
+                                            if let Some(column) = list_payload_column {
+                                                let start =
+                                                    source_column(&token) + text.len() - tail.len();
+                                                let (spaces, payload) = strip_code_indent_from(
+                                                    tail,
+                                                    start,
+                                                    column.saturating_sub(start),
+                                                    false,
+                                                );
+                                                format!("{}{payload}", " ".repeat(spaces))
+                                            } else if drop_container_indent {
+                                                tail.to_owned()
                                             } else {
                                                 text.to_owned()
                                             }
                                         })
                                         .collect();
-                                    text.split_inclusive('\n')
-                                        .map(|line| strip_indent_columns(line, base_indent_cols))
-                                        .collect()
+                                    if list_payload_column.is_some() {
+                                        text
+                                    } else {
+                                        text.split_inclusive('\n')
+                                            .map(|line| {
+                                                strip_indent_columns(line, base_indent_cols)
+                                            })
+                                            .collect()
+                                    }
                                 } else {
                                     inner_node.text().to_string()
                                 };

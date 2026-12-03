@@ -500,12 +500,13 @@ fn has_quote_tab_indent(line: &str, tail: &str) -> bool {
     tail.starts_with('\t') && prefix.ends_with('>') && vitepress::frame_indent(tail, prefix).0 > 0
 }
 
-// Keep the tab when its remaining columns affect Setext and div dispatch.
+// Keep significant tab padding for Setext underlines, divs, and line blocks.
 fn pandoc_quote_dispatch_tail<'a>(line: &str, tail: &'a str) -> Option<&'a str> {
     let content = pandoc_quote_tab_padding(line, tail)?;
     let keeps_indent = has_quote_tab_indent(line, tail)
         && (content.trim_start().starts_with(":::")
-            || try_parse_setext_heading(&["text\n", content], 0).is_some());
+            || try_parse_setext_heading(&["text\n", content], 0).is_some()
+            || try_parse_line_block_start(content).is_some());
     (!keeps_indent).then_some(content)
 }
 
@@ -2052,6 +2053,18 @@ pub(super) fn plan<'a>(
             let lazy_rule_in_item_quote = continues_bare_item_quote
                 && leading_indent(remaining).0 < 4
                 && try_parse_horizontal_rule(remaining).is_some();
+            let starts_empty_footnote_block = !commonmark
+                && sibling.is_none()
+                && matches!(planner.frames.last(), Some(Frame::Footnote))
+                && planner.frames[matched..]
+                    .iter()
+                    .all(|frame| matches!(frame, Frame::Quote(_) | Frame::Footnote))
+                && matches!(
+                    planner.events.as_slice(),
+                    [.., Event::FootnoteMarker(..), Event::Newline(_)]
+                )
+                && (marker(remaining, options).is_some()
+                    || try_parse_horizontal_rule(remaining).is_some());
             let after_quote_block = matches!(planner.frames.last(), Some(Frame::Quote(_)))
                 && matches!(
                     planner.events.last(),
@@ -2066,7 +2079,12 @@ pub(super) fn plan<'a>(
                 && matches!(planner.frames[matched..], [Frame::Item { .. }])
                 && matches!(
                     planner.events.last(),
-                    Some(Event::Reference(..) | Event::Rule(..))
+                    Some(
+                        Event::Reference(..)
+                            | Event::Rule(..)
+                            | Event::IndentedCode(..)
+                            | Event::PlannedIndentedCode(..)
+                    )
                 );
             let after_quote_table = matches!(planner.frames.last(), Some(Frame::Quote(_)))
                 && matches!(
@@ -2204,7 +2222,8 @@ pub(super) fn plan<'a>(
                 planner.events.push(Event::Atx(&remaining[indent..], level));
                 pos += 1;
                 continue;
-            } else if lazy_definition_fence
+            } else if starts_empty_footnote_block
+                || lazy_definition_fence
                 || lazy_rule_in_item_quote
                 || (after_quote_block
                     && matches!(planner.events.last(), Some(Event::Reference(..)))
@@ -2225,9 +2244,13 @@ pub(super) fn plan<'a>(
                     && marker(remaining, options).is_some()
                     && try_parse_horizontal_rule(remaining).is_none())
                 || lazy_footnote_underline
-                || (after_html
+                || ((after_html
+                    && matches!(
+                        unmatched,
+                        Some(Frame::Quote(_) | Frame::Definition { .. } | Frame::Item { .. })
+                    )
+                    || !commonmark && after_quote_table && only_unmatched_quotes)
                     && planner.paragraph.is_empty()
-                    && matches!(unmatched, Some(Frame::Quote(_) | Frame::Definition { .. }))
                     && try_parse_horizontal_rule(remaining).is_some())
                 || (after_pandoc_block
                     && planner.paragraph.is_empty()
@@ -2898,8 +2921,7 @@ pub(super) fn plan<'a>(
                     break;
                 }
                 let marker_end = bytes + next.marker_len;
-                if commonmark
-                    && remaining.len() < line.len()
+                if remaining.len() < line.len()
                     && remaining.as_bytes()[marker_end..]
                         .iter()
                         .take_while(|&&byte| matches!(byte, b' ' | b'\t'))
@@ -4175,8 +4197,9 @@ pub(super) fn plan<'a>(
                             })
                             .is_some_and(|line| try_parse_pipe_separator(line).is_some()))
                         || (!commonmark
-                            && ((!tail.starts_with([' ', '\t'])
-                                && try_parse_atx_heading(tail).is_some())
+                            && (quote_prefix(tail).is_some()
+                                || (!tail.starts_with([' ', '\t'])
+                                    && try_parse_atx_heading(tail).is_some())
                                 || (!is_blank_line(tail)
                                     && !fence_has_closer
                                     && definition_term(lines, pos + 1, &planner.frames, options)
@@ -5297,13 +5320,12 @@ pub(super) fn plan<'a>(
                 }
             }
         {
-            // A newly opened quote has emitted its tab padding already.
-            // Keep the tab in the TeX payload, where the formatter can
-            // preserve the distinction between tab and space padding.
+            // Keep any columns past the quote's padding in the TeX payload.
             if prefixes.is_empty()
                 && let Some(Event::Whitespace(tab)) = planner.events.last()
                 && *tab == "\t"
                 && tab.as_ptr().wrapping_add(1) == remaining.as_ptr()
+                && has_quote_tab_indent(line, &line[line.len() - remaining.len() - 1..])
             {
                 planner.events.pop();
                 first = Some((&line[line.len() - remaining.len() - 1..], ""));
@@ -5329,7 +5351,18 @@ pub(super) fn plan<'a>(
             && !note_opener
             && !definition_opener
             && planner.paragraph.is_empty()
+            && (commonmark || !has_quote_tab_indent(line, remaining))
             && try_parse_line_block_start(remaining).is_some()
+            && !(!commonmark
+                && matches!(
+                    planner.frames.as_slice(),
+                    [.., Frame::Item { .. }, Frame::Div { .. }]
+                )
+                && next_line.is_some_and(|next| {
+                    let ops = container_ops(&planner.frames);
+                    ContainerPrefix::strip_required_ops(next, &ops).is_none()
+                        && try_parse_setext_heading(&[remaining, next], 0).is_some()
+                }))
             && (opened_item || list_columns == 0 || remaining.starts_with('|'))
             && (remaining.starts_with('|')
                 || !matches!(planner.events.last(), Some(Event::LineBlock(..))))

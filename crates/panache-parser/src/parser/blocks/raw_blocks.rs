@@ -24,6 +24,7 @@ use super::container_prefix::{
     emit_container_prefix_tokens,
 };
 use super::tables::LineView;
+use super::vitepress_containers::frame_indent;
 
 /// Inline math environments from Pandoc (parsed as RawInline in Para).
 /// These should NOT be parsed as block-level environments.
@@ -252,6 +253,16 @@ pub(crate) fn emit_raw_tex_block(
             window.emit_prefix_at(builder, pos)
         } else {
             let tail = window.prefix().strip_available_quote_prefix(line);
+            let quote = &line[..line.len() - tail.len()];
+            // A tab can be exactly the quote's one padding column.
+            let tail = if let Some(rest) = tail.strip_prefix('\t')
+                && quote.ends_with('>')
+                && frame_indent("\t", quote).0 == 0
+            {
+                rest
+            } else {
+                tail
+            };
             emit_blockquote_prefix_tokens(builder, &line[..line.len() - tail.len()]);
             tail
         };

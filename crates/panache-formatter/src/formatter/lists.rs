@@ -1423,6 +1423,7 @@ impl Formatter {
                         child.kind(),
                         SyntaxKind::HORIZONTAL_RULE
                             | SyntaxKind::HTML_BLOCK
+                            | SyntaxKind::HTML_BLOCK_RAW
                             | SyntaxKind::HTML_BLOCK_DIV
                     )
                 });
@@ -1683,7 +1684,7 @@ impl Formatter {
         if block_after_empty_marker.as_ref().is_some_and(|block| {
             matches!(
                 block.kind(),
-                SyntaxKind::HTML_BLOCK | SyntaxKind::HTML_BLOCK_DIV
+                SyntaxKind::HTML_BLOCK | SyntaxKind::HTML_BLOCK_RAW | SyntaxKind::HTML_BLOCK_DIV
             )
         }) {
             self.output

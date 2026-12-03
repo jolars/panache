@@ -148,7 +148,7 @@ impl<'a, 'p> LineView for StrippedLines<'a, 'p> {
 
 // A div can close in the source frame or after stripping table prefixes,
 // such as the quote marker in a blockquote containing the div.
-fn div_closer_at(window: &StrippedLines<'_, '_>, i: usize) -> bool {
+pub(super) fn div_closer_at(window: &StrippedLines<'_, '_>, i: usize) -> bool {
     let Some(indent) = window.prefix().div_closer_indent() else {
         return false;
     };

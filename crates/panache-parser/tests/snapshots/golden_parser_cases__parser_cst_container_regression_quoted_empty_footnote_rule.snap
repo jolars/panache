@@ -1,0 +1,29 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..25
+  PARAGRAPH@0..10
+    TEXT@0..4 "Text"
+    FOOTNOTE_REFERENCE@4..8
+      FOOTNOTE_LABEL_START@4..6 "[^"
+      FOOTNOTE_LABEL_ID@6..7 "a"
+      FOOTNOTE_LABEL_END@7..8 "]"
+    TEXT@8..9 "."
+    NEWLINE@9..10 "\n"
+  BLANK_LINE@10..11
+    BLANK_LINE@10..11 "\n"
+  BLOCK_QUOTE@11..25
+    BLOCK_QUOTE_MARKER@11..12 ">"
+    WHITESPACE@12..13 " "
+    FOOTNOTE_DEFINITION@13..25
+      FOOTNOTE_LABEL_START@13..15 "[^"
+      FOOTNOTE_LABEL_ID@15..16 "a"
+      FOOTNOTE_LABEL_END@16..17 "]"
+      FOOTNOTE_LABEL_COLON@17..18 ":"
+      NEWLINE@18..19 "\n"
+      BLOCK_QUOTE_MARKER@19..20 ">"
+      WHITESPACE@20..21 " "
+      HORIZONTAL_RULE@21..25
+        HORIZONTAL_RULE@21..24 "***"
+        NEWLINE@24..25 "\n"

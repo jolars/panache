@@ -35,9 +35,12 @@ impl Formatter {
                 .opening_fence()
                 .map(|open| open.syntax().text().to_string())
                 .unwrap_or_else(|| node.text().to_string());
-            if node
-                .ancestors()
-                .any(|ancestor| ancestor.kind() == SyntaxKind::LIST_ITEM)
+            // Pandoc can treat an indented, unclosed opener as literal text.
+            let source_indent = text.len() - text.trim_start_matches(' ').len();
+            if source_indent < 4
+                && node
+                    .ancestors()
+                    .any(|ancestor| ancestor.kind() == SyntaxKind::LIST_ITEM)
             {
                 self.output.push_str(&" ".repeat(indent));
                 self.output

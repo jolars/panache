@@ -265,6 +265,20 @@ macro_rules! golden_test_cases {
 // 1. Create a new directory under tests/fixtures/cases/
 // 2. Add the directory name to this list
 golden_test_cases!(
+    container_regression_list_fenced_hashpipe_commonmark,
+    container_regression_quoted_empty_footnote_ordered_list,
+    container_regression_quoted_empty_footnote_rule,
+    container_regression_quoted_tab_padded_nested_list,
+    container_regression_list_lazy_prose_after_indented_code,
+    container_regression_list_lazy_rule_after_html,
+    container_regression_quote_lazy_rule_after_pipe_table,
+    container_regression_bare_list_marker_then_quote,
+    container_regression_bare_list_marker_then_raw_html,
+    container_regression_fenced_div_closer_after_nested_quote_html,
+    container_regression_nested_quote_tab_padded_tex,
+    container_regression_bare_list_marker_unclosed_div_indent,
+    container_regression_quote_tab_padded_literal_pipe,
+    container_regression_list_div_lazy_setext_after_pipe,
     pandoc_raw_html_in_list_div,
     pandoc_verbatim_in_list_div,
     pandoc_verbatim_after_nested_list_prose,
