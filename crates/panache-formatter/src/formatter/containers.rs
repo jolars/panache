@@ -164,6 +164,14 @@ impl Formatter {
                         }
                         continue;
                     }
+                } else if child.kind() == SyntaxKind::YAML_METADATA {
+                    self.output.push(' ');
+                    let start = self.output.len();
+                    self.format_node_sync(child, child_indent);
+                    if self.output[start..].starts_with(&" ".repeat(child_indent)) {
+                        self.output.drain(start..start + child_indent);
+                    }
+                    continue;
                 } else if matches!(
                     child.kind(),
                     SyntaxKind::DEFINITION_LIST

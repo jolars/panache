@@ -421,6 +421,14 @@ impl<'a> Planner<'a, '_> {
                     column,
                     empty_opener,
                 } => {
+                    if !commonmark
+                        && indent < *column
+                        && matches!(self.frames.get(matched + 1), Some(Frame::Quote(_)))
+                        && quote_prefix(remaining).is_some_and(|(_, tail)| is_blank_line(tail))
+                    {
+                        matched += 1;
+                        continue;
+                    }
                     if indent < *column || (!commonmark && is_blank_line(remaining)) {
                         break;
                     }

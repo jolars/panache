@@ -229,8 +229,20 @@ impl Formatter {
                     self.output.push_str(&content_prefix);
                     let available_width =
                         self.config.line_width.saturating_sub(content_prefix.len());
-                    self.output
-                        .push_str(&self.horizontal_rule_text(available_width));
+                    if !commonmark
+                        && child.prev_sibling().is_some_and(|prev| {
+                            prev.kind() == SyntaxKind::FOOTNOTE_DEFINITION && {
+                                let text = prev.text().to_string();
+                                let text = text.trim_end();
+                                text.ends_with("]:") && !text.contains('\n')
+                            }
+                        })
+                    {
+                        self.output.push_str("* * *");
+                    } else {
+                        self.output
+                            .push_str(&self.horizontal_rule_text(available_width));
+                    }
                     self.output.push('\n');
                 }
                 SyntaxKind::HEADING => {

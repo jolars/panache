@@ -7180,3 +7180,98 @@ fn pandoc_quoted_div_closer_prefix_is_outside_the_paragraph() {
     assert_eq!(paragraph.text(), "Body\n");
     assert_eq!(paragraph.parent().unwrap().kind(), K::FENCED_DIV);
 }
+
+#[test]
+fn yaml_on_a_footnote_marker_line_keeps_every_source_byte_once() {
+    let source = "[^a]: ---\n    a: b\n    ---\n";
+    for flavor in [Flavor::Pandoc, Flavor::Quarto] {
+        let tree = check(source, &ParserOptions::for_flavor(flavor));
+        let metadata = tree
+            .descendants()
+            .find(|node| node.kind() == K::YAML_METADATA)
+            .unwrap();
+        assert_eq!(metadata.parent().unwrap().kind(), K::FOOTNOTE_DEFINITION);
+        assert!(metadata.text().to_string().starts_with("---\n"));
+    }
+}
+
+#[test]
+fn pandoc_lazy_blocks_stay_in_their_containers() {
+    for (source, kind, owner) in [
+        (
+            "> > 1. First\n  ```python\n> > print(1)\n> > ```\n",
+            K::CODE_BLOCK,
+            K::BLOCK_QUOTE,
+        ),
+        (
+            "Note[^n].\n\n>[^n]:\n| a\n",
+            K::LINE_BLOCK,
+            K::FOOTNOTE_DEFINITION,
+        ),
+        ("- +---+\n  | a |\n+---+\n", K::GRID_TABLE, K::LIST_ITEM),
+        (
+            "- > | A |\n  > | - |\n| a |\n",
+            K::PIPE_TABLE,
+            K::BLOCK_QUOTE,
+        ),
+        (
+            "- > Term\n>\n  > : definition\n",
+            K::DEFINITION_LIST,
+            K::BLOCK_QUOTE,
+        ),
+    ] {
+        let tree = check(source, &ParserOptions::for_flavor(Flavor::Pandoc));
+        let block = tree.descendants().find(|node| node.kind() == kind).unwrap();
+        assert_eq!(block.parent().unwrap().kind(), owner, "{source:?}");
+        if kind == K::PIPE_TABLE || kind == K::GRID_TABLE {
+            assert!(
+                block.descendants().any(|node| node.kind() == K::TABLE_ROW),
+                "{source:?}"
+            );
+        }
+        if kind == K::CODE_BLOCK {
+            assert_eq!(
+                block
+                    .ancestors()
+                    .filter(|node| node.kind() == K::BLOCK_QUOTE)
+                    .count(),
+                2
+            );
+        }
+    }
+}
+
+#[test]
+fn gfm_empty_quoted_footnotes_stop_at_unindented_prose() {
+    let source = "- - >[^n]:\n    >visible\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::Gfm));
+    let prose = tree
+        .descendants()
+        .find(|node| node.kind() == K::PARAGRAPH)
+        .unwrap();
+    assert_eq!(prose.parent().unwrap().kind(), K::BLOCK_QUOTE);
+    assert_eq!(prose.text(), "visible\n");
+}
+
+#[test]
+fn gfm_indented_dash_cells_form_a_pipe_separator() {
+    let source = "A | B\n    - | -\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::Gfm));
+    let table = tree.children().next().unwrap();
+    assert_eq!(table.kind(), K::PIPE_TABLE);
+}
+
+#[test]
+fn commonmark_tab_after_list_prefix_can_indent_a_fence_closer() {
+    let source = "1) ```sh\n   \t```\n   \t\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::CommonMark));
+    let code = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_BLOCK)
+        .unwrap();
+    assert!(
+        code.children()
+            .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
+    );
+    assert!(!code.children().any(|node| node.kind() == K::CODE_CONTENT));
+}

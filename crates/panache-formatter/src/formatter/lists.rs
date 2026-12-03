@@ -1562,7 +1562,7 @@ impl Formatter {
                     && is_literal_setext_underline(underline);
                 let lazy_underline = literal_underline
                     && self.config.dialect() == panache_parser::Dialect::Pandoc
-                    && text_continuation.saturating_sub(total_indent) >= 4;
+                    && text_continuation.saturating_sub(total_indent) >= 2;
                 if i == 0 {
                     self.output.push_str(&" ".repeat(total_indent));
                     self.output
@@ -1834,7 +1834,15 @@ impl Formatter {
                             .filter(|t| t.kind() == SyntaxKind::HORIZONTAL_RULE)
                             .map(|t| t.text().to_string())
                             .collect();
-                        let rule = hr_text.trim();
+                        let mut rule = hr_text.trim();
+                        if self.config.dialect() == panache_parser::Dialect::Pandoc
+                            && try_parse_horizontal_rule(&format!("{marker} {rule}")).is_some()
+                            && child
+                                .next_sibling()
+                                .is_some_and(|next| next.kind() == SyntaxKind::HEADING)
+                        {
+                            rule = "* * *";
+                        }
                         // Joining a dashed rule to a dash marker would turn
                         // the whole list item into a top-level rule.
                         if checkbox.is_none()
@@ -1936,7 +1944,11 @@ impl Formatter {
                         && sentence_lines.is_none()
                         && content_node.is_none()
                         && !has_only_empty_nested_list;
-                    let prev_kind = child.prev_sibling().map(|s| s.kind());
+                    let prev_kind = child
+                        .siblings(rowan::Direction::Prev)
+                        .skip(1)
+                        .find(|sibling| sibling.kind() != SyntaxKind::BLANK_LINE)
+                        .map(|sibling| sibling.kind());
                     let is_first_real_child = !matches!(
                         prev_kind,
                         Some(SyntaxKind::PLAIN)

@@ -1,0 +1,3 @@
+- > Term
+  >
+  > :   definition

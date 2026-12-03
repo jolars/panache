@@ -2,8 +2,8 @@
 
 use super::{
     ContainerPrefix, FOOTNOTE_INDENT_COLUMNS, Frame, ParserOptions, PrefixCursor, StrippedLines,
-    byte_index_at_column, container_ops, count_blockquote_markers, leading_indent, list_tail,
-    pandoc_list_continues, quote_prefix, try_parse_definition_marker,
+    byte_index_at_column, container_ops, count_blockquote_markers, is_blank_line, leading_indent,
+    list_tail, pandoc_list_continues, quote_prefix, try_parse_definition_marker,
 };
 use crate::parser::blocks::definition_lists::next_line_is_definition_marker;
 use crate::parser::blocks::reference_links::try_parse_footnote_marker;
@@ -70,11 +70,18 @@ pub(super) fn definition_term(
         options.extensions.table_captions,
     )?;
     let marker_line = lines[pos + 1 + blanks];
+    let quote_depth = prefix.bq_depth();
     if (blanks > 0
-        && frames.iter().any(|frame| matches!(frame, Frame::Quote(_)))
-        && lines[pos + 1..=pos + 1 + blanks]
-            .iter()
-            .any(|line| ContainerPrefix::strip_required_ops(line, prefix.ops()).is_none()))
+        && quote_depth > 0
+        && lines[pos + 1..=pos + 1 + blanks].iter().any(|line| {
+            if ContainerPrefix::strip_required_ops(line, prefix.ops()).is_some() {
+                return false;
+            }
+            let (depth, tail) = count_blockquote_markers(line);
+            !(options.dialect == crate::Dialect::Pandoc
+                && depth == quote_depth
+                && is_blank_line(tail))
+        }))
         || (frames.iter().any(|frame| body_column(frame).is_some())
             && !prefix.resolve(marker_line).reaches_frame())
     {

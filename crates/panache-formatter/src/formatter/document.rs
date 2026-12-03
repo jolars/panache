@@ -143,9 +143,23 @@ impl Formatter {
                 // Once the quote marker is explicit, this indent makes code.
                 text.trim_start_matches([' ', '\t']).to_owned()
             }
-            Some(SyntaxKind::LIST_ITEM | SyntaxKind::FOOTNOTE_DEFINITION) if indent > 0 => {
+            Some(SyntaxKind::FOOTNOTE_DEFINITION) => {
+                if node
+                    .descendants_with_tokens()
+                    .any(|element| element.kind() == SyntaxKind::LINE_PREFIX)
+                {
+                    let text = text.trim_start_matches([' ', '\t']);
+                    super::raw::reindent_lines(text, 0, indent, false)
+                        .unwrap_or_else(|| text.to_owned())
+                } else {
+                    let bytes = text.len() - text.trim_start_matches([' ', '\t']).len();
+                    let source_indent = Self::advance_col(0, &text[..bytes]);
+                    super::raw::reindent_lines(&text, source_indent, indent, false).unwrap_or(text)
+                }
+            }
+            Some(SyntaxKind::LIST_ITEM) if indent > 0 => {
                 // The first line can still carry source indentation when
-                // the parser accepts a definition in a list item or footnote.
+                // the parser accepts a definition in a list item.
                 let text = text.trim_start_matches([' ', '\t']);
                 super::raw::reindent_lines(text, 0, indent, false)
                     .unwrap_or_else(|| text.to_owned())

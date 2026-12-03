@@ -671,6 +671,8 @@ Output
 Set `horizontal-rule-style = "compact"` to use `---` instead. Panache adds blank
 lines around rules to keep them distinct from heading underlines and metadata
 delimiters. Inside quotes, the separating blank line retains its quote marker.
+In Pandoc-based documents, Panache uses asterisks when hyphens would change the
+surrounding list item or footnote.
 
 ### Blank Lines
 

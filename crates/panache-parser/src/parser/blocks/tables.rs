@@ -1747,6 +1747,11 @@ pub(crate) fn prepare_pipe_table(
     let separator = window.line(separator_pos);
     let alignments = try_parse_pipe_separator(separator)?;
     if config.dialect == Dialect::CommonMark
+        && super::vitepress_containers::frame_indent(
+            separator,
+            &lines[separator_pos][..lines[separator_pos].len() - separator.len()],
+        )
+        .0 < 4
         && super::lists::try_parse_list_marker(separator, config, super::lists::OpenListHint::None)
             .is_some()
     {
@@ -2877,11 +2882,25 @@ pub(crate) fn prepare_grid_table(window: &StrippedLines<'_, '_>) -> Option<Prepa
 
     while end_pos < lines.len() {
         let line = view.line(end_pos);
-        if line.trim().is_empty() || view.ends_container_lines(end_pos) {
+        let full = try_parse_grid_separator(line);
+        let boundary = view.ends_container_lines(end_pos);
+        let lazy_list_border = boundary
+            && row_start < end_pos
+            && full.is_some()
+            && matches!(
+                window.prefix().ops().last(),
+                Some(super::container_prefix::StripOp::ListAdvance(_))
+            )
+            && window.required_continuation_ops().is_some_and(|ops| {
+                let raw = window.raw()[end_pos];
+                matches!(ops.split_last(), Some((super::container_prefix::StripOp::ListAdvance(_), parents))
+                    if ContainerPrefix::strip_required_ops(raw, parents).is_some())
+                    && ContainerPrefix::strip_required_ops(raw, ops).is_none()
+            });
+        if line.trim().is_empty() || boundary && !lazy_list_border {
             break;
         }
 
-        let full = try_parse_grid_separator(line);
         let header_separator = full
             .as_ref()
             .is_some_and(|columns| columns.iter().any(|column| column.is_header_separator));
@@ -2903,6 +2922,9 @@ pub(crate) fn prepare_grid_table(window: &StrippedLines<'_, '_>) -> Option<Prepa
             break;
         }
         end_pos += 1;
+        if lazy_list_border {
+            break;
+        }
     }
 
     if end_pos == actual_start + 1 {
