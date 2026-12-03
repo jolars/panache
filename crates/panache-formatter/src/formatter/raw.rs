@@ -14,10 +14,12 @@ impl Formatter {
         let mut previous = node.first_token().and_then(|token| token.prev_token());
         // A continuation can have prefix tokens immediately before the
         // opener. The preceding newline still starts a new line.
-        while let Some(prefix) = previous
-            .as_ref()
-            .filter(|token| token.kind() == SyntaxKind::LINE_PREFIX)
-        {
+        while let Some(prefix) = previous.as_ref().filter(|token| {
+            matches!(
+                token.kind(),
+                SyntaxKind::LINE_PREFIX | SyntaxKind::WHITESPACE
+            )
+        }) {
             previous = prefix.prev_token();
         }
         previous.is_some_and(|token| !token.text().ends_with('\n'))

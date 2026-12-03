@@ -491,6 +491,16 @@ fn extract_code_block_parts(
         None
     };
     let drop_container_indent = fenced_in_blockquote(node, fenced);
+    let pandoc_inline_list_fence = !commonmark
+        && fenced
+        && node
+            .parent()
+            .and_then(crate::syntax::ListItem::cast)
+            .is_some()
+        && node
+            .first_token()
+            .and_then(|token| token.prev_token())
+            .is_some_and(|token| !token.text().ends_with('\n'));
 
     for child in node.children_with_tokens() {
         match child {
@@ -536,9 +546,15 @@ fn extract_code_block_parts(
                     }
                 }
                 SyntaxKind::CODE_CONTENT => {
+                    // A rendered chunk preamble starts at column zero, so
+                    // list formatting cannot infer a shared indent from it.
+                    let pandoc_list_chunk = pandoc_inline_list_fence
+                        && n.first_child().is_some_and(|child| {
+                            child.kind() == SyntaxKind::HASHPIPE_YAML_PREAMBLE
+                        });
                     let base_indent_cols = if has_fence {
                         fence_indent_cols
-                    } else if list_code_column.is_some() {
+                    } else if list_code_column.is_some() || quoted_indented_code {
                         0
                     } else {
                         4
@@ -551,7 +567,7 @@ fn extract_code_block_parts(
                     for token in n.children_with_tokens() {
                         match token {
                             NodeOrToken::Token(t) => match t.kind() {
-                                SyntaxKind::LINE_PREFIX if vitepress => {}
+                                SyntaxKind::LINE_PREFIX if vitepress || pandoc_list_chunk => {}
                                 SyntaxKind::LINE_PREFIX
                                     if at_line_start && !t.text().trim().is_empty() =>
                                 {
@@ -572,8 +588,21 @@ fn extract_code_block_parts(
                                         let columns = end.saturating_sub(start.max(code_column));
                                         line_indent.push_str(&" ".repeat(columns));
                                         saw_blockquote_marker = false;
-                                    } else if (pandoc_quote && !has_fence || quoted_indented_code)
-                                        && t.text().contains('\t')
+                                    } else if quoted_indented_code
+                                        && t.kind() == SyntaxKind::WHITESPACE
+                                    {
+                                        // Consume the Markdown indent at its source column.
+                                        // A tab beyond that indent is part of the code.
+                                        let (spaces, tail) = strip_code_indent_from(
+                                            t.text(),
+                                            source_column(&t),
+                                            4,
+                                            quote_tab_indent(&t).is_some(),
+                                        );
+                                        line_indent.extend(std::iter::repeat_n(' ', spaces));
+                                        line_indent.push_str(tail);
+                                        saw_blockquote_marker = false;
+                                    } else if pandoc_quote && !has_fence && t.text().contains('\t')
                                     {
                                         let columns =
                                             indent_columns_from(t.text(), source_column(&t))
@@ -677,7 +706,7 @@ fn extract_code_block_parts(
                                 _ => {}
                             },
                             NodeOrToken::Node(inner_node) => {
-                                let node_text = if commonmark
+                                let node_text = if (commonmark || pandoc_list_chunk)
                                     && inner_node.kind() == SyntaxKind::HASHPIPE_YAML_PREAMBLE
                                 {
                                     // YAML prefixes retain the source list and quote

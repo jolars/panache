@@ -66,6 +66,7 @@ use super::blocks::tables::{
 use super::blocks::vitepress_containers::{Leaf as VitePressLeaf, OpenContainer};
 use super::diagnostics::Diagnostics;
 use super::inlines::code_spans::{bare_backtick_run, has_pending_code_span_opener};
+use super::inlines::math::try_parse_display_math;
 use super::inlines::refdef_map::{RefdefMap, normalize_label};
 use super::utils::container_stack::{OpenDisplayMath, leading_indent};
 use super::utils::helpers::{is_blank_line, split_lines_inclusive, trim_end_newlines};
@@ -302,6 +303,21 @@ impl ParagraphMath {
         !options.extensions.tex_math_jupyter
             && (!self.environments.is_empty() || self.display.is_some() && !is_blank_line(content))
     }
+
+    fn ends_standalone_gfm_display<'a>(
+        &self,
+        options: &ParserOptions,
+        text: impl FnOnce() -> &'a str,
+    ) -> bool {
+        if !options.extensions.tex_math_gfm
+            || !options.extensions.tex_math_dollars
+            || (!self.closed_display && self.lines != 1)
+        {
+            return false;
+        }
+        let text = text().trim();
+        try_parse_display_math(text).is_some_and(|(len, _)| len == text.len())
+    }
 }
 
 /// A bare run can close a code span in an open Pandoc paragraph. Only
@@ -342,7 +358,10 @@ fn plan<'a>(
         .filter(|closer| !closer.supplies_blank)
         .map(|closer| (closer.line, false));
     while let Some(&line) = lines.get(pos) {
-        let paragraph = matches!(blocks.last(), Some(Block::Paragraph(..)));
+        let after_display = matches!(blocks.last(), Some(Block::Paragraph(range, _))
+            if math.ends_standalone_gfm_display(options, || source_span(input, lines, range.clone())))
+            && try_parse_setext_heading(&["text\n", line], 0).is_none();
+        let paragraph = !after_display && matches!(blocks.last(), Some(Block::Paragraph(..)));
         let fresh = !paragraph;
         if fresh {
             math.clear();
@@ -514,6 +533,7 @@ fn plan<'a>(
             divs.push(indent);
             blocks.push(Block::OpenDiv(pos, fence));
         } else if indent < 4
+            && paragraph
             && !(options.extensions.tex_math_gfm && math.closed_display)
             && matches!(marker, Some(b'=' | b'-'))
             && let Some(Block::Paragraph(range, _)) = blocks.last_mut()
@@ -926,7 +946,11 @@ fn plan<'a>(
                 1
             };
             for (i, line) in (pos..).zip(&lines[pos..pos + count]) {
-                push_paragraph(&mut blocks, i);
+                if after_display && i == pos {
+                    blocks.push(Block::Paragraph(i..i + 1, K::PARAGRAPH));
+                } else {
+                    push_paragraph(&mut blocks, i);
+                }
                 math.update(line, options, true);
             }
             pos += count;

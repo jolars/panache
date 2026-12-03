@@ -1205,6 +1205,13 @@ pub(super) fn plan<'a>(
             pos += 1;
             continue;
         }
+        if planner
+            .math
+            .ends_standalone_gfm_display(options, || planner.paragraph.text())
+            && try_parse_setext_heading(&["text\n", remaining], 0).is_none()
+        {
+            planner.flush();
+        }
         if vitepress_containers
             && is_blank_line(remaining)
             && let Some(owner) = planner
@@ -4076,7 +4083,9 @@ pub(super) fn plan<'a>(
             let dispatch = prefix.strip_dispatch_line(line);
             let in_list = ops.iter().any(|op| matches!(op, StripOp::ListAdvance(_)));
             let in_quote = ops.contains(&StripOp::BlockQuoteMarker);
-            let lazy_list_rows = in_list && !in_quote && (opened_item || bare_item_block);
+            let lazy_list_rows = in_list
+                && !in_quote
+                && (opened_item || bare_item_block || planner.div_source() != DivSource::Ordinary);
             // Pandoc leaves an underindented separator at its original
             // column. A lazy separator still needs fewer than four spaces
             // of indent when the list cannot consume them.
@@ -4297,6 +4306,8 @@ pub(super) fn plan<'a>(
                             .is_some_and(|line| try_parse_pipe_separator(line).is_some()))
                         || (!commonmark
                             && (quote_prefix(tail).is_some()
+                                || (options.extensions.fenced_divs
+                                    && try_parse_div_fence_open(tail).is_some())
                                 || (!tail.starts_with([' ', '\t'])
                                     && try_parse_atx_heading(tail).is_some())
                                 || (!is_blank_line(tail)
@@ -4377,8 +4388,7 @@ pub(super) fn plan<'a>(
                     DivSource::BufferedListItem
                 }
             } else if matches!(planner.frames.last(), Some(Frame::Item { .. }))
-                && pos > 0
-                && is_blank_line(lines[pos - 1])
+                && (bare_item_block || pos > 0 && is_blank_line(lines[pos - 1]))
             {
                 DivSource::ListItem
             } else {
@@ -5588,7 +5598,14 @@ pub(super) fn plan<'a>(
                             planner.frames.as_slice(),
                             [outer @ .., Frame::Quote(_), Frame::List { .. }, Frame::Item { .. }]
                                 if outer.iter().any(|frame| matches!(frame, Frame::Item { .. }))
-                        ))
+                        )
+                        // Keep the list padding outside multi-line TeX
+                        // arguments in the inline paragraph.
+                        && !(options.extensions.raw_tex
+                            && planner.paragraph.text().lines().next().is_some_and(|first| {
+                                raw_blocks::can_start_raw_command(first)
+                                    && super::super::inlines::latex::try_parse_latex_command(first).is_none()
+                            })))
                 && let Some(Prefix::Indent(indent)) = prefixes.pop()
             {
                 remaining = &line[line.len() - remaining.len() - indent.len()..];

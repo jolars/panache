@@ -3021,21 +3021,25 @@ fn quarto_html_comment_before_complete_tags_stays_local() {
 #[test]
 fn quarto_html_looking_code_preserves_distant_token_reuse() {
     let options = ParserOptions::for_flavor(Flavor::Quarto);
-    let input = format!(
-        "Inline <em>example</em>.\n\n```text\n{}>\n```\n\nA person cant finish yet.\n",
-        "<div\n".repeat(8000)
-    );
-    let tree = check(&input, &options);
-    let start = input.find("cant").unwrap() + 3;
-    let edit = Edit {
-        range: start..start,
-        insert: "'".into(),
-    };
-    let updated = edit.apply(&input);
-    let result = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
-        .expect("HTML-looking code leaves the distant prose edit eligible for reuse");
-    assert_eq!(result.strategy, ReparseStrategy::Token);
-    assert_eq!(result.green, check(&updated, &options).green().to_owned());
+    for (fence, listing) in [
+        ("```", "<div\n".repeat(8000) + ">\n"),
+        ("~~~", "<div>text</div>\n".repeat(8000)),
+    ] {
+        let input = format!(
+            "Inline <em>example</em>.\n\n{fence}text\n{listing}{fence}\n\n<hr>\n\nA person cant finish yet.\n"
+        );
+        let tree = check(&input, &options);
+        let start = input.find("cant").unwrap() + 3;
+        let edit = Edit {
+            range: start..start,
+            insert: "'".into(),
+        };
+        let updated = edit.apply(&input);
+        let result = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options)
+            .expect("HTML-looking code leaves the distant prose edit eligible for reuse");
+        assert_eq!(result.strategy, ReparseStrategy::Token);
+        assert_eq!(result.green, check(&updated, &options).green().to_owned());
+    }
 }
 
 #[test]
@@ -7274,4 +7278,92 @@ fn commonmark_tab_after_list_prefix_can_indent_a_fence_closer() {
             .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
     );
     assert!(!code.children().any(|node| node.kind() == K::CODE_CONTENT));
+}
+
+#[test]
+fn pandoc_div_after_bare_item_is_closed_inside_the_item() {
+    let input = "-\n::: {.note}\n x\n :::\n";
+    let tree = check(input, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let div = tree
+        .descendants()
+        .find(|node| node.kind() == K::FENCED_DIV)
+        .unwrap();
+    assert_eq!(div.parent().unwrap().kind(), K::LIST_ITEM);
+    assert_eq!(div.last_child().unwrap().kind(), K::DIV_FENCE_CLOSE);
+}
+
+#[test]
+fn pandoc_list_div_keeps_lazy_pipe_table_rows() {
+    let input = "- ::: {.note}\n    A | B\n--|--\na | b\n  :::\n";
+    let tree = check(input, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let table = tree
+        .descendants()
+        .find(|node| node.kind() == K::PIPE_TABLE)
+        .unwrap();
+    assert_eq!(table.parent().unwrap().kind(), K::FENCED_DIV);
+    assert!(table.text().to_string().contains("a | b"));
+}
+
+#[test]
+fn gfm_setext_heading_starts_after_closed_display_math() {
+    let options = ParserOptions::for_flavor(Flavor::Gfm);
+    for (input, owner) in [
+        ("$$\nx $$\nTitle\n---\n", K::DOCUMENT),
+        ("$$x$$\nTitle\n---\n", K::DOCUMENT),
+        ("> $$\n> x $$\n> Title\n> ---\n", K::BLOCK_QUOTE),
+        ("- $$\n  x $$\n  Title\n  ---\n", K::LIST_ITEM),
+    ] {
+        let tree = check(input, &options);
+        let container = tree
+            .descendants()
+            .find(|node| node.kind() == owner)
+            .unwrap();
+        let mut blocks = container.children();
+        let math = blocks.next().unwrap();
+        assert!(
+            math.descendants()
+                .any(|node| node.kind() == K::DISPLAY_MATH)
+        );
+        let title = blocks.next().unwrap();
+        assert_eq!(title.kind(), K::HEADING);
+        assert!(
+            !title
+                .descendants()
+                .any(|node| node.kind() == K::DISPLAY_MATH)
+        );
+    }
+}
+
+#[test]
+fn pandoc_quoted_tabbed_list_continuation_keeps_the_nested_sibling() {
+    let tree = check(
+        "> -\t- a\n>  \t- b\n",
+        &ParserOptions::for_flavor(Flavor::Pandoc),
+    );
+    let inner = tree
+        .descendants()
+        .filter(|node| node.kind() == K::LIST)
+        .nth(1)
+        .unwrap();
+    assert_eq!(
+        inner
+            .children()
+            .filter(|node| node.kind() == K::LIST_ITEM)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn pandoc_quoted_nested_list_tex_excludes_the_continuation_prefix() {
+    let input = "- > - \\newcommand{\\foo}{\n  >   Literal text\n  >   }\n";
+    let tree = check(input, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let command = tree
+        .descendants()
+        .find(|node| node.kind() == K::LATEX_COMMAND)
+        .unwrap();
+    assert_eq!(
+        panache_parser::syntax::text_without_line_prefixes(&command),
+        "\\newcommand{\\foo}{\nLiteral text\n}"
+    );
 }

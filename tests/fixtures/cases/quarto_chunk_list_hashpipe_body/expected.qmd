@@ -1,0 +1,5 @@
+- ```{python}
+  #| echo: true
+
+  print(1)
+  ```

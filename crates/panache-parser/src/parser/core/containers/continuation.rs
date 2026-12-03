@@ -9,6 +9,7 @@ use super::{
     try_parse_list_marker, try_parse_list_marker_at_indent, vitepress,
 };
 use crate::options::Dialect;
+use crate::parser::utils::container_stack::match_indent;
 
 use super::{
     ListMarker, PrefixCursor, advance_list_indent, marker, pandoc_list_continues, quote_tail,
@@ -421,6 +422,19 @@ impl<'a> Planner<'a, '_> {
                     column,
                     empty_opener,
                 } => {
+                    // The marker's padding was measured at the source tab
+                    // stop. A continuation after a quote can reach the same
+                    // column without the tab straddling the item indent.
+                    let quoted_tab_indent = (!commonmark
+                        && remaining[..indent_bytes].contains('\t')
+                        && prefixes
+                            .iter()
+                            .any(|prefix| matches!(prefix, Prefix::Quote(_, true))))
+                    .then(|| {
+                        let start = vitepress::prefix_column(&line[..line.len() - remaining.len()]);
+                        match_indent(remaining, start, *column)
+                    })
+                    .filter(|indent| indent.columns == *column);
                     if !commonmark
                         && indent < *column
                         && matches!(self.frames.get(matched + 1), Some(Frame::Quote(_)))
@@ -429,10 +443,15 @@ impl<'a> Planner<'a, '_> {
                         matched += 1;
                         continue;
                     }
-                    if indent < *column || (!commonmark && is_blank_line(remaining)) {
+                    if (indent < *column && quoted_tab_indent.is_none())
+                        || (!commonmark && is_blank_line(remaining))
+                    {
                         break;
                     }
-                    let bytes = gobbled_indent_prefix_len(remaining, *column);
+                    let bytes = quoted_tab_indent.map_or_else(
+                        || gobbled_indent_prefix_len(remaining, *column),
+                        |indent| indent.bytes,
+                    );
                     let (indent, tail) = remaining.split_at(bytes);
                     list_columns += column;
                     prefixes.push(Prefix::Indent(indent));

@@ -1902,6 +1902,8 @@ impl Formatter {
                         let content_indent = list_indent.hanging_indent(total_indent);
                         if self.config.dialect() == panache_parser::Dialect::CommonMark
                             || quoted
+                            || (child.kind() == SyntaxKind::HTML_BLOCK
+                                && html_offset != content_indent)
                             || (child.kind() == SyntaxKind::HTML_BLOCK_DIV
                                 && (html_offset != self.container_content_offset(&child)
                                     || (html_offset != content_indent

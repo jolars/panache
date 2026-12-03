@@ -436,13 +436,41 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
     use memchr::{memrchr, memrchr2};
 
     // Find a possible unfinished opener before walking the intervening
-    // text. Reuse CST boundaries when the nearby tag bytes don't settle
-    // the guard, and jump over code containing apparent openers.
+    // text. A fence between candidates can end a code block full of tags.
+    // Use that byte-level hint to avoid looking up every complete HTML tag.
+    let bytes = prefix.as_bytes();
     let mut search_end = prefix.len();
+    let mut fence_search_end = search_end;
+    let mut fence_hint = None;
     loop {
-        let Some(offset) = memrchr(b'<', &prefix.as_bytes()[..search_end]) else {
+        let Some(offset) = memrchr(b'<', &bytes[..search_end]) else {
             return false;
         };
+        let fence = fence_hint.get_or_insert_with(|| {
+            let mut end = fence_search_end;
+            while let Some(last) = memrchr2(b'`', b'~', &bytes[..end]) {
+                if last >= 2 && bytes[last - 2..last] == [bytes[last]; 2] {
+                    return Some(last);
+                }
+                end = last;
+            }
+            None
+        });
+        if fence.is_some_and(|marker| marker > offset) {
+            fence_search_end = offset;
+            fence_hint = None;
+            let range = rowan::TextRange::at((offset as u32).into(), 1.into());
+            if let Some(block) = tree.child_or_token_at_range(range)
+                && block.kind() == SyntaxKind::CODE_BLOCK
+            {
+                let range = block.text_range();
+                if usize::from(range.end()) <= prefix.len() {
+                    search_end = usize::from(range.start());
+                    fence_search_end = search_end;
+                    continue;
+                }
+            }
+        }
         let before_next_tag = &prefix[offset + 1..search_end];
         search_end = offset;
         let tail = &prefix[offset..];
