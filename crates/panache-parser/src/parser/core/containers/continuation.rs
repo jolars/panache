@@ -6,7 +6,7 @@ use super::{
     is_blank_line, is_directive_closing_fence, leading_indent, markers_match,
     pandoc_quote_dispatch_tail, quote_prefix, quote_prefix_with_indent, raw_blocks,
     restore_trailing_indent, try_parse_atx_heading, try_parse_horizontal_rule,
-    try_parse_list_marker, vitepress,
+    try_parse_list_marker, try_parse_list_marker_at_indent, vitepress,
 };
 use crate::options::Dialect;
 
@@ -119,7 +119,13 @@ impl<'a> Planner<'a, '_> {
                     };
                     let next_indent = prefix.indent();
                     if next_indent < *column || *empty_opener {
-                        if let Some(next) = marker(next, options)
+                        if next_indent < 4
+                            && let Some(next) = try_parse_list_marker_at_indent(
+                                next,
+                                next_indent,
+                                options,
+                                super::OpenListHint::None,
+                            )
                             && markers_match(first, &next.marker, options.dialect)
                         {
                             // Keep the blank in an ordered sublist
@@ -330,7 +336,16 @@ impl<'a> Planner<'a, '_> {
                     prefixes.push(prefix);
                     remaining = tail;
                     indented_quote_tail = Some(tail);
-                    if !commonmark && let Some(content) = pandoc_quote_dispatch_tail(line, tail) {
+                    if !commonmark
+                        && let Some(content) =
+                            pandoc_quote_dispatch_tail(line, tail).or_else(|| {
+                                let column = self.frames.get(matched + 1).and_then(body_column)?;
+                                let content = tail.strip_prefix('\t')?;
+                                (line[..line.len() - tail.len()].ends_with('>')
+                                    && leading_indent(content).0 >= column)
+                                    .then_some(content)
+                            })
+                    {
                         prefixes.push(Prefix::Indent(&tail[..1]));
                         remaining = content;
                     }

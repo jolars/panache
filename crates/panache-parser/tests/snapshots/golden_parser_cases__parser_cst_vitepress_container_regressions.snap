@@ -29,7 +29,8 @@ DOCUMENT@0..306
                 VITEPRESS_CONTAINER_TYPE@25..32 "warning"
                 NEWLINE@32..33 "\n"
               PARAGRAPH@33..43
-                TEXT@33..42 "    Hello"
+                LINE_PREFIX@33..37 "    "
+                TEXT@37..42 "Hello"
                 NEWLINE@42..43 "\n"
               VITEPRESS_CONTAINER_CLOSE@43..51
                 LINE_PREFIX@43..47 "    "

@@ -353,6 +353,13 @@ pub(super) fn prepare_body<'a>(
     {
         content.truncate(1);
     }
+    let may_fuse = may_fuse
+        || (mode == BodyHtml::DefinitionStart
+            && matches!(kind, HtmlBlockType::Comment)
+            && content.windows(2).find_map(|lines| {
+                let (_, tail) = lines[0].split_once("-->")?;
+                Some(super::try_parse_setext_heading(&[tail, lines[1]], 0).is_some())
+            }) == Some(true));
     let inner = prepare_with_closer(
         StrippedLines::new(&content, 0, &ContainerPrefix::default()),
         kind,

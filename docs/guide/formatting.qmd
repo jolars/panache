@@ -339,6 +339,9 @@ When Pandoc reads a table, it uses these proportions only if a source row is
 longer than its configured width (72 columns by default). Panache keeps enough
 padding to stay above that threshold.
 
+A caption above a pipe table stays there when moving it would absorb a following
+link reference definition.
+
 Input
 
 :   ```markdown

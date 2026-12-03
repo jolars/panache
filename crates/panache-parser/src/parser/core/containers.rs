@@ -1160,10 +1160,11 @@ pub(super) fn plan<'a>(
                 Some(Event::Atx(..) | Event::Setext(..) | Event::HeldSetext(..))
             );
         let after_line_or_tex_block = !commonmark
-            && matches!(
-                planner.events.last(),
-                Some(Event::LineBlock(..) | Event::RawTex(..))
-            )
+            && matches!(planner.events.last(), Some(Event::LineBlock(..)))
+            || !commonmark
+                && pos > 0
+                && !is_blank_line(lines[pos - 1])
+                && matches!(planner.events.last(), Some(Event::RawTex(..)))
             || !commonmark
                 && options.extensions.tex_math_gfm
                 && match planner.events.last() {
@@ -2075,8 +2076,7 @@ pub(super) fn plan<'a>(
                             | Event::PlannedIndentedCode(..)
                     )
                 );
-            let after_item_block = matches!(unmatched, Some(Frame::Item { .. }))
-                && matches!(planner.frames[matched..], [Frame::Item { .. }])
+            let after_item_block = matches!(planner.frames[matched..], [Frame::Item { .. }])
                 && matches!(
                     planner.events.last(),
                     Some(
@@ -2086,6 +2086,25 @@ pub(super) fn plan<'a>(
                             | Event::PlannedIndentedCode(..)
                     )
                 );
+            let unmatched_quoted_item = matches!(
+                &planner.frames[matched..],
+                [quotes @ .., Frame::List { .. }, Frame::Item { .. }]
+                    if !quotes.is_empty() && quotes.iter().all(|frame| matches!(frame, Frame::Quote(_)))
+            );
+            let quoted_item_after_code = !commonmark
+                && unmatched_quoted_item
+                && matches!(
+                    planner.events.last(),
+                    Some(Event::IndentedCode(..) | Event::PlannedIndentedCode(..))
+                );
+            let after_footnote_reference = !commonmark
+                && pos > 0
+                && !is_blank_line(lines[pos - 1])
+                && matches!(planner.events.last(), Some(Event::Reference(..)))
+                && matches!(planner.frames[matched..], [.., Frame::Footnote])
+                && planner.frames[matched..]
+                    .iter()
+                    .all(|frame| matches!(frame, Frame::Quote(_) | Frame::Footnote));
             let after_quote_table = matches!(planner.frames.last(), Some(Frame::Quote(_)))
                 && matches!(
                     planner.events.last(),
@@ -2252,6 +2271,8 @@ pub(super) fn plan<'a>(
                     || !commonmark && after_quote_table && only_unmatched_quotes)
                     && planner.paragraph.is_empty()
                     && try_parse_horizontal_rule(remaining).is_some())
+                || ((after_footnote_reference || quoted_item_after_code)
+                    && try_parse_atx_heading(remaining).is_some())
                 || (after_pandoc_block
                     && planner.paragraph.is_empty()
                     && (try_parse_atx_heading(remaining).is_some()
@@ -2320,8 +2341,8 @@ pub(super) fn plan<'a>(
                         planner.frames[matched..],
                         [Frame::Item { .. } | Frame::Quote(_)]
                             | [Frame::Item { .. }, Frame::Quote(_)]
-                            | [Frame::Quote(_), Frame::List { .. }, Frame::Item { .. }]
-                    ) && try_parse_atx_heading(remaining).is_some())
+                    ) || unmatched_quoted_item)
+                        && try_parse_atx_heading(remaining).is_some()
                     || (matches!(unmatched, Some(Frame::Quote(_)))
                         && options.extensions.line_blocks
                         && try_parse_line_block_start(remaining).is_some()))
@@ -3098,7 +3119,7 @@ pub(super) fn plan<'a>(
                 if !commonmark
                     && options.extensions.pipe_tables
                     && !options.extensions.four_space_rule
-                    && next.spaces_after_bytes < next.spaces_after_cols
+                    && remaining[marker_end..marker_end + next.spaces_after_bytes].contains('\t')
                     && tail.contains('|')
                     && let Some(next_line) = lines.get(pos + 1)
                 {
@@ -3106,7 +3127,7 @@ pub(super) fn plan<'a>(
                     let byte_column = indent + next.marker_len + next.spaces_after_bytes;
                     if let Some(next_tail) =
                         ContainerPrefix::strip_required_ops(next_line, &parent_ops)
-                        && leading_indent(next_tail).0 < column
+                        && leading_indent(next_tail).0 <= column
                         && list_tail(next_tail, byte_column)
                             .is_some_and(|separator| try_parse_pipe_separator(separator).is_some())
                     {
@@ -3464,7 +3485,7 @@ pub(super) fn plan<'a>(
                         .is_some()
                 }) || try_parse_atx_heading(remaining).is_some()
                     || try_parse_horizontal_rule(remaining).is_some()
-                    || leading_indent(remaining).0 >= 4)
+                    || (!opened_item && leading_indent(remaining).0 >= 4))
             {
                 planner.structural_prefixes(prefixes);
                 let mut text = InlineContent::default();
@@ -5451,9 +5472,7 @@ pub(super) fn plan<'a>(
             {
                 remaining = &line[line.len() - remaining.len() - indent.len()..];
             }
-            if planner.div_source() == DivSource::ListItem
-                || matches!(planner.frames.last(), Some(Frame::VitePress { .. }))
-            {
+            if planner.div_source() == DivSource::ListItem {
                 remaining = restore_trailing_indent(line, remaining, &mut prefixes);
             }
             if matches!(

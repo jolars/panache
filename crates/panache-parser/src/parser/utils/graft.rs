@@ -33,7 +33,7 @@ pub(crate) fn graft_html_block_lift(
     let trailing = &children[1..];
     match trailing {
         [] => {}
-        [paragraph] if paragraph.kind() == SyntaxKind::PARAGRAPH => {}
+        [block] if matches!(block.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::HEADING) => {}
         [line_block, ..] if line_block.kind() == SyntaxKind::LINE_BLOCK => {}
         _ => return false,
     }

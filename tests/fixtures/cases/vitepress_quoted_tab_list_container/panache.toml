@@ -1,0 +1,3 @@
+flavor = "vitepress"
+[format]
+wrap = "preserve"

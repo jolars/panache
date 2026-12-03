@@ -6927,3 +6927,119 @@ fn pandoc_fence_and_definition_lookahead_respects_block_ownership() {
         assert_eq!(block.parent().unwrap().kind(), parent, "{source:?}");
     }
 }
+
+#[test]
+fn pandoc_quoted_tab_simple_table_keeps_header_cells() {
+    let source = ">\tA  B\n>\t-- --\n>\tx  y\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let header = tree
+        .descendants()
+        .find(|node| node.kind() == K::TABLE_HEADER)
+        .unwrap();
+    let cells: Vec<_> = header
+        .children()
+        .filter(|node| node.kind() == K::TABLE_CELL)
+        .map(|node| node.text().to_string())
+        .collect();
+    assert_eq!(cells, ["A", "B"]);
+}
+
+#[test]
+fn tab_indented_pipe_tables_stay_in_their_containers() {
+    for (flavor, source, owner) in [
+        (
+            Flavor::Pandoc,
+            "> -\tx | y\n>   --|--\n>   a | b\n",
+            K::LIST_ITEM,
+        ),
+        (
+            Flavor::Gfm,
+            ">\tx | y\n>\t--|--\n>\ta | b\n",
+            K::BLOCK_QUOTE,
+        ),
+    ] {
+        let tree = check(source, &ParserOptions::for_flavor(flavor));
+        let table = tree
+            .descendants()
+            .find(|node| node.kind() == K::PIPE_TABLE)
+            .unwrap();
+        assert_eq!(table.parent().unwrap().kind(), owner, "{source:?}");
+    }
+}
+
+#[test]
+fn pandoc_lazy_headings_keep_their_container() {
+    for (source, owner) in [
+        ("> > - # Heading\n# Followup\n", K::LIST_ITEM),
+        ("> -     code\n# Followup\n", K::LIST_ITEM),
+        (
+            "> [^n]:\n>     [r]: /x\n# Followup\n\nSee [^n].\n",
+            K::FOOTNOTE_DEFINITION,
+        ),
+        ("Term\n:   <!--\n    --> Followup\n    ---\n", K::DEFINITION),
+    ] {
+        let tree = check(source, &ParserOptions::for_flavor(Flavor::Pandoc));
+        let heading = tree
+            .descendants()
+            .find(|node| node.kind() == K::HEADING && node.text().to_string().contains("Followup"))
+            .unwrap();
+        assert_eq!(heading.parent().unwrap().kind(), owner, "{source:?}");
+    }
+}
+
+#[test]
+fn pandoc_tab_padded_footnote_reference_resolves_from_the_document() {
+    let source = ">\t[^n]:\n>\t    [r]: /x\n\n[r]\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let definition = tree
+        .descendants()
+        .find(|node| node.kind() == K::REFERENCE_DEFINITION)
+        .unwrap();
+    assert_eq!(definition.parent().unwrap().kind(), K::FOOTNOTE_DEFINITION);
+    let paragraph = tree.children().last().unwrap();
+    assert!(paragraph.children().any(|node| node.kind() == K::LINK));
+}
+
+#[test]
+fn pandoc_tab_list_code_and_rule_are_separate_blocks() {
+    let source = "-\t  literal\n    ---\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let item = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST_ITEM)
+        .unwrap();
+    assert_eq!(
+        item.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::CODE_BLOCK, K::HORIZONTAL_RULE]
+    );
+}
+
+#[test]
+fn pandoc_blank_after_raw_tex_ends_list_continuation() {
+    let source = "-\n  \\begin{verbatim}\n\nFollowup.\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let paragraph = tree.children().last().unwrap();
+    assert_eq!(paragraph.kind(), K::PARAGRAPH);
+    assert_eq!(paragraph.text(), "Followup.\n");
+}
+
+#[test]
+fn pandoc_bare_pipe_after_inline_tex_stays_in_the_paragraph() {
+    let source = "\\noindent\n|\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let paragraph = tree.children().next().unwrap();
+    assert_eq!(paragraph.kind(), K::PARAGRAPH);
+    assert_eq!(paragraph.text(), source);
+}
+
+#[test]
+fn commonmark_quoted_tab_blank_keeps_one_list() {
+    let source = ">\t- a\n>\t- b\n>\t\n>\t- c\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::CommonMark));
+    assert_eq!(
+        tree.descendants()
+            .filter(|node| node.kind() == K::LIST)
+            .count(),
+        1
+    );
+}

@@ -1554,6 +1554,13 @@ impl Formatter {
                     .first()
                     .is_some_and(|line| line.contains('|'));
             for (i, line) in preserve_lines.iter().enumerate() {
+                let underline = line.trim_start_matches([' ', '\t']);
+                let literal_underline = matches!(wrap_mode, WrapMode::Preserve)
+                    && i > 0
+                    && is_literal_setext_underline(underline);
+                let lazy_underline = literal_underline
+                    && self.config.dialect() == panache_parser::Dialect::Pandoc
+                    && text_continuation.saturating_sub(total_indent) >= 4;
                 if i == 0 {
                     self.output.push_str(&" ".repeat(total_indent));
                     self.output
@@ -1564,13 +1571,15 @@ impl Formatter {
                         self.output.push_str(cb);
                         self.output.push(' ');
                     }
+                } else if lazy_underline {
+                    // Aligning a lazy underline with the list body can make it a heading.
+                    self.output.push_str(&" ".repeat(text_continuation - 1));
                 } else {
                     self.output.push_str(&" ".repeat(text_continuation));
                 }
-                if matches!(wrap_mode, WrapMode::Preserve)
+                if literal_underline
+                    && underline == line
                     && self.config.dialect() == panache_parser::Dialect::CommonMark
-                    && i > 0
-                    && is_literal_setext_underline(line)
                 {
                     self.output.push('\\');
                 }
@@ -1585,12 +1594,13 @@ impl Formatter {
                     self.output.push('\\');
                     self.output.push_str(&line[delimiter..]);
                 } else {
-                    self.output
-                        .push_str(if matches!(wrap_mode, WrapMode::Preserve) {
-                            line
-                        } else {
-                            trim_prose_indent(node, line)
-                        });
+                    self.output.push_str(if lazy_underline {
+                        underline
+                    } else if matches!(wrap_mode, WrapMode::Preserve) {
+                        line
+                    } else {
+                        trim_prose_indent(node, line)
+                    });
                 }
                 if !has_only_empty_nested_list {
                     self.output.push('\n');

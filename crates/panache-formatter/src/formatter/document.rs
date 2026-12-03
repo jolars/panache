@@ -143,9 +143,9 @@ impl Formatter {
                 // Once the quote marker is explicit, this indent makes code.
                 text.trim_start_matches([' ', '\t']).to_owned()
             }
-            Some(SyntaxKind::LIST_ITEM) if indent > 0 => {
+            Some(SyntaxKind::LIST_ITEM | SyntaxKind::FOOTNOTE_DEFINITION) if indent > 0 => {
                 // The first line can still carry source indentation when
-                // the parser accepts a definition in a bare list item.
+                // the parser accepts a definition in a list item or footnote.
                 let text = text.trim_start_matches([' ', '\t']);
                 super::raw::reindent_lines(text, 0, indent, false)
                     .unwrap_or_else(|| text.to_owned())
@@ -164,12 +164,14 @@ impl Formatter {
             // A blank would let a standalone tag start a raw HTML block.
             && !(self.config.dialect() == panache_parser::Dialect::CommonMark
                 && matches!(next.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN)
-                && next
-                    .first_child()
+                && (next.first_child()
                     .is_some_and(|child| child.kind() == SyntaxKind::INLINE_HTML)
-                && node
-                    .parent()
-                    .is_some_and(|parent| parent.kind() == SyntaxKind::BLOCK_QUOTE))
+                    && node.parent().is_some_and(|parent| parent.kind() == SyntaxKind::BLOCK_QUOTE)
+                    || self.config.wrap == Some(crate::config::WrapMode::Preserve)
+                        && next.first_token().is_some_and(|token| {
+                            token.text().starts_with("    ")
+                                || token.text().trim_start_matches(' ').starts_with('\t')
+                        })))
             && !self.output.ends_with("\n\n")
         {
             self.output.push('\n');

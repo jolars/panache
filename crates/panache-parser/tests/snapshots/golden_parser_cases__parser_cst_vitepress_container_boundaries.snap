@@ -86,7 +86,8 @@ DOCUMENT@0..536
           VITEPRESS_CONTAINER_TITLE@295..304 "In a list"
           NEWLINE@304..305 "\n"
         PARAGRAPH@305..320
-          TEXT@305..319 "  A list body."
+          LINE_PREFIX@305..307 "  "
+          TEXT@307..319 "A list body."
           NEWLINE@319..320 "\n"
     LIST_ITEM@320..342
       LIST_MARKER@320..321 "-"

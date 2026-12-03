@@ -103,7 +103,18 @@ impl Formatter {
 
         // Reflowing would break grid table continuations, bookdown text references,
         // and LaTeX in fenced divs, so keep their source lines.
-        let keep_line_breaks = self.is_grid_table_continuation_paragraph(node)
+        let tex_with_line_block_marker = self.config.parser_extensions.line_blocks
+            && node
+                .first_child()
+                .is_some_and(|child| child.kind() == SyntaxKind::LATEX_COMMAND)
+            && node
+                .text()
+                .to_string()
+                .lines()
+                .skip(1)
+                .any(|line| line.trim_end() == "|");
+        let keep_line_breaks = tex_with_line_block_marker
+            || self.is_grid_table_continuation_paragraph(node)
             || (self.config.formatter_extensions.bookdown_references
                 && paragraphs::is_bookdown_text_reference(node))
             || (self.fenced_div_depth > 0 && self.contains_latex_command(node));

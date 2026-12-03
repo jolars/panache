@@ -223,30 +223,41 @@ pub(crate) fn html_closer_ends_lines(prefix: &ContainerPrefix, raw: &str) -> boo
 /// the window, which preserves the indent bytes. This reproduces the old
 /// grid path's `stripped[dispatch] = prefix.strip(...)` override, but
 /// lazily.
-pub(crate) struct UniformStripView<'s, 'a, 'p>(pub(crate) &'s StrippedLines<'a, 'p>);
+struct UniformStripView<'s, 'a, 'p> {
+    window: &'s StrippedLines<'a, 'p>,
+    strip_quote_tab_padding: bool,
+}
 
 impl<'s, 'a, 'p> LineView for UniformStripView<'s, 'a, 'p> {
     fn line(&self, i: usize) -> &str {
-        if i == self.0.dispatch_pos() {
-            self.0.detect_at(i)
+        let raw = self.window.raw()[i];
+        let tail = if i == self.window.dispatch_pos() {
+            self.window.detect_at(i)
         } else {
-            self.0.prefix().strip(self.0.raw()[i])
+            self.window.prefix().strip(raw)
+        };
+        // Simple table columns need the same origin on every quoted line,
+        // including when the container dispatcher already consumed the first tab.
+        if self.strip_quote_tab_padding {
+            super::code_blocks::pandoc_quote_tab_padding(raw, tail).unwrap_or(tail)
+        } else {
+            tail
         }
     }
     fn line_count(&self) -> usize {
-        self.0.raw().len()
+        self.window.raw().len()
     }
     fn frame_verdict(&self, i: usize) -> FrameVerdict<'_> {
-        self.0.frame_verdict(i)
+        self.window.frame_verdict(i)
     }
     fn starts_in_frame(&self, i: usize) -> bool {
-        self.0.starts_in_frame(i)
+        self.window.starts_in_frame(i)
     }
     fn ends_container_lines(&self, i: usize) -> bool {
-        self.0.ends_container_lines(i)
+        self.window.ends_container_lines(i)
     }
     fn run_end_supplies_blank(&self, i: usize) -> bool {
-        self.0.run_end_supplies_blank(i)
+        self.window.run_end_supplies_blank(i)
     }
 }
 
@@ -989,7 +1000,7 @@ impl PreparedDashTable {
                         config,
                     );
                 }
-                emit_dash_separator(builder, window, *separator);
+                emit_dash_separator(builder, window, *separator, true);
                 let rows_end = self.body.end - usize::from(*has_closer);
                 for i in (*separator + 1)..rows_end {
                     if self.html_closer_row == Some(i) {
@@ -1011,7 +1022,7 @@ impl PreparedDashTable {
                     );
                 }
                 if *has_closer {
-                    emit_dash_separator(builder, window, rows_end);
+                    emit_dash_separator(builder, window, rows_end, true);
                 }
             }
             DashRows::Multiline(parts) => {
@@ -1027,7 +1038,9 @@ impl PreparedDashTable {
                                 config,
                             );
                         }
-                        MultilinePart::Separator(i) => emit_dash_separator(builder, window, *i),
+                        MultilinePart::Separator(i) => {
+                            emit_dash_separator(builder, window, *i, false)
+                        }
                         MultilinePart::Blank(i) => {
                             builder.start_node(SyntaxKind::BLANK_LINE.into());
                             let tail = window.emit_or_dispatch_tail(builder, *i);
@@ -1047,13 +1060,32 @@ impl PreparedDashTable {
     }
 }
 
+fn strip_dash_table_quote_padding<'a>(
+    builder: &mut GreenNodeBuilder<'static>,
+    raw: &str,
+    line: &'a str,
+) -> &'a str {
+    if let Some(tail) = super::code_blocks::pandoc_quote_tab_padding(raw, line) {
+        builder.token(SyntaxKind::LINE_PREFIX.into(), &line[..1]);
+        tail
+    } else {
+        line
+    }
+}
+
 fn emit_dash_separator(
     builder: &mut GreenNodeBuilder<'static>,
     window: &StrippedLines<'_, '_>,
     pos: usize,
+    strip_quote_tab_padding: bool,
 ) {
     builder.start_node(SyntaxKind::TABLE_SEPARATOR.into());
     let tail = window.emit_or_dispatch_tail(builder, pos);
+    let tail = if strip_quote_tab_padding {
+        strip_dash_table_quote_padding(builder, window.raw()[pos], tail)
+    } else {
+        tail
+    };
     emit_separator_tokens(builder, tail);
     builder.finish_node();
 }
@@ -1075,7 +1107,10 @@ fn prepare_simple_table(
     captions: bool,
 ) -> Option<PreparedDashTable> {
     let start_pos = window.pos();
-    let view = UniformStripView(window);
+    let view = UniformStripView {
+        window,
+        strip_quote_tab_padding: true,
+    };
     if start_pos >= view.line_count() {
         return None;
     }
@@ -1136,11 +1171,14 @@ pub(crate) fn prepare_dash_table_at(
         DashTableKind::Simple if options.extensions.simple_tables => prepare_simple_table,
         _ => return None,
     };
+    let view = UniformStripView {
+        window,
+        strip_quote_tab_padding: matches!(kind, DashTableKind::Simple),
+    };
     if options.extensions.table_captions
         && is_table_caption_start(first)
-        && is_caption_followed_by_table(&UniformStripView(window), start)
+        && is_caption_followed_by_table(&view, start)
     {
-        let view = UniformStripView(window);
         let (_, end) = caption_range_starting_at(&view, start)?;
         let body = end + usize::from(end < view.line_count() && view.line(end).trim().is_empty());
         let table = prepare(&window.with_positions(body, start), true)?;
@@ -1222,6 +1260,8 @@ fn emit_table_row(
     } else {
         line
     };
+
+    let line = strip_dash_table_quote_padding(builder, window.raw()[abs_idx], line);
 
     let (line_without_newline, newline_str) = strip_newline(line);
 
@@ -1680,8 +1720,22 @@ pub(crate) fn prepare_pipe_table(
         return None;
     }
 
-    let frame = UniformStripView(window);
-    if !within_nonindent_spaces(frame.line(actual_start)) {
+    let frame = UniformStripView {
+        window,
+        strip_quote_tab_padding: false,
+    };
+    let header_line = frame.line(actual_start);
+    let valid_indent = if config.dialect == Dialect::CommonMark {
+        let raw = lines[actual_start];
+        super::vitepress_containers::frame_indent(
+            header_line,
+            &raw[..raw.len() - header_line.len()],
+        )
+        .0 < 4
+    } else {
+        within_nonindent_spaces(header_line)
+    };
+    if !valid_indent {
         return None;
     }
 
@@ -2789,7 +2843,10 @@ pub(crate) fn prepare_grid_table(window: &StrippedLines<'_, '_>) -> Option<Prepa
         return None;
     }
 
-    let view = UniformStripView(window);
+    let view = UniformStripView {
+        window,
+        strip_quote_tab_padding: false,
+    };
 
     let (actual_start, caption_before) = if is_caption_followed_by_table(&view, start_pos) {
         let (cap_start, cap_end) = caption_range_starting_at(&view, start_pos)?;

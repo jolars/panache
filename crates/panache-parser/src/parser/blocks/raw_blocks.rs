@@ -91,7 +91,7 @@ pub fn can_start_raw_block(content: &str, config: &ParserOptions) -> bool {
     config.extensions.raw_tex
         && match extract_environment_name(content) {
             Some(name) => !is_inline_math_environment(name),
-            None => is_latex_command_line(content),
+            None => can_start_raw_command(content),
         }
 }
 
@@ -107,23 +107,15 @@ pub(crate) fn raw_tex_environment(content: &str) -> Option<&str> {
 }
 
 fn is_latex_command_line(line: &str) -> bool {
-    let trimmed = line.trim_start();
-
-    if !trimmed.starts_with('\\') {
+    let Some(command) = line.trim_start().strip_prefix('\\') else {
         return false;
-    }
-
-    let after_backslash = &trimmed[1..];
-
-    if after_backslash.starts_with('[') || after_backslash.starts_with(']') {
-        return false;
-    }
-
-    after_backslash
-        .chars()
+    };
+    let name = command
+        .split(|ch: char| !ch.is_ascii_alphabetic())
         .next()
-        .map(|c| c.is_ascii_alphabetic())
-        .unwrap_or(false)
+        .unwrap_or_default();
+    // Pandoc treats this command as raw inline even at the start of a line.
+    !name.is_empty() && name != "noindent"
 }
 
 /// End of the command run, including lines inside a braced argument.

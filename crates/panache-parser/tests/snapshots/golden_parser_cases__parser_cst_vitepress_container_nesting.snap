@@ -59,9 +59,11 @@ DOCUMENT@0..613
           VITEPRESS_CONTAINER_TITLE@140..149 "In a list"
           NEWLINE@149..150 "\n"
         PARAGRAPH@150..191
-          TEXT@150..170 "  Keep the container"
+          LINE_PREFIX@150..152 "  "
+          TEXT@152..170 "Keep the container"
           NEWLINE@170..171 "\n"
-          TEXT@171..190 "  in the list item."
+          LINE_PREFIX@171..173 "  "
+          TEXT@173..190 "in the list item."
           NEWLINE@190..191 "\n"
         VITEPRESS_CONTAINER_CLOSE@191..197
           LINE_PREFIX@191..193 "  "
