@@ -446,6 +446,14 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
         let Some(offset) = memrchr(b'<', &bytes[..search_end]) else {
             return false;
         };
+        if bytes
+            .get(offset + 1..offset + 7)
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(b"/table"))
+            && let Some(start) = closed_html_table_start(tree, prefix, offset)
+        {
+            search_end = start;
+            continue;
+        }
         let fence = fence_hint.get_or_insert_with(|| {
             let mut end = fence_search_end;
             while let Some(last) = memrchr2(b'`', b'~', &bytes[..end]) {
@@ -537,6 +545,45 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
         }
     }
     false
+}
+
+// A paired table is bounded by its closing tag. Skip its nested tags in one
+// step, while still looking for an unfinished opener before the table.
+fn closed_html_table_start(tree: &SyntaxNode, prefix: &str, close: usize) -> Option<usize> {
+    let range = rowan::TextRange::at((close as u32).into(), 1.into());
+    let mut node = tree.child_or_token_at_range(range)?.into_node()?;
+    loop {
+        if node.kind() == SyntaxKind::HTML_BLOCK
+            && usize::from(node.text_range().end()) <= prefix.len()
+            && let Some(open) = node
+                .first_child()
+                .filter(|child| child.kind() == SyntaxKind::HTML_BLOCK_TAG)
+            && let Some(end) = node
+                .last_child()
+                .filter(|child| child.kind() == SyntaxKind::HTML_BLOCK_TAG)
+            && open.text_range().end() <= end.text_range().start()
+            && end
+                .children_with_tokens()
+                .filter_map(rowan::NodeOrToken::into_token)
+                .find(|token| {
+                    !matches!(
+                        token.kind(),
+                        SyntaxKind::LINE_PREFIX | SyntaxKind::WHITESPACE
+                    )
+                })
+                .is_some_and(|token| token.text_range().start() == range.start())
+            && open
+                .first_token()
+                .is_some_and(|token| token.text().eq_ignore_ascii_case("<table"))
+            && prefix
+                .as_bytes()
+                .get(close + 7)
+                .is_some_and(|byte| matches!(byte, b'>' | b' ' | b'\t'))
+        {
+            return Some(usize::from(node.text_range().start()));
+        }
+        node = node.child_or_token_at_range(range)?.into_node()?;
+    }
 }
 
 fn completed_tag_or_code_start(tree: &SyntaxNode, prefix: &str, offset: usize) -> Option<usize> {
@@ -748,15 +795,6 @@ fn reparse_token(
     new_leaf.push_str(&edit.insert);
     new_leaf.push_str(&old_leaf[hi..]);
 
-    if options.dialect == Dialect::Pandoc
-        && options.extensions.raw_html
-        && new_text
-            .get(..old_edit.0)
-            .is_some_and(|prefix| pandoc_html_open_tag_before(old_tree, prefix))
-    {
-        return None;
-    }
-
     let allowed = token_tier_allowed_mask(options);
     let inert = |text: &str| text.bytes().all(|byte| allowed[byte as usize]);
     if !inert(old_leaf) || !inert(&new_leaf) {
@@ -770,6 +808,23 @@ fn reparse_token(
     }
 
     if !edit_is_past_line_marker_zone(new_text, old_edit.0) {
+        return None;
+    }
+
+    // Editing a prospective attribute can complete an earlier opener.
+    // An edit strictly inside an ASCII word preserves attribute boundaries,
+    // name validity, and quoting. Other edits need a later terminator.
+    if options.dialect == Dialect::Pandoc
+        && options.extensions.raw_html
+        && !(old_leaf.as_bytes()[lo - 1].is_ascii_alphabetic()
+            && old_leaf.as_bytes()[hi].is_ascii_alphabetic()
+            && old_leaf.as_bytes()[lo..hi]
+                .iter()
+                .all(u8::is_ascii_alphabetic)
+            && edit.insert.as_bytes().iter().all(u8::is_ascii_alphabetic))
+        && memchr::memchr(b'>', &new_text.as_bytes()[edit.new_range().1..]).is_some()
+        && pandoc_html_open_tag_before(old_tree, &new_text[..old_edit.0])
+    {
         return None;
     }
 
@@ -2279,6 +2334,25 @@ mod tests {
         ] {
             let tree = super::super::Parser::new(prefix, &options).parse();
             assert!(!pandoc_html_open_tag_before(&tree, prefix), "{prefix:?}");
+        }
+    }
+
+    #[test]
+    fn pandoc_multiline_html_guard_skips_a_closed_table() {
+        let options = ParserOptions::default();
+        let table = "<table>\n<tr><td>Cell</td></tr>\n</table>\n\n";
+        for preceding in ["# Intro\n\n", "<div\n id=\"Attr >\n\n"] {
+            let prefix = format!("{preceding}{table}");
+            let tree = super::super::Parser::new(&prefix, &options).parse();
+            let close = prefix.find("</table>").unwrap();
+            assert_eq!(
+                closed_html_table_start(&tree, &prefix, close),
+                Some(preceding.len())
+            );
+            assert_eq!(
+                pandoc_html_open_tag_before(&tree, &prefix),
+                preceding.starts_with("<div")
+            );
         }
     }
 

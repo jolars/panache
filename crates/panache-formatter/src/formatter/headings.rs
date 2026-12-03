@@ -63,6 +63,14 @@ pub(super) fn format_heading(node: &SyntaxNode, config: &FormatContext) -> Strin
             } else {
                 std::borrow::Cow::Borrowed(content)
             };
+            let content = if node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
+            {
+                content.trim_start_matches([' ', '\t'])
+            } else {
+                &content
+            };
             return format!("{content}\n{}", underline.trim_start_matches([' ', '\t']));
         }
         return text.to_owned();

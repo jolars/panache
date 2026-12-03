@@ -688,17 +688,20 @@ impl Formatter {
         self.max_marker_widths.push(max_marker_width);
 
         let list_children: Vec<_> = node.children().collect();
-        let mut previous_block = None;
+        let mut previous_item_has_content = false;
         let mut saw_blank = false;
         let has_blank_between_items = list_children.iter().any(|child| {
             if child.kind() == SyntaxKind::BLANK_LINE {
                 saw_blank = true;
                 return false;
             }
-            let separates_items = saw_blank
-                && previous_block == Some(SyntaxKind::LIST_ITEM)
-                && child.kind() == SyntaxKind::LIST_ITEM;
-            previous_block = Some(child.kind());
+            let is_item = child.kind() == SyntaxKind::LIST_ITEM;
+            let separates_items = saw_blank && previous_item_has_content && is_item;
+            previous_item_has_content = is_item
+                && (self.config.dialect() == panache_parser::Dialect::CommonMark
+                    || child
+                        .children()
+                        .any(|block| block.kind() != SyntaxKind::BLANK_LINE));
             saw_blank = false;
             separates_items
         });
@@ -1529,6 +1532,7 @@ impl Formatter {
             hanging
         );
 
+        let item_text_start = self.output.len();
         if let Some((heading_line, remainder)) = heading_with_remainder {
             self.output.push_str(&" ".repeat(total_indent));
             self.output
@@ -1686,6 +1690,32 @@ impl Formatter {
             }
         }
 
+        if self.config.dialect() == panache_parser::Dialect::Pandoc
+            && self.config.parser_extensions.fenced_divs
+            && checkbox.is_none()
+            && content_node.as_ref().is_some_and(|content| {
+                let text = content.text().to_string();
+                text.trim_start().lines().next().is_some_and(|line| {
+                    line.starts_with(":::")
+                        && (text.starts_with(['\r', '\n'])
+                            || line.trim_end().bytes().all(|byte| byte == b':'))
+                })
+            })
+        {
+            let after_marker =
+                item_text_start + total_indent + list_indent.marker_padding + marker.len();
+            if let Some(text) = self.output.get(after_marker..)
+                && text.trim_start().lines().next().is_some_and(|line| {
+                    line.starts_with(":::") && !line.trim_start_matches(':').trim().is_empty()
+                })
+            {
+                // Normalizing a bare marker's padding can put an authored
+                // colon run at the start of the item, where it opens a div.
+                self.output
+                    .insert(after_marker + text.len() - text.trim_start().len(), '\\');
+            }
+        }
+
         if lines.is_empty() && has_only_empty_nested_list {
             self.output.push_str(&" ".repeat(total_indent));
             self.output
@@ -1693,12 +1723,13 @@ impl Formatter {
             self.output.push_str(&marker);
             self.output.push(' '); // Space before nested marker
         }
-        if block_after_empty_marker.as_ref().is_some_and(|block| {
+        let bare_html_marker = block_after_empty_marker.as_ref().is_some_and(|block| {
             matches!(
                 block.kind(),
                 SyntaxKind::HTML_BLOCK | SyntaxKind::HTML_BLOCK_RAW | SyntaxKind::HTML_BLOCK_DIV
             )
-        }) {
+        });
+        if bare_html_marker {
             self.output
                 .push_str(&" ".repeat(total_indent + list_indent.marker_padding));
             self.output.push_str(&marker);
@@ -1822,6 +1853,10 @@ impl Formatter {
                             | Some(SyntaxKind::HTML_BLOCK)
                             | Some(SyntaxKind::HTML_BLOCK_RAW)
                             | Some(SyntaxKind::HTML_BLOCK_DIV)
+                            | Some(SyntaxKind::PIPE_TABLE)
+                            | Some(SyntaxKind::GRID_TABLE)
+                            | Some(SyntaxKind::SIMPLE_TABLE)
+                            | Some(SyntaxKind::MULTILINE_TABLE)
                     );
                     if no_content_emitted && is_first_real_child {
                         self.output.push_str(&" ".repeat(total_indent));
@@ -1921,7 +1956,7 @@ impl Formatter {
                     } else {
                         // A bare marker has no padding on its own line.
                         // Reindent the HTML relative to that actual column.
-                        let content_indent = if block_after_empty_marker.as_ref() == Some(&child)
+                        let content_indent = if bare_html_marker
                             && self.config.dialect() == panache_parser::Dialect::Pandoc
                         {
                             if self.config.parser_extensions.four_space_rule {

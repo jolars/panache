@@ -6,6 +6,7 @@ use super::{
     AstNode, ChunkInfoItem, ChunkLabel, ChunkLabelEntry, ChunkLabelSource, ChunkOption,
     ChunkOptionEntry, ChunkOptionSource, ChunkOptions, HashpipeYamlPreamble, PanacheLanguage,
     SyntaxKind, SyntaxNode, TextRange, TextSize, YamlDocument, YamlNode, YamlScalarStyle,
+    source_column,
 };
 
 pub struct CodeBlock(SyntaxNode);
@@ -31,6 +32,28 @@ impl AstNode for CodeBlock {
 }
 
 impl CodeBlock {
+    /// Whitespace before the opening fence, excluding container prefix tokens.
+    pub fn opening_fence_indent(&self) -> usize {
+        let mut elements = self.0.children_with_tokens();
+        let mut indent = 0;
+        for element in &mut elements {
+            if element.kind() == SyntaxKind::CODE_FENCE_OPEN {
+                return indent;
+            }
+            if let Some(token) = element
+                .into_token()
+                .filter(|token| token.kind() == SyntaxKind::WHITESPACE)
+            {
+                indent += crate::parser::utils::container_stack::leading_indent_from(
+                    token.text(),
+                    source_column(&token),
+                )
+                .0;
+            }
+        }
+        0
+    }
+
     pub fn info(&self) -> Option<CodeInfo> {
         self.0.descendants().find_map(CodeInfo::cast)
     }

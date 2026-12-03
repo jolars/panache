@@ -9,7 +9,7 @@
 
 use panache::{
     Config,
-    config::{Extensions, Flavor, FormatterExtensions},
+    config::{Extensions, Flavor, FormatterExtensions, WrapMode},
     format,
 };
 use std::{
@@ -176,6 +176,19 @@ fn raw_html_preserves_prefix_only_final_lines() {
         assert_eq!(output, format!("{input}\n"));
         assert_eq!(format(&output, Some(config.clone()), None), output);
     }
+}
+
+#[test]
+fn pandoc_preserve_wrap_keeps_indented_div_after_bare_item_as_prose() {
+    let input =
+        include_str!("fixtures/cases/pandoc_indented_div_after_bare_item_is_prose/input.md");
+    let config = Config {
+        wrap: Some(WrapMode::Preserve),
+        ..Config::default()
+    };
+    let output = format(input, Some(config.clone()), None);
+    assert!(output.contains("\\::: {.note}"));
+    assert_eq!(format(&output, Some(config), None), output);
 }
 
 #[test]
@@ -1184,6 +1197,49 @@ golden_test_cases!(
     pandoc_definition_nested_lazy_pipe_table,
     quarto_chunk_list_hashpipe_body,
     quarto_chunk_list_malformed_hashpipe,
+    quarto_quoted_list_chunk_indentation,
+    commonmark_code_after_tabbed_list_marker,
+    commonmark_list_code_payload_tab,
+    gfm_setext_after_math_with_content_on_opener,
+    vitepress_list_rule_after_table,
+    mdsvex_control_block_in_list,
+    pandoc_indented_div_after_bare_item_is_prose,
+    pandoc_quoted_div_list_markers_in_prose,
+    pandoc_indented_prose_after_quoted_tex,
+    pandoc_footnote_adjacent_lazy_fence,
+    pandoc_footnote_lazy_colon_prose,
+    pandoc_footnote_code_after_comment,
+    pandoc_footnote_comment_after_heading,
+    pandoc_footnote_tex_before_rule,
+    pandoc_list_div_setext_after_verse,
+    pandoc_list_div_table_after_verse,
+    pandoc_bare_item_two_html_divs,
+    hugo_rule_after_shortcode_in_quote,
+    mdsvex_rule_after_control_in_quote,
+    pandoc_empty_footnote_marker_trivia,
+    pandoc_footnote_lazy_tex_environment,
+    commonmark_quoted_list_fence_payload_tab,
+    pandoc_footnote_lazy_pre_payload,
+    pandoc_quoted_list_indented_setext_is_prose,
+    pandoc_quote_tabbed_setext_is_prose,
+    pandoc_list_div_multiline_reference,
+    pandoc_list_div_indented_literal_fence,
+    pandoc_footnote_partially_indented_inline_code,
+    pandoc_list_div_indented_code_then_prose,
+    commonmark_bare_item_space_then_tab,
+    pandoc_quoted_list_indented_inline_comment,
+    pandoc_quoted_footnote_before_rule,
+    commonmark_list_setext_hard_break,
+    pandoc_quoted_verse_before_lazy_list,
+    pandoc_quoted_tex_before_lazy_list,
+    pandoc_quoted_div_lazy_list_siblings,
+    pandoc_lazy_heading_after_list_div,
+    pandoc_list_div_preserve_prose,
+    pandoc_list_outdented_html_div,
+    vitepress_tabbed_list_setext,
+    pandoc_tight_sublist_after_empty_item,
+    pandoc_setext_bare_ordered_marker_in_list,
+    pandoc_colon_run_reflow_in_ordered_item,
     commonmark_quoted_code_payload_tab,
     pandoc_quoted_tabbed_nested_list_siblings,
     pandoc_div_after_bare_item,
@@ -2175,7 +2231,7 @@ fn list_item_formatting_preserves_tabbed_code_and_quoted_html() {
         (
             Flavor::CommonMark,
             "1.  item\n\t ```\n\t\tcode\n",
-            "1. item\n    ```\n       code\n",
+            "1. item\n   ```\n      code\n",
         ),
         (
             Flavor::Pandoc,

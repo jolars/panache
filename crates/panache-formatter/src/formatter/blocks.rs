@@ -372,8 +372,8 @@ impl Formatter {
             self.output.push('\n');
         }
 
-        if !in_list_div
-            && let Some(next) = node.next_sibling()
+        if let Some(next) = node.next_sibling()
+            && (!in_list_div || next.kind() == SyntaxKind::PIPE_TABLE)
             && !(node
                 .parent()
                 .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)

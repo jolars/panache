@@ -282,8 +282,13 @@ impl<'a> Planner<'a, '_> {
                     let Some((mut prefix, tail)) = quote else {
                         if !commonmark
                             && !matches!(self.frames[..matched].last(), Some(Frame::Item { .. }))
-                            && let Some(list_index) = (matched + 1..self.frames.len())
-                                .find(|&index| !matches!(self.frames[index], Frame::Quote(_)))
+                            && let Some(list_index) =
+                                (matched + 1..self.frames.len()).find(|&index| {
+                                    !matches!(
+                                        self.frames[index],
+                                        Frame::Quote(_) | Frame::Div { .. }
+                                    )
+                                })
                             && let Frame::List {
                                 marker: first,
                                 indent: base,

@@ -358,9 +358,10 @@ fn plan<'a>(
         .filter(|closer| !closer.supplies_blank)
         .map(|closer| (closer.line, false));
     while let Some(&line) = lines.get(pos) {
-        let after_display = matches!(blocks.last(), Some(Block::Paragraph(range, _))
-            if math.ends_standalone_gfm_display(options, || source_span(input, lines, range.clone())))
-            && try_parse_setext_heading(&["text\n", line], 0).is_none();
+        let standalone_display = matches!(blocks.last(), Some(Block::Paragraph(range, _))
+            if math.ends_standalone_gfm_display(options, || source_span(input, lines, range.clone())));
+        let after_display =
+            standalone_display && try_parse_setext_heading(&["text\n", line], 0).is_none();
         let paragraph = !after_display && matches!(blocks.last(), Some(Block::Paragraph(..)));
         let fresh = !paragraph;
         if fresh {
@@ -534,6 +535,7 @@ fn plan<'a>(
             blocks.push(Block::OpenDiv(pos, fence));
         } else if indent < 4
             && paragraph
+            && !standalone_display
             && !(options.extensions.tex_math_gfm && math.closed_display)
             && matches!(marker, Some(b'=' | b'-'))
             && let Some(Block::Paragraph(range, _)) = blocks.last_mut()

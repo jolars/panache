@@ -225,6 +225,9 @@ pub(crate) struct ContainerPrefix {
     pub lazy_blockquote_gobble: bool,
     /// Resolve tabs before an explicit quote marker at their physical columns.
     pub allow_tabbed_quote_indent: bool,
+    /// Pandoc strips footnote indentation from a fenced code line only
+    /// when the line reaches the note's content column.
+    pub preserve_lazy_note_indent: bool,
     /// True when a fenced div is open anywhere on the stack. Pandoc
     /// bounds the block a scan tracks at a bare `:::` through two
     /// guards, and one of them always applies while a div is open: a
@@ -364,6 +367,7 @@ impl ContainerPrefix {
             list_marker_consumed_on_line_0: false,
             lazy_blockquote_gobble: false,
             allow_tabbed_quote_indent: false,
+            preserve_lazy_note_indent: false,
             div_closer_indent: None,
             note_marker_op_bound: None,
             list_start_detect: None,
@@ -421,6 +425,7 @@ impl ContainerPrefix {
             list_marker_consumed_on_line_0,
             lazy_blockquote_gobble: dialect == Dialect::Pandoc,
             allow_tabbed_quote_indent: false,
+            preserve_lazy_note_indent: false,
             div_closer_indent: None,
             note_marker_op_bound: None,
             list_start_detect: None,
@@ -545,6 +550,7 @@ impl ContainerPrefix {
             list_marker_consumed_on_line_0,
             lazy_blockquote_gobble: false,
             allow_tabbed_quote_indent: false,
+            preserve_lazy_note_indent: false,
             div_closer_indent: None,
             note_marker_op_bound: None,
             list_start_detect: None,
@@ -794,6 +800,7 @@ impl ContainerPrefix {
             list_marker_consumed_on_line_0: self.list_marker_consumed_on_line_0,
             lazy_blockquote_gobble: self.lazy_blockquote_gobble,
             allow_tabbed_quote_indent: self.allow_tabbed_quote_indent,
+            preserve_lazy_note_indent: self.preserve_lazy_note_indent,
             div_closer_indent: self.div_closer_indent,
             note_marker_op_bound,
             list_start_detect: self.list_start_detect,
@@ -1777,6 +1784,12 @@ fn prefix_pieces<'a>(
                 i += run;
             }
             StripOp::ContentIndent(n) => {
+                if prefix.preserve_lazy_note_indent
+                    && i + 1 == ops.len()
+                    && leading_indent(s).0 < n as usize
+                {
+                    break;
+                }
                 let (stripped, consumed) = strip_content_indent(s, n as usize);
                 if consumed.is_some() {
                     pieces.push((RawPieceKind::Indent, offset(s)..offset(stripped)));

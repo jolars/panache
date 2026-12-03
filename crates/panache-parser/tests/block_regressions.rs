@@ -4359,6 +4359,17 @@ fn commonmark_html_comment_can_start_at_a_straddling_list_tab() {
 }
 
 #[test]
+fn pandoc_setext_underline_precedes_a_bare_ordered_sublist() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("- 1.\n  ---\n", &options);
+    let item = tree.first_child().unwrap().first_child().unwrap();
+    assert_eq!(item.kind(), K::LIST_ITEM);
+    let heading = item.first_child().unwrap();
+    assert_eq!(heading.kind(), K::HEADING);
+    assert_eq!(heading.first_child().unwrap().text(), "1.");
+}
+
+#[test]
 fn pandoc_html_looking_inline_code_preserves_distant_token_reuse() {
     let options = ParserOptions::for_flavor(Flavor::Pandoc);
     let input = format!(
@@ -4376,6 +4387,29 @@ fn pandoc_html_looking_inline_code_preserves_distant_token_reuse() {
         .expect("a tag inside inline code cannot block token reuse in distant prose");
     assert_eq!(result.strategy, ReparseStrategy::Token);
     assert_eq!(result.green, check(&updated, &options).green().to_owned());
+}
+
+#[test]
+fn pandoc_prose_edits_reuse_tokens_after_inline_html() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for history in [
+        "Earlier prose mentions \"<div class=\".\n\n".to_string(),
+        "A <span>highlighted</span> word in a line of prose.\n".repeat(5_000),
+    ] {
+        for suffix in ["", "\n<p>Appendix.</p>\n"] {
+            let input = format!("{history}\nThe results are ready for review.\n{suffix}");
+            let tree = check(&input, &options);
+            let start = input.rfind("results").unwrap() + 2;
+            let edit = Edit {
+                range: start..start,
+                insert: "e".into(),
+            };
+            let updated = edit.apply(&input);
+            let result = reparse(&tree.green().to_owned(), &[], &edit, &updated, &options).unwrap();
+            assert_eq!(result.strategy, ReparseStrategy::Token);
+            assert_eq!(result.green, check(&updated, &options).green().to_owned());
+        }
+    }
 }
 
 #[test]
@@ -7311,6 +7345,10 @@ fn gfm_setext_heading_starts_after_closed_display_math() {
         ("$$\nx $$\nTitle\n---\n", K::DOCUMENT),
         ("$$x$$\nTitle\n---\n", K::DOCUMENT),
         ("> $$\n> x $$\n> Title\n> ---\n", K::BLOCK_QUOTE),
+        (
+            "- > $$x = 2\n  > y = 3$$\n  > Title\n  > ---\n",
+            K::BLOCK_QUOTE,
+        ),
         ("- $$\n  x $$\n  Title\n  ---\n", K::LIST_ITEM),
     ] {
         let tree = check(input, &options);
@@ -7366,4 +7404,93 @@ fn pandoc_quoted_nested_list_tex_excludes_the_continuation_prefix() {
         panache_parser::syntax::text_without_line_prefixes(&command),
         "\\newcommand{\\foo}{\nLiteral text\n}"
     );
+}
+
+#[test]
+fn pandoc_footnote_marker_newline_is_not_an_empty_paragraph() {
+    let source = "- > [^a]:\n  >\n  >     Note.\n\nSee note.[^a]\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let note = tree
+        .descendants()
+        .find(|node| node.kind() == K::FOOTNOTE_DEFINITION)
+        .unwrap();
+    let mut paragraphs = note.children().filter(|child| child.kind() == K::PARAGRAPH);
+    assert_eq!(
+        paragraphs.next().unwrap().text().to_string().trim(),
+        "Note."
+    );
+    assert!(paragraphs.next().is_none());
+}
+
+#[test]
+fn pandoc_indented_footnote_tex_and_rule_are_distinct_blocks() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for marker in ["***", "------"] {
+        let input = format!("[^a]:\n\n    \\newcommand{{\\site}}{{Site}}\n\n    {marker}\n");
+        let tree = check(&input, &options);
+        let note = tree.first_child().unwrap();
+        assert_eq!(note.kind(), K::FOOTNOTE_DEFINITION);
+        assert!(note.children().any(|child| child.kind() == K::TEX_BLOCK));
+        assert_eq!(note.last_child().unwrap().kind(), K::HORIZONTAL_RULE);
+    }
+}
+
+#[test]
+fn pandoc_lazy_footnote_tex_environment_stays_in_the_note() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for indent in ["", "   "] {
+        let tex = format!(
+            "{indent}\\begin{{center}}\n{indent}% explanation\n{indent}Result\n{indent}\\end{{center}}\n"
+        );
+        let input = format!("[^a]: Note.\n{tex}\nOutside.\n");
+        let tree = check(&input, &options);
+        let note = tree.first_child().unwrap();
+        assert_eq!(note.kind(), K::FOOTNOTE_DEFINITION);
+        let environment = note.last_child().unwrap();
+        assert_eq!(environment.kind(), K::TEX_BLOCK);
+        assert_eq!(environment.text(), tex.as_str());
+    }
+}
+
+#[test]
+fn pandoc_fenced_footnote_code_preserves_short_lazy_indent() {
+    use panache_parser::syntax::{AstNode, CodeBlock};
+
+    let input = "[^a]: Note.\n```text\nfirst value\n  second value\n    third value\n```\n";
+    let tree = check(input, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let note = tree.first_child().unwrap();
+    assert_eq!(note.kind(), K::FOOTNOTE_DEFINITION);
+    let code = note.last_child().and_then(CodeBlock::cast).unwrap();
+    assert_eq!(
+        code.code_source(),
+        "first value\n  second value\nthird value\n"
+    );
+}
+
+#[test]
+fn pandoc_lazy_footnote_fence_stops_before_the_next_note() {
+    let source = "[^a]: Note.\n```text\nfirst value\n[^b]: Another note.\n```\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::Pandoc));
+    assert_eq!(
+        tree.children()
+            .filter(|child| child.kind() == K::FOOTNOTE_DEFINITION)
+            .count(),
+        2,
+    );
+    assert!(!tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+}
+
+#[test]
+fn pandoc_footnote_inside_div_keeps_lazy_colon_prose() {
+    let source = "::: {.note}\n[^a]: Text.\nTerm\n: Definition.\n:::\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let note = tree
+        .descendants()
+        .find(|node| node.kind() == K::FOOTNOTE_DEFINITION)
+        .unwrap();
+    assert_eq!(
+        note.last_child().unwrap().text(),
+        "Text.\nTerm\n: Definition.\n"
+    );
+    assert_eq!(note.next_sibling().unwrap().kind(), K::DIV_FENCE_CLOSE);
 }

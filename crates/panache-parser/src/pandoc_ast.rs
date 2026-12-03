@@ -465,11 +465,19 @@ fn code_block_with_extra_strip(node: &SyntaxNode, extra: usize) -> Block {
     let is_fenced = node
         .children()
         .any(|c| c.kind() == SyntaxKind::CODE_FENCE_OPEN);
-    let mut content = code_content_text(node, false);
+    let fenced_note = is_fenced
+        && node
+            .parent()
+            .is_some_and(|parent| parent.kind() == SyntaxKind::FOOTNOTE_DEFINITION);
+    let mut content = code_content_text(node, fenced_note);
     while content.ends_with('\n') {
         content.pop();
     }
-    let strip = if is_fenced {
+    let strip = if fenced_note {
+        crate::syntax::CodeBlock::cast(node.clone())
+            .expect("code block")
+            .opening_fence_indent()
+    } else if is_fenced {
         extra.max(pre_fence_indent_columns(node))
     } else {
         extra

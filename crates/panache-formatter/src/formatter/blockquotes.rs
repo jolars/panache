@@ -89,6 +89,16 @@ impl Formatter {
                             self.output.push_str(&blank_prefix);
                         } else {
                             self.output.push_str(&content_prefix);
+                            if index == 0
+                                && self.config.dialect() == panache_parser::Dialect::Pandoc
+                                && line.starts_with("<!--")
+                                && child
+                                    .first_token()
+                                    .is_some_and(|token| token.text().starts_with([' ', '\t']))
+                            {
+                                // Pandoc treats an indented comment here as inline HTML.
+                                self.output.push(' ');
+                            }
                             // Reflow can expose a literal div fence at the
                             // start of an indented quote paragraph.
                             if index == 0
@@ -108,9 +118,7 @@ impl Formatter {
                                     &["text\n", line], 0,
                                 ).is_some()
                                 && (self.config.parser_extensions.mmd_link_attributes
-                                    || (self.config.dialect() == panache_parser::Dialect::Pandoc
-                                        && child.first_token().is_some_and(|token| token.text().starts_with('\t')
-                                            || token.prev_token().is_some_and(|padding| padding.text() == "\t"))))
+                                    || self.config.dialect() == panache_parser::Dialect::Pandoc)
                             {
                                 self.output.push('\\');
                             }
@@ -207,8 +215,12 @@ impl Formatter {
                 SyntaxKind::HORIZONTAL_RULE => {
                     let commonmark = self.config.dialect() == panache_parser::Dialect::CommonMark;
                     if child.prev_sibling().is_some_and(|prev| match prev.kind() {
-                        SyntaxKind::LINE_BLOCK | SyntaxKind::REFERENCE_DEFINITION => true,
+                        SyntaxKind::LINE_BLOCK
+                        | SyntaxKind::REFERENCE_DEFINITION
+                        | SyntaxKind::HUGO_SHORTCODE_BLOCK
+                        | SyntaxKind::SVELTE_BLOCK => true,
                         SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN => commonmark,
+                        SyntaxKind::FOOTNOTE_DEFINITION => !commonmark,
                         SyntaxKind::HORIZONTAL_RULE => !commonmark,
                         SyntaxKind::TEX_BLOCK if !commonmark => {
                             prev.text().to_string().lines().count() == 1

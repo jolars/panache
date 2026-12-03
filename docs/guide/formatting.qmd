@@ -143,11 +143,11 @@ two trailing spaces.
 ### Headings
 
 Panache writes headings with `#`, `##`, and so on (ATX headings). It keeps the
-underline (Setext syntax) for headings containing a hard line break. Panache
-removes decorative hashes at the end of ATX headings, adds blank lines around
-headings, and separates attributes with a single space. In Pandoc, Quarto, and R
-Markdown, it expands the `{-}` shorthand to the heading attribute
-`{.unnumbered}`.
+underline (Setext syntax) for headings containing a hard line break, including
+headings inside list items. Panache removes decorative hashes at the end of ATX
+headings, adds blank lines around headings, and separates attributes with a
+single space. In Pandoc, Quarto, and R Markdown, it expands the `{-}` shorthand
+to the heading attribute `{.unnumbered}`.
 
 Input
 
@@ -217,8 +217,9 @@ Output
 
 Tabs become spaces by default. To keep tabs in code, set
 [`tab-stops = "preserve"`](../reference/configuration.qmd#tab-stops). This keeps
-tabs in the code when Panache converts indented code in a blockquote to a fence
-or moves an unclosed fence with its enclosing list item.
+tabs in the code when Panache converts indented code in a blockquote or list
+item to a fence. It also keeps tabs in an unclosed fence when the enclosing list
+item moves, and in fenced code inside a quoted CommonMark list.
 
 Panache keeps code indentation inside Quarto chunks when it formats their `#|`
 options or moves their enclosing list item.

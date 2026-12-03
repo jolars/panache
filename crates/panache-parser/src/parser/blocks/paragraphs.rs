@@ -124,9 +124,13 @@ pub(in crate::parser) fn update_display_math_state(
                 scan_bracket_delimiters(line_no_newline, *open_display_math, config);
         }
         None => {
+            let trimmed = line_no_newline.trim_start();
             if config.extensions.tex_math_dollars
-                && let Some((run_len, rest)) = dollar_run(line_no_newline.trim_start())
-                && rest.trim_end().is_empty()
+                && let Some((run_len, rest)) = dollar_run(trimmed)
+                && (rest.trim_end().is_empty()
+                    || (config.extensions.tex_math_gfm
+                        && run_len < 4
+                        && crate::parser::inlines::math::try_parse_display_math(trimmed).is_none()))
             {
                 *open_display_math = Some(OpenDisplayMath::Dollars(run_len));
             } else {

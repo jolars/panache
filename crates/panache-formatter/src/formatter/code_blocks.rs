@@ -379,7 +379,8 @@ fn list_item_content_column(node: &SyntaxNode) -> Option<usize> {
         .find(|token| token.kind() == SyntaxKind::LIST_MARKER)?;
     let marker_end = source_column(&marker) + marker.text().len();
     let padding = marker
-        .next_token()
+        .next_sibling_or_token()
+        .and_then(NodeOrToken::into_token)
         .filter(|token| token.kind() == SyntaxKind::WHITESPACE)
         .filter(|token| {
             token
@@ -406,6 +407,10 @@ fn commonmark_tabbed_fence_indent(node: &SyntaxNode, indent: &str) -> Option<(us
         if column < content_column && next > content_column {
             // cmark uses the remaining opener bytes as the fence's dedent.
             return Some((start, content_column - start + indent.len() - index));
+        }
+        if byte == b'\t' && column < content_column && next == content_column {
+            // This tab belongs entirely to the list prefix.
+            return Some((start, content_column - start + indent.len() - index - 1));
         }
         column = next;
     }
@@ -498,9 +503,18 @@ fn extract_code_block_parts(
             .and_then(crate::syntax::ListItem::cast)
             .is_some()
         && node
-            .first_token()
-            .and_then(|token| token.prev_token())
-            .is_some_and(|token| !token.text().ends_with('\n'));
+            .prev_sibling_or_token()
+            .into_iter()
+            .flat_map(|previous| {
+                std::iter::successors(Some(previous), |previous| previous.prev_sibling_or_token())
+            })
+            .find(|previous| previous.kind() != SyntaxKind::WHITESPACE)
+            .is_some_and(|previous| {
+                matches!(
+                    previous.kind(),
+                    SyntaxKind::LIST_MARKER | SyntaxKind::TASK_CHECKBOX
+                )
+            });
 
     for child in node.children_with_tokens() {
         match child {
@@ -584,9 +598,14 @@ fn extract_code_block_parts(
                                         // line of indented code, some of those columns may
                                         // already belong to the list marker and its padding.
                                         let start = source_column(&t);
-                                        let end = start + indent_columns_from(t.text(), start);
-                                        let columns = end.saturating_sub(start.max(code_column));
-                                        line_indent.push_str(&" ".repeat(columns));
+                                        let (spaces, tail) = strip_code_indent_from(
+                                            t.text(),
+                                            start,
+                                            code_column.saturating_sub(start),
+                                            false,
+                                        );
+                                        line_indent.extend(std::iter::repeat_n(' ', spaces));
+                                        line_indent.push_str(tail);
                                         saw_blockquote_marker = false;
                                     } else if quoted_indented_code
                                         && t.kind() == SyntaxKind::WHITESPACE

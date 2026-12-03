@@ -201,14 +201,20 @@ impl Formatter {
                 {
                     // The opener can carry extra indentation beyond the
                     // list column. Use the shared indent of the raw lines.
-                    text.lines()
+                    let shared = text
+                        .lines()
                         .filter(|line| !line.trim_matches([' ', '\t', '\r']).is_empty())
                         .map(|line| {
                             let bytes = line.len() - line.trim_start_matches([' ', '\t']).len();
                             Self::advance_col(0, &line[..bytes])
                         })
                         .min()
-                        .unwrap_or(from)
+                        .unwrap_or(from);
+                    if shared == 0 && node.kind() == SyntaxKind::HTML_BLOCK_DIV {
+                        // Moving an outdented div would move its body into the list.
+                        to = 0;
+                    }
+                    shared
                 } else {
                     from
                 }

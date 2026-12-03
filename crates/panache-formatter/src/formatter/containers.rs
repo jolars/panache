@@ -2,7 +2,7 @@ use crate::config::WrapMode;
 use crate::formatter::Formatter;
 use crate::formatter::paragraphs::trim_prose_indent;
 use crate::formatter::preserve::preserve_lines_unprefixed_normalized;
-use crate::syntax::{SyntaxKind, SyntaxNode};
+use crate::syntax::{AstNode, CodeBlock, SyntaxKind, SyntaxNode};
 use rowan::NodeOrToken;
 
 impl Formatter {
@@ -129,6 +129,11 @@ impl Formatter {
                 pending_blank_lines = pending_blank_lines.saturating_add(1);
                 continue;
             }
+            let raw_html_on_own_line = child.kind() == SyntaxKind::HTML_BLOCK_RAW
+                && !self.html_starts_on_marker_line(child);
+            let keep_opening_blank = first
+                && pending_blank_lines > 0
+                && (raw_html_on_own_line || child.kind() == SyntaxKind::TEX_BLOCK);
             if !first && pending_blank_lines > 0 && !self.output.ends_with("\n\n") {
                 self.output.push('\n');
             }
@@ -172,18 +177,23 @@ impl Formatter {
                         self.output.drain(start..start + child_indent);
                     }
                     continue;
-                } else if matches!(
-                    child.kind(),
-                    SyntaxKind::DEFINITION_LIST
-                        | SyntaxKind::HTML_BLOCK
-                        | SyntaxKind::HTML_BLOCK_RAW
-                        | SyntaxKind::HTML_BLOCK_DIV
-                ) {
+                } else if !raw_html_on_own_line
+                    && matches!(
+                        child.kind(),
+                        SyntaxKind::DEFINITION_LIST
+                            | SyntaxKind::HTML_BLOCK
+                            | SyntaxKind::HTML_BLOCK_RAW
+                            | SyntaxKind::HTML_BLOCK_DIV
+                    )
+                {
                     self.output.push(' ');
                     self.format_node_sync(child, child_indent);
                     continue;
                 }
                 self.output.push('\n');
+                if keep_opening_blank {
+                    self.output.push('\n');
+                }
             }
 
             match child.kind() {
@@ -222,7 +232,41 @@ impl Formatter {
                 }
                 SyntaxKind::BLANK_LINE => self.output.push('\n'),
                 SyntaxKind::CODE_BLOCK => self.format_footnote_code_block(child, child_indent),
+                SyntaxKind::HTML_BLOCK_RAW if raw_html_on_own_line => {
+                    let from = child
+                        .first_token()
+                        .filter(|token| token.kind() == SyntaxKind::WHITESPACE)
+                        .map_or(0, |token| Self::advance_col(0, token.text()));
+                    let lazy_pre = from < 4
+                        && child
+                            .first_child()
+                            .and_then(|tag| tag.first_token())
+                            .is_some_and(|token| {
+                                let text = token.text().trim_start().as_bytes();
+                                token.kind() != SyntaxKind::LINE_PREFIX
+                                    && text
+                                        .get(..4)
+                                        .is_some_and(|name| name.eq_ignore_ascii_case(b"<pre"))
+                                    && text.get(4).is_none_or(|byte| {
+                                        byte.is_ascii_whitespace() || *byte == b'>'
+                                    })
+                            });
+                    // A lazy pre block can mix tab-indented and outdented payload
+                    // lines. Let Pandoc apply the footnote indent at their source columns.
+                    self.format_html_block_reindented(
+                        child,
+                        (!lazy_pre).then_some((from, child_indent)),
+                    );
+                }
                 _ => {
+                    if child.kind() == SyntaxKind::HORIZONTAL_RULE
+                        && child
+                            .prev_sibling()
+                            .is_some_and(|prev| prev.kind() == SyntaxKind::TEX_BLOCK)
+                        && !self.output.ends_with("\n\n")
+                    {
+                        self.output.push('\n');
+                    }
                     let saved_output = self.output.clone();
                     self.output.clear();
                     self.format_node_sync(child, child_indent);
@@ -252,6 +296,9 @@ impl Formatter {
     }
 
     fn format_footnote_code_block(&mut self, node: &SyntaxNode, indent: usize) {
+        let fence_indent = CodeBlock::cast(node.clone())
+            .expect("code block")
+            .opening_fence_indent();
         let mut lines = Vec::new();
         for child in node.children() {
             if child.kind() != SyntaxKind::CODE_CONTENT {
@@ -283,16 +330,40 @@ impl Formatter {
                 lines.pop();
             }
         }
+        let open = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN);
+        let info = open
+            .and_then(|open| {
+                open.children()
+                    .find(|child| child.kind() == SyntaxKind::CODE_INFO)
+            })
+            .map(|info| info.text().to_string())
+            .unwrap_or_default();
+        let fence_char = if info.contains('`') { '~' } else { '`' };
+        let mut fence_length = 3;
+        for line in &lines {
+            fence_length =
+                fence_length.max(super::code_blocks::determine_fence_length(line, fence_char));
+        }
+        let fence = fence_char.to_string().repeat(fence_length);
         self.output.push_str(&" ".repeat(indent));
-        self.output.push_str("```\n");
+        self.output.push_str(&fence);
+        self.output.push_str(&info);
+        self.output.push('\n');
         for line in lines {
             if !line.is_empty() {
                 self.output.push_str(&" ".repeat(indent));
-                self.output.push_str(&line);
+                self.output
+                    .push_str(super::code_blocks::strip_leading_spaces_budget(
+                        &line,
+                        fence_indent,
+                    ));
             }
             self.output.push('\n');
         }
         self.output.push_str(&" ".repeat(indent));
-        self.output.push_str("```\n");
+        self.output.push_str(&fence);
+        self.output.push('\n');
     }
 }

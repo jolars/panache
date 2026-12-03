@@ -1,0 +1,8 @@
+[ BlockQuote
+    [ Div
+        ( "" , [ "x" ] , [] )
+        [ BulletList
+            [ [ Plain [ Str "One" ] ] , [ Plain [ Str "Two" ] ] ]
+        ]
+    ]
+]

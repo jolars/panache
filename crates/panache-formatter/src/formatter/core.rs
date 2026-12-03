@@ -457,7 +457,18 @@ impl Formatter {
                 || code_text.contains("<details")
                 || code_text.contains("</details>"));
         if should_preserve_raw_indented {
-            self.output.push_str(&code_text);
+            let moved = node
+                .parent()
+                .filter(|parent| parent.kind() == SyntaxKind::FENCED_DIV)
+                .and_then(|_| {
+                    super::raw::reindent_lines(
+                        &code_text,
+                        self.container_content_offset(node),
+                        indent,
+                        false,
+                    )
+                });
+            self.output.push_str(moved.as_deref().unwrap_or(&code_text));
             if !self.output.ends_with('\n') {
                 self.output.push('\n');
             }
@@ -1046,10 +1057,19 @@ impl Formatter {
 
             SyntaxKind::MYST_DIRECTIVE => self.format_myst_directive(node, indent),
 
+            SyntaxKind::SVELTE_BLOCK => {
+                self.output.push_str(&" ".repeat(indent));
+                self.output.push_str(
+                    node.text()
+                        .to_string()
+                        .trim_matches([' ', '\t', '\r', '\n']),
+                );
+                self.output.push('\n');
+            }
+
             SyntaxKind::MYST_TARGET
             | SyntaxKind::MYST_COMMENT
             | SyntaxKind::MYST_BLOCK_BREAK
-            | SyntaxKind::SVELTE_BLOCK
             | SyntaxKind::TOML_METADATA => self.format_raw_block(node),
 
             SyntaxKind::HUGO_SHORTCODE_BLOCK => {

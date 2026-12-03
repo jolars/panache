@@ -132,11 +132,16 @@ impl Formatter {
                             .children()
                             .any(|node| node.kind() == SyntaxKind::CODE_FENCE_OPEN))
             {
+                let start = self.output.len();
                 self.format_indented_code_block(child, indent);
+                let emitted_fence = self.output[start..]
+                    .strip_prefix(&" ".repeat(indent))
+                    .is_some_and(|text| text.starts_with("```") || text.starts_with("~~~"));
                 if let Some(next) = body[leading..end].get(index + 1)
                     && (next.kind() == SyntaxKind::FENCED_DIV
                         || matches!(next.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN)
-                            && next.text().to_string().trim_start().starts_with(":::"))
+                            && (emitted_fence
+                                || next.text().to_string().trim_start().starts_with(":::")))
                     && !self.output.ends_with("\n\n")
                 {
                     self.output.push('\n');
@@ -167,6 +172,11 @@ impl Formatter {
                 let paragraph = self.output.split_off(start);
                 let literal_heading = self.paragraph_starts_with_atx_heading_candidate(child);
                 for (line_index, line) in paragraph.split_inclusive('\n').enumerate() {
+                    let line = if indent == 0 && !line.trim().is_empty() {
+                        super::paragraphs::trim_prose_indent(child, line)
+                    } else {
+                        line
+                    };
                     let content = line.trim();
                     if (content.len() >= 3 && content.bytes().all(|byte| byte == b':'))
                         || (line_index == 0 && literal_heading && content.starts_with('#'))
