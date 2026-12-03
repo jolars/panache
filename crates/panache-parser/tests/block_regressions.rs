@@ -7494,3 +7494,92 @@ fn pandoc_footnote_inside_div_keeps_lazy_colon_prose() {
     );
     assert_eq!(note.next_sibling().unwrap().kind(), K::DIV_FENCE_CLOSE);
 }
+
+#[test]
+fn pandoc_nested_quote_lazy_fence() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("> > Intro\n  ```text\n  result\n  ```\n", &options);
+    let quote = tree.first_child().unwrap();
+    assert_eq!(
+        quote.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::BLOCK_QUOTE, K::CODE_BLOCK]
+    );
+}
+
+#[test]
+fn pandoc_list_marker_after_pending_math() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("- $$\n2. next\n", &options);
+    assert_eq!(
+        tree.children()
+            .filter(|node| node.kind() == K::LIST)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn pandoc_quoted_lazy_list_type_change() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("> 1. Item\n      - b\n", &options);
+    let quote = tree.first_child().unwrap();
+    assert_eq!(
+        quote.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::LIST, K::LIST]
+    );
+}
+
+#[test]
+fn pandoc_quote_rule_after_lazy_html() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("- \n> a\n<div>one</div>\n> ---\n", &options);
+    let quote = tree
+        .descendants()
+        .find(|node| node.kind() == K::BLOCK_QUOTE)
+        .unwrap();
+    assert_eq!(quote.last_child().unwrap().kind(), K::HORIZONTAL_RULE);
+}
+
+#[test]
+fn pandoc_rule_after_bare_item() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("-\n***\n", &options);
+    let rule = tree
+        .descendants()
+        .find(|node| node.kind() == K::HORIZONTAL_RULE)
+        .unwrap();
+    assert_eq!(rule.parent().unwrap().kind(), K::LIST_ITEM);
+}
+
+#[test]
+fn pandoc_lazy_quote_in_nested_list_div() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("- - item\n\n    ::: note\n> quote\n", &options);
+    let quote = tree
+        .descendants()
+        .find(|node| node.kind() == K::BLOCK_QUOTE)
+        .unwrap();
+    assert_eq!(quote.parent().unwrap().kind(), K::FENCED_DIV);
+}
+
+#[test]
+fn pandoc_lazy_list_setext_equals() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("- Item\n==\n", &options);
+    let item = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST_ITEM)
+        .unwrap();
+    assert_eq!(item.first_child().unwrap().kind(), K::HEADING);
+}
+
+#[test]
+fn commonmark_tabbed_list_reference_after_heading() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("- # Heading\n\t[r]: /url\n\n[r]\n", &options);
+    let definition = tree
+        .descendants()
+        .find(|node| node.kind() == K::REFERENCE_DEFINITION)
+        .unwrap();
+    assert_eq!(definition.parent().unwrap().kind(), K::LIST_ITEM);
+}

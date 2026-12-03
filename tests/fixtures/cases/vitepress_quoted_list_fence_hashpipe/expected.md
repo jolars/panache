@@ -1,0 +1,5 @@
+> - Note.
+>
+>   ```{python}
+>   #| echo: false
+>   ```

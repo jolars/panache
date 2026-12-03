@@ -1277,6 +1277,18 @@ golden_test_cases!(
     quoted_nested_list_lazy_marker_change,
     list_lazy_html_div_after_rule,
     list_literal_dash_after_reference,
+    pandoc_nested_quote_lazy_fence,
+    pandoc_list_marker_after_pending_math,
+    pandoc_quoted_lazy_list_type_change,
+    pandoc_quote_rule_after_lazy_html,
+    pandoc_rule_after_bare_item,
+    pandoc_lazy_quote_in_nested_list_div,
+    pandoc_lazy_list_setext_equals,
+    commonmark_tabbed_list_reference_after_heading,
+    commonmark_unfinished_list_fence_payload_tab,
+    vitepress_quoted_list_fence_hashpipe,
+    commonmark_rule_after_unfinished_list_fence,
+    commonmark_reference_after_dedented_list,
 );
 
 #[test]

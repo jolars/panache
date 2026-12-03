@@ -310,17 +310,25 @@ impl<'a> Planner<'a, '_> {
                             } else {
                                 OpenListHint::None
                             };
-                            sibling = (columns.abs_diff(*base) <= 3
+                            let next = (columns.abs_diff(*base) <= 3
                                 && (indent < 4 || try_parse_horizontal_rule(candidate).is_none()))
                             .then(|| try_parse_list_marker(candidate, options, hint))
-                            .flatten()
-                            .filter(|next| markers_match(first, &next.marker, options.dialect));
-                            if sibling.is_some() {
+                            .flatten();
+                            if let Some(next) = next {
+                                let continues_list =
+                                    markers_match(first, &next.marker, options.dialect);
+                                if continues_list {
+                                    sibling = Some(next);
+                                    matched = list_index + 1;
+                                } else if lazy_sibling {
+                                    matched = list_index;
+                                } else {
+                                    break;
+                                }
                                 if lazy_sibling && indent_bytes > 0 {
                                     prefixes.push(Prefix::Indent(&remaining[..indent_bytes]));
                                     remaining = candidate;
                                 }
-                                matched = list_index + 1;
                             }
                         }
                         break;
@@ -443,7 +451,11 @@ impl<'a> Planner<'a, '_> {
                     if !commonmark
                         && indent < *column
                         && matches!(self.frames.get(matched + 1), Some(Frame::Quote(_)))
-                        && quote_prefix(remaining).is_some_and(|(_, tail)| is_blank_line(tail))
+                        && quote_prefix(remaining).is_some_and(|(_, tail)| {
+                            is_blank_line(tail)
+                                || (matches!(self.events.last(), Some(Event::PandocHtml(_)))
+                                    && try_parse_horizontal_rule(tail).is_some())
+                        })
                     {
                         matched += 1;
                         continue;

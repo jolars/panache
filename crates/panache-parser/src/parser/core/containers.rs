@@ -1287,6 +1287,9 @@ pub(super) fn plan<'a>(
                 let (_, indent) = leading_indent(remaining);
                 list_interrupts_quote_paragraph(&next, &remaining[indent + next.marker_len..], options)
             }))
+            && !(!commonmark
+                && matches!(planner.frames.get(matched), Some(Frame::Item { .. }))
+                && marker(remaining, options).is_some())
             && !(matched < planner.frames.len()
                 && options.extensions.raw_html
                 && html::detect(remaining.trim_start(), false).is_some())
@@ -1422,13 +1425,17 @@ pub(super) fn plan<'a>(
             && sibling.is_none()
             && pos > 0
             && !is_blank_line(lines[pos - 1])
-            && let [Frame::Item { .. }, Frame::Div { .. }, quotes @ ..] = &planner.frames[matched..]
+            && matches!(planner.frames.get(matched), Some(Frame::Item { .. }))
+            && let Some(div_offset) = planner.frames[matched..]
+                .iter()
+                .position(|frame| !matches!(frame, Frame::List { .. } | Frame::Item { .. }))
+            && let [Frame::Div { .. }, quotes @ ..] = &planner.frames[matched + div_offset..]
             && quotes.iter().all(|frame| matches!(frame, Frame::Quote(_)))
             && !is_blank_line(remaining)
             && marker(remaining, options).is_none()
             && !(outer_div_indent.is_some() && is_div_closing_fence(remaining))
         {
-            // The item can be lazy while the quotes within the div still
+            // The items can be lazy while the quotes within the div still
             // carry all of their markers.
             let prefix_start = prefixes.len();
             let mut tail = remaining;
@@ -1715,6 +1722,21 @@ pub(super) fn plan<'a>(
         }
         if !commonmark
             && sibling.is_none()
+            && matched < planner.frames.len()
+            && remaining.starts_with(['=', '-'])
+            && matches!(planner.frames.last(), Some(Frame::Item { .. }))
+            && planner.frames[matched..]
+                .iter()
+                .all(|frame| matches!(frame, Frame::List { .. } | Frame::Item { .. }))
+            && !planner.paragraph.text().trim().is_empty()
+            && planner.paragraph.text().lines().count() == 1
+            && try_parse_setext_heading(&["text\n", remaining], 0).is_some()
+        {
+            // Pandoc collects a lazy underline at the start of the item line.
+            matched = planner.frames.len();
+        }
+        if !commonmark
+            && sibling.is_none()
             && let Some(Frame::List {
                 marker: first,
                 indent,
@@ -1844,16 +1866,35 @@ pub(super) fn plan<'a>(
                     let ops = container_ops(&planner.frames[..quote_end]);
                     let mut prefix = ContainerPrefix::from_ops(&ops, false);
                     prefix.lazy_blockquote_gobble = true;
-                    if let Some(close) = pandoc_lazy_quote_fence_close(
+                    let mut owner_depth = quote_end;
+                    let mut close = pandoc_lazy_quote_fence_close(
                         &lines[pos + 1..],
                         &prefix,
                         &fence,
                         needs_marked_closer,
-                    ) && (fence.fence_char != '~'
-                        || planner.paragraph.is_empty()
-                        || matches!(planner.frames.get(quote_end), Some(Frame::List { .. })))
+                    );
+                    if close.is_none() && fence.fence_char == '`' && quote_end > matched + 1 {
+                        // An unmarked backtick fence can end the inner quotes.
+                        // Its payload can continue lazily in the first unmatched quote.
+                        owner_depth = matched + 1;
+                        prefix = ContainerPrefix::from_ops(
+                            &container_ops(&planner.frames[..owner_depth]),
+                            false,
+                        );
+                        prefix.lazy_blockquote_gobble = true;
+                        close = pandoc_lazy_quote_fence_close(
+                            &lines[pos + 1..],
+                            &prefix,
+                            &fence,
+                            false,
+                        );
+                    }
+                    if let Some(close) = close
+                        && (fence.fence_char != '~'
+                            || planner.paragraph.is_empty()
+                            || matches!(planner.frames.get(quote_end), Some(Frame::List { .. })))
                     {
-                        planner.close_to(quote_end);
+                        planner.close_to(owner_depth);
                         planner.structural_prefixes(prefixes);
                         if bytes > 0 {
                             planner.events.push(Event::Whitespace(&remaining[..bytes]));
@@ -3569,12 +3610,18 @@ pub(super) fn plan<'a>(
         } else {
             task_content
         };
-        let reference_content =
-            if commonmark && matches!(planner.frames.last(), Some(Frame::Quote(_))) {
-                commonmark_quote_fence_padding(line, remaining, false)
-            } else {
-                remaining
-            };
+        let reference_content = if commonmark
+            && !vitepress_flavor
+            && list_columns > 0
+            && remaining.trim_start_matches(' ').starts_with('\t')
+            && commonmark_list_indent(line, list_frame_start, list_columns) < 4
+        {
+            remaining.trim_start_matches([' ', '\t'])
+        } else if commonmark && matches!(planner.frames.last(), Some(Frame::Quote(_))) {
+            commonmark_quote_fence_padding(line, remaining, false)
+        } else {
+            remaining
+        };
         let reference_indented =
             vitepress_flavor && remaining.trim_start_matches([' ', '\t']).starts_with('[') && {
                 let indent = trailing_prefix_indent(line, remaining, &prefixes);
@@ -4380,6 +4427,7 @@ pub(super) fn plan<'a>(
                         || (!commonmark
                             && (quote_prefix(tail).is_some()
                                 || unindented_div
+                                || try_parse_horizontal_rule(tail).is_some()
                                 || (!tail.starts_with([' ', '\t'])
                                     && try_parse_atx_heading(tail).is_some())
                                 || (!is_blank_line(tail)

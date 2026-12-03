@@ -134,6 +134,7 @@ pub(super) fn format_code_block(
             && config.flavor != Flavor::VitePress
             && let Some(content_column) = list_item_content_column(node)
         {
+            let mut payload_indent = 0;
             for token in node
                 .descendants_with_tokens()
                 .filter_map(NodeOrToken::into_token)
@@ -148,12 +149,22 @@ pub(super) fn format_code_block(
                     if matches!(config.tab_stops, crate::config::TabStopMode::Preserve) {
                         output.push_str(indent);
                     } else {
-                        let columns = indent_columns_from(indent, source_column(&token));
-                        output.extend(std::iter::repeat_n(' ', columns));
+                        // Tab stops belong to the payload after the list prefix is removed.
+                        let columns = indent.bytes().fold(payload_indent, |column, byte| {
+                            if byte == b'\t' {
+                                column + config.tab_width - column % config.tab_width
+                            } else {
+                                column + 1
+                            }
+                        });
+                        output.extend(std::iter::repeat_n(' ', columns - payload_indent));
                     }
                     output.push_str(tail);
                 } else if token.kind() != SyntaxKind::LINE_PREFIX {
                     output.push_str(token.text());
+                    if token.kind() == SyntaxKind::NEWLINE {
+                        payload_indent = 0;
+                    }
                 } else if token.text().contains('\t')
                     && token
                         .next_token()
@@ -164,7 +175,8 @@ pub(super) fn format_code_block(
                     let start = source_column(&token);
                     let end = start + indent_columns_from(token.text(), start);
                     if start < content_column {
-                        output.extend(std::iter::repeat_n(' ', end.saturating_sub(content_column)));
+                        payload_indent = end.saturating_sub(content_column);
+                        output.extend(std::iter::repeat_n(' ', payload_indent));
                     }
                 }
             }
@@ -731,8 +743,24 @@ fn extract_code_block_parts(
                                     // YAML prefixes retain the source list and quote
                                     // markers inside the embedded document.
                                     let list_payload_column = list_item_content_column(node)
-                                        .and_then(|_| node.first_token())
-                                        .map(|first| source_column(&first) + base_indent_cols);
+                                        .and_then(|_| {
+                                            if vitepress {
+                                                // The marker follows the prefix token on a
+                                                // continuation line.
+                                                let marker = node
+                                                    .children()
+                                                    .find(|open| {
+                                                        open.kind() == SyntaxKind::CODE_FENCE_OPEN
+                                                    })?
+                                                    .first_token()?;
+                                                Some(source_column(&marker))
+                                            } else {
+                                                Some(
+                                                    source_column(&node.first_token()?)
+                                                        + base_indent_cols,
+                                                )
+                                            }
+                                        });
                                     let text: String = inner_node
                                         .descendants_with_tokens()
                                         .filter_map(NodeOrToken::into_token)
@@ -747,8 +775,10 @@ fn extract_code_block_parts(
                                                     tail.strip_prefix(' ').unwrap_or(tail)
                                                 });
                                             if let Some(column) = list_payload_column {
-                                                let start =
-                                                    source_column(&token) + text.len() - tail.len();
+                                                let start = Formatter::advance_col(
+                                                    source_column(&token),
+                                                    &text[..text.len() - tail.len()],
+                                                );
                                                 let (spaces, payload) = strip_code_indent_from(
                                                     tail,
                                                     start,

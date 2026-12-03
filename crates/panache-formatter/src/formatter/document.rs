@@ -5,6 +5,17 @@ use rowan::NodeOrToken;
 
 use super::utils::is_block_element;
 
+fn list_ends_in_unclosed_fence(mut node: SyntaxNode) -> bool {
+    while matches!(node.kind(), SyntaxKind::LIST | SyntaxKind::LIST_ITEM) {
+        let Some(last) = node.last_child() else {
+            return false;
+        };
+        node = last;
+    }
+    node.kind() == SyntaxKind::CODE_BLOCK
+        && super::code_blocks::is_unclosed_fenced_code_block(&node)
+}
+
 impl Formatter {
     pub(super) fn format_document(&mut self, node: &SyntaxNode, indent: usize) {
         for element in node.children_with_tokens() {
@@ -54,11 +65,15 @@ impl Formatter {
     }
 
     pub(super) fn format_horizontal_rule(&mut self, node: &SyntaxNode, indent: usize) {
-        let follows_line_block_in_list_div = node
-            .prev_sibling()
+        let previous = node.prev_sibling();
+        let follows_line_block_in_list_div = previous
             .as_ref()
             .is_some_and(super::blocks::line_block_in_list_div);
         if !follows_line_block_in_list_div
+            // A blank before the outdented rule would become code payload.
+            && !(self.config.dialect() == panache_parser::Dialect::CommonMark
+                && previous.is_some_and(|prev| prev.kind() == SyntaxKind::LIST
+                    && list_ends_in_unclosed_fence(prev)))
             && !self.output.is_empty()
             && self.output.ends_with('\n')
             && !self.output.ends_with("\n\n")
@@ -163,6 +178,18 @@ impl Formatter {
                 let text = text.trim_start_matches([' ', '\t']);
                 super::raw::reindent_lines(text, 0, indent, false)
                     .unwrap_or_else(|| text.to_owned())
+            }
+            Some(SyntaxKind::DOCUMENT)
+                if text.starts_with(' ')
+                    && self.config.dialect() == panache_parser::Dialect::CommonMark
+                    && node
+                        .siblings(rowan::Direction::Prev)
+                        .skip(1)
+                        .find(|prev| prev.kind() != SyntaxKind::BLANK_LINE)
+                        .is_some_and(|prev| prev.kind() == SyntaxKind::LIST) =>
+            {
+                // The preceding list can have a smaller indent after formatting.
+                text.trim_start_matches(' ').to_owned()
             }
             _ => text,
         };
