@@ -38,6 +38,31 @@ pub(super) fn format_heading(node: &SyntaxNode, config: &FormatContext) -> Strin
         let text = text_without_line_prefixes(node);
         let text = text.trim_end_matches(['\r', '\n']);
         if let Some((content, underline)) = text.rsplit_once('\n') {
+            let content = if config.dialect() == panache_parser::Dialect::CommonMark
+                && node
+                    .descendants_with_tokens()
+                    .filter_map(NodeOrToken::into_token)
+                    .any(|token| crate::syntax::quote_tab_indent(&token).is_some())
+            {
+                // Rebuilding the quote prefix can move a source tab to a
+                // different column and turn the heading into indented code.
+                std::borrow::Cow::Owned(
+                    content
+                        .split('\n')
+                        .map(|line| {
+                            let trimmed = line.trim_start_matches([' ', '\t']);
+                            if line[..line.len() - trimmed.len()].contains('\t') {
+                                trimmed
+                            } else {
+                                line
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            } else {
+                std::borrow::Cow::Borrowed(content)
+            };
             return format!("{content}\n{}", underline.trim_start_matches([' ', '\t']));
         }
         return text.to_owned();

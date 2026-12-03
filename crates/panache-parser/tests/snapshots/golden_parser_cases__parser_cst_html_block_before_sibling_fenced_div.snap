@@ -37,12 +37,12 @@ DOCUMENT@0..49
           WHITESPACE@32..34 "  "
           BLOCK_QUOTE_MARKER@34..35 ">"
           WHITESPACE@35..36 " "
-          PARAGRAPH@36..45
+          PARAGRAPH@36..41
             TEXT@36..40 "text"
             NEWLINE@40..41 "\n"
-            LINE_PREFIX@41..43 "  "
-            LINE_PREFIX@43..44 ">"
-            LINE_PREFIX@44..45 " "
+          WHITESPACE@41..43 "  "
+          BLOCK_QUOTE_MARKER@43..44 ">"
+          WHITESPACE@44..45 " "
           DIV_FENCE_CLOSE@45..49
             TEXT@45..48 ":::"
             NEWLINE@48..49 "\n"

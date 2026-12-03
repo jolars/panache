@@ -1113,7 +1113,14 @@ fn parse_at(
                 }
             }
             Block::Metadata(start, end, outcome) => {
-                emit_yaml_block(&lines, start, end, &mut builder, &diagnostics, &outcome);
+                emit_yaml_block(
+                    &lines,
+                    (start, lines[start]),
+                    end,
+                    &mut builder,
+                    &diagnostics,
+                    &outcome,
+                );
             }
             Block::TomlMetadata(range) => hugo::emit_toml_metadata(&mut builder, &lines[range]),
             Block::Hugo(block) => hugo::emit_prepared(&mut builder, &block),

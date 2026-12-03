@@ -216,7 +216,9 @@ Output
     ````
 
 Tabs become spaces by default. To keep tabs in code, set
-[`tab-stops = "preserve"`](../reference/configuration.qmd#tab-stops).
+[`tab-stops = "preserve"`](../reference/configuration.qmd#tab-stops). This also
+keeps tabs in the body of an unclosed fence when its enclosing list item moves
+to a different column.
 
 ### Lists
 

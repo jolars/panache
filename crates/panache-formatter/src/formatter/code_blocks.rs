@@ -76,7 +76,7 @@ impl Formatter {
         {
             self.format_container_code_block(node, &" ".repeat(indent), indent, true, None, false);
         } else {
-            self.format_code_block(node, indent);
+            self.format_code_block(node);
         }
 
         if node.next_sibling().and_then(Paragraph::cast).is_some() && !self.output.ends_with("\n\n")
@@ -103,7 +103,6 @@ pub(super) fn format_code_block(
     node: &SyntaxNode,
     config: &Config,
     formatted_code: &FormattedCodeMap,
-    continuation_column: usize,
     output: &mut String,
 ) {
     if is_unclosed_fenced_code_block(node) {
@@ -146,16 +145,10 @@ pub(super) fn format_code_block(
                 {
                     let tail = token.text().trim_start_matches([' ', '\t']);
                     let indent = &token.text()[..token.text().len() - tail.len()];
-                    // A payload tab advances from its source column, which
-                    // may move when list marker padding is normalized.
-                    let source = source_column(&token);
-                    let destination = continuation_column + source.saturating_sub(content_column);
-                    let columns = indent_columns_from(indent, source);
-                    if matches!(config.tab_stops, crate::config::TabStopMode::Preserve)
-                        && columns == indent_columns_from(indent, destination)
-                    {
+                    if matches!(config.tab_stops, crate::config::TabStopMode::Preserve) {
                         output.push_str(indent);
                     } else {
+                        let columns = indent_columns_from(indent, source_column(&token));
                         output.extend(std::iter::repeat_n(' ', columns));
                     }
                     output.push_str(tail);
@@ -480,7 +473,13 @@ fn extract_code_block_parts(
     let fenced = node
         .children()
         .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN);
+    let quoted_indented_code = commonmark
+        && !fenced
+        && node
+            .parent()
+            .is_some_and(|parent| parent.kind() == SyntaxKind::BLOCK_QUOTE);
     let list_code_column = if commonmark
+        && !quoted_indented_code
         && !vitepress
         && (!fenced
             || node
@@ -573,7 +572,8 @@ fn extract_code_block_parts(
                                         let columns = end.saturating_sub(start.max(code_column));
                                         line_indent.push_str(&" ".repeat(columns));
                                         saw_blockquote_marker = false;
-                                    } else if pandoc_quote && !has_fence && t.text().contains('\t')
+                                    } else if (pandoc_quote && !has_fence || quoted_indented_code)
+                                        && t.text().contains('\t')
                                     {
                                         let columns =
                                             indent_columns_from(t.text(), source_column(&t))

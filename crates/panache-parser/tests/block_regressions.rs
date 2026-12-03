@@ -7043,3 +7043,140 @@ fn commonmark_quoted_tab_blank_keeps_one_list() {
         1
     );
 }
+
+#[test]
+fn vitepress_tab_before_a_continuation_fence_is_lossless() {
+    let source = ">\t- Item\n>\t  ~~~\n>\t  payload\n>\t  ~~~\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::VitePress));
+    let code = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_BLOCK)
+        .unwrap();
+    assert!(
+        code.children()
+            .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
+    );
+}
+
+#[test]
+fn commonmark_reference_lookahead_stops_at_interrupting_quote_blocks() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for (interrupt, kind) in [
+        ("***", K::HORIZONTAL_RULE),
+        ("<!-- note -->", K::HTML_BLOCK),
+    ] {
+        let source = format!("> [x]:\n> {interrupt}\n\n[x]\n");
+        let tree = check(&source, &options);
+        assert!(
+            tree.descendants().any(|node| node.kind() == kind),
+            "{source:?}"
+        );
+        assert!(
+            !tree
+                .descendants()
+                .any(|node| node.kind() == K::REFERENCE_DEFINITION),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn quoted_tab_continuations_respect_their_source_columns() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("- >\t---\n  >\t    code\n  >\ttext\n", &options);
+    let code = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_BLOCK)
+        .unwrap();
+    assert!(!code.text().to_string().contains("text"));
+    let tree = check(
+        "- > > Text.\n  > > \t~~~\n  > > code\n  > > ~~~\n",
+        &options,
+    );
+    let code = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_BLOCK)
+        .unwrap();
+    assert!(code.text().to_string().contains("code"));
+    assert!(
+        code.children()
+            .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
+    );
+    let tree = check("- >\t[x]: /u\n\n[x]\n", &options);
+    assert!(
+        tree.descendants()
+            .any(|node| node.kind() == K::REFERENCE_DEFINITION)
+    );
+    assert!(
+        tree.children()
+            .last()
+            .unwrap()
+            .children()
+            .any(|node| node.kind() == K::LINK)
+    );
+}
+
+#[test]
+fn list_markers_can_open_metadata_and_task_containers() {
+    for (flavor, source, kind) in [
+        (
+            Flavor::Pandoc,
+            "1. ---\n   title: Example\n   ---\n",
+            K::YAML_METADATA,
+        ),
+        (
+            Flavor::VitePress,
+            "- [ ] ::: tip\n  Body\n  :::\n",
+            K::VITEPRESS_CONTAINER,
+        ),
+    ] {
+        let tree = check(source, &ParserOptions::for_flavor(flavor));
+        let block = tree.descendants().find(|node| node.kind() == kind).unwrap();
+        assert_eq!(block.parent().unwrap().kind(), K::LIST_ITEM);
+    }
+}
+
+#[test]
+fn pandoc_heading_verse_and_table_keep_their_container() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for (source, kind, owner, text) in [
+        (
+            "> # First\n> > subtitle\n> ---\n",
+            K::HEADING,
+            K::BLOCK_QUOTE,
+            "subtitle",
+        ),
+        (
+            "> -\t<div>\n>   ## Heading\n\n",
+            K::HEADING,
+            K::HTML_BLOCK_DIV,
+            "Heading",
+        ),
+        ("- ***\n| Verse\n", K::LINE_BLOCK, K::LIST_ITEM, "Verse"),
+        (
+            "- [ ] a | b\n  | --- | --- |\n  | c | d |\n",
+            K::PIPE_TABLE,
+            K::LIST_ITEM,
+            "[ ] a",
+        ),
+    ] {
+        let tree = check(source, &options);
+        let block = tree
+            .descendants()
+            .find(|node| node.kind() == kind && node.text().to_string().contains(text))
+            .unwrap();
+        assert_eq!(block.parent().unwrap().kind(), owner, "{source:?}");
+    }
+}
+
+#[test]
+fn pandoc_quoted_div_closer_prefix_is_outside_the_paragraph() {
+    let source = "> ::: tip\n> Body\n> :::\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let paragraph = tree
+        .descendants()
+        .find(|node| node.kind() == K::PARAGRAPH)
+        .unwrap();
+    assert_eq!(paragraph.text(), "Body\n");
+    assert_eq!(paragraph.parent().unwrap().kind(), K::FENCED_DIV);
+}

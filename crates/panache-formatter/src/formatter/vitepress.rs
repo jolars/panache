@@ -68,7 +68,7 @@ impl Formatter {
             .children()
             .any(|child| child.kind() == SyntaxKind::CODE_FENCE_CLOSE);
         let rendered = if closed {
-            self.format_code_block_to_string(code, indent)
+            self.format_code_block_to_string(code)
         } else {
             String::new()
         };

@@ -242,7 +242,7 @@ pub(crate) fn find_yaml_block_closing_pos<'a>(
 
 pub(crate) fn emit_yaml_block(
     lines: &[&str],
-    pos: usize,
+    (pos, opening): (usize, &str),
     closing_pos: usize,
     builder: &mut GreenNodeBuilder<'static>,
     diags: &Diagnostics,
@@ -253,7 +253,7 @@ pub(crate) fn emit_yaml_block(
     }
     builder.start_node(SyntaxKind::YAML_METADATA.into());
 
-    let (text, newline_str) = strip_newline(lines[pos]);
+    let (text, newline_str) = strip_newline(opening);
     builder.token(SyntaxKind::YAML_METADATA_DELIM.into(), text);
     if !newline_str.is_empty() {
         builder.token(SyntaxKind::NEWLINE.into(), newline_str);

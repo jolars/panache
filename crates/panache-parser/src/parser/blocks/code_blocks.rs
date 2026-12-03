@@ -732,7 +732,12 @@ pub(crate) fn commonmark_quote_fence_padding<'a>(
         return tail;
     }
     let prefix = &raw[..raw.len() - tail.len()];
-    if prefix.ends_with('>') {
+    if prefix.ends_with('>')
+        || fence_line
+            && prefix
+                .strip_suffix(" ")
+                .is_some_and(|prefix| prefix.ends_with('>'))
+    {
         let indent = if fence_line { tail } else { "\t" };
         let (columns, _) = super::vitepress_containers::frame_indent(indent, prefix);
         if columns <= if fence_line { 3 } else { 0 } {

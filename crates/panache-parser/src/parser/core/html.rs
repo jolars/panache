@@ -313,7 +313,7 @@ pub(super) fn prepare_body<'a>(
     }
     for (index, &line) in window.raw().iter().enumerate().skip(pos + 1) {
         if single_line || (!verbatim_definition && window.ends_container_lines(index)) {
-            ended_at_boundary = blank_start.is_none();
+            ended_at_boundary = blank_start.is_none() && !is_blank_line(line);
             break;
         }
         let required = ContainerPrefix::strip_required_ops(line, prefix.ops());

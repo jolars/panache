@@ -1220,6 +1220,7 @@ impl Formatter {
                     | SyntaxKind::LINE_BLOCK
                     | SyntaxKind::DEFINITION_LIST
                     | SyntaxKind::REFERENCE_DEFINITION
+                    | SyntaxKind::YAML_METADATA
             )
             && Self::find_content_node(node).is_none()
         {
@@ -1275,18 +1276,19 @@ impl Formatter {
             let block_start = self.output.len();
             if unclosed_fence {
                 self.format_container_code_block(leading_block, "", hanging, false, None, false);
-            } else if leading_block.kind() == SyntaxKind::FENCED_DIV
-                && super::fenced_divs::ends_in_open_html_div(leading_block)
+            } else if leading_block.kind() == SyntaxKind::YAML_METADATA
+                || leading_block.kind() == SyntaxKind::FENCED_DIV
+                    && super::fenced_divs::ends_in_open_html_div(leading_block)
             {
-                // Render at the final column so retained HTML indentation
-                // does not pick up a second copy of the list prefix.
+                // Render the body at its final column and remove the indent
+                // on the opener, which follows the list marker.
                 self.format_node_sync(leading_block, hanging);
                 let indent = " ".repeat(hanging);
                 if self.output[block_start..].starts_with(&indent) {
                     self.output.drain(block_start..block_start + hanging);
                 }
             } else if leading_block.kind() == SyntaxKind::CODE_BLOCK {
-                let raw = self.format_code_block_to_string(leading_block, hanging);
+                let raw = self.format_code_block_to_string(leading_block);
                 let raw = raw.strip_suffix('\n').unwrap_or(&raw);
                 let block_lines: Vec<&str> = raw.split('\n').collect();
                 let prefix = " ".repeat(hanging);

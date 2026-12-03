@@ -26,7 +26,6 @@ use super::utils::{MARKDOWN_WHITESPACE, is_structural_block};
 pub struct Formatter {
     pub(super) output: String,
     /// Columns that callers add before each line of a scratch buffer.
-    output_prefix_columns: usize,
     pub(super) config: FormatContext,
     pub(super) sentence_profile: SentenceProfileCache,
     pub(super) consecutive_blank_lines: usize,
@@ -57,7 +56,6 @@ impl Formatter {
     ) -> Self {
         Self {
             output: String::with_capacity(8192),
-            output_prefix_columns: 0,
             config: config.into(),
             sentence_profile: SentenceProfileCache::default(),
             consecutive_blank_lines: 0,
@@ -317,29 +315,13 @@ impl Formatter {
         }
     }
 
-    pub(super) fn format_code_block(&mut self, node: &SyntaxNode, continuation_column: usize) {
-        code_blocks::format_code_block(
-            node,
-            &self.config,
-            &self.formatted_code,
-            self.output_prefix_columns + continuation_column,
-            &mut self.output,
-        );
+    pub(super) fn format_code_block(&mut self, node: &SyntaxNode) {
+        code_blocks::format_code_block(node, &self.config, &self.formatted_code, &mut self.output);
     }
 
-    pub(super) fn format_code_block_to_string(
-        &self,
-        node: &SyntaxNode,
-        continuation_column: usize,
-    ) -> String {
+    pub(super) fn format_code_block_to_string(&self, node: &SyntaxNode) -> String {
         let mut formatted = String::new();
-        code_blocks::format_code_block(
-            node,
-            &self.config,
-            &self.formatted_code,
-            self.output_prefix_columns + continuation_column,
-            &mut formatted,
-        );
+        code_blocks::format_code_block(node, &self.config, &self.formatted_code, &mut formatted);
         formatted
     }
 
@@ -387,7 +369,7 @@ impl Formatter {
         strip_content_columns: Option<usize>,
         indent_blank_content_lines: bool,
     ) {
-        let formatted = self.format_code_block_to_string(node, continuation_indent);
+        let formatted = self.format_code_block_to_string(node);
         if code_blocks::is_unclosed_fenced_code_block(node) {
             self.append_indented_literal(&formatted, first_line_prefix, continuation_indent);
             return;
@@ -659,11 +641,9 @@ impl Formatter {
         let saved_output = std::mem::take(&mut self.output);
         let saved_line_width = self.config.line_width;
         self.config.line_width = saved_line_width.saturating_sub(width_reduction);
-        self.output_prefix_columns += width_reduction;
 
         self.format_node_sync(node, indent);
 
-        self.output_prefix_columns -= width_reduction;
         self.config.line_width = saved_line_width;
         std::mem::replace(&mut self.output, saved_output)
     }
