@@ -18,7 +18,7 @@ use crate::options::{Dialect, Flavor, ParserOptions};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 
 use super::SyntaxError;
-use super::blocks::blockquotes::count_blockquote_markers;
+use super::blocks::blockquotes::{count_blockquote_markers, try_parse_blockquote_marker};
 use super::blocks::code_blocks::fence_enabled;
 use super::blocks::code_blocks::{
     FenceInfo, emit_planned_fenced_code_block, emit_planned_fenced_math_block, is_closing_fence,
@@ -35,7 +35,7 @@ use super::blocks::headings::{
 use super::blocks::horizontal_rules::{emit_horizontal_rule, try_parse_horizontal_rule};
 use super::blocks::html_blocks::{
     HtmlBlockContext, HtmlBlockType, ListItemHtmlCloser, PreparedCommonMarkHtml, SoftbreakFusion,
-    prepare_commonmark_html_block, try_parse_html_block_start,
+    html_block_cannot_interrupt, prepare_commonmark_html_block, try_parse_html_block_start,
 };
 use super::blocks::hugo::{self, PreparedShortcode};
 use super::blocks::indented_code::{
@@ -217,6 +217,13 @@ fn pandoc_setext_block_candidate(
             let closer = match try_parse_html_block_start(line, false) {
                 Some(HtmlBlockType::Comment) => "-->",
                 Some(HtmlBlockType::ProcessingInstruction) => ">",
+                Some(
+                    kind @ HtmlBlockType::BlockTag {
+                        is_closing: true, ..
+                    },
+                ) if html_block_cannot_interrupt(&kind, line, true) => {
+                    return true;
+                }
                 _ => return false,
             };
             // A complete multiline tag owns its interior, including any
@@ -355,6 +362,8 @@ fn plan<'a>(
                     .get(pos + 1)
                     .is_some_and(|next| next.trim_start().starts_with('-'))
                 || (options.extensions.table_captions && is_table_caption_start(line)))
+                && !try_parse_blockquote_marker(line)
+                    .is_some_and(|(_, tail)| is_blank_line(&line[tail..]))
                 && (!options.extensions.raw_html
                     || marker != Some(b'<')
                     || try_parse_html_block_start(line, commonmark).is_none())

@@ -135,26 +135,26 @@ pub(in crate::parser) fn probe_reference_definition(
     (spans, unclosed_inline_title)
 }
 
-fn scan_reference_definition(
-    text: &str,
-    strict_eol: bool,
-    dialect: crate::options::Dialect,
-    hugo_shortcodes: bool,
-    unclosed_inline_title: &mut bool,
-) -> Option<ReferenceSpans> {
+enum LabelPrefix {
+    Complete { leading_spaces: usize, close: usize },
+    Incomplete,
+    Invalid,
+}
+
+fn scan_label_prefix(text: &str) -> LabelPrefix {
     let leading_spaces = text.chars().take_while(|&c| c == ' ').count();
     if leading_spaces > 3 {
-        return None;
+        return LabelPrefix::Invalid;
     }
     let inner = &text[leading_spaces..];
     let bytes = inner.as_bytes();
 
     if bytes.is_empty() || bytes[0] != b'[' {
-        return None;
+        return LabelPrefix::Invalid;
     }
 
     if bytes.len() >= 2 && bytes[1] == b'^' {
-        return None;
+        return LabelPrefix::Invalid;
     }
 
     let mut pos = 1;
@@ -176,7 +176,7 @@ fn scan_reference_definition(
                 break;
             }
             b'[' => {
-                return None;
+                return LabelPrefix::Invalid;
             }
             b'\n' | b'\r' => {
                 let nl_end =
@@ -189,8 +189,11 @@ fn scan_reference_definition(
                 while probe < bytes.len() && matches!(bytes[probe], b' ' | b'\t') {
                     probe += 1;
                 }
-                if probe >= bytes.len() || bytes[probe] == b'\n' || bytes[probe] == b'\r' {
-                    return None;
+                if probe >= bytes.len() {
+                    return LabelPrefix::Incomplete;
+                }
+                if bytes[probe] == b'\n' || bytes[probe] == b'\r' {
+                    return LabelPrefix::Invalid;
                 }
                 pos = nl_end;
             }
@@ -200,23 +203,46 @@ fn scan_reference_definition(
         }
     }
 
-    if pos >= bytes.len() || bytes[pos] != b']' {
-        return None;
+    if pos >= bytes.len() {
+        return LabelPrefix::Incomplete;
     }
 
     let label = &inner[1..pos];
     if label.trim().is_empty() {
-        return None;
+        return LabelPrefix::Invalid;
     }
-    let label_close = leading_spaces + pos;
-
-    pos += 1; // Skip ]
-
-    if pos >= bytes.len() || bytes[pos] != b':' {
-        return None;
+    if bytes.get(pos + 1) != Some(&b':') {
+        return LabelPrefix::Invalid;
     }
-    let colon = leading_spaces + pos;
-    pos += 1;
+    LabelPrefix::Complete {
+        leading_spaces,
+        close: pos,
+    }
+}
+
+pub(in crate::parser) fn can_start_reference_definition(text: &str) -> bool {
+    !matches!(scan_label_prefix(text), LabelPrefix::Invalid)
+}
+
+fn scan_reference_definition(
+    text: &str,
+    strict_eol: bool,
+    dialect: crate::options::Dialect,
+    hugo_shortcodes: bool,
+    unclosed_inline_title: &mut bool,
+) -> Option<ReferenceSpans> {
+    let LabelPrefix::Complete {
+        leading_spaces,
+        close,
+    } = scan_label_prefix(text)
+    else {
+        return None;
+    };
+    let inner = &text[leading_spaces..];
+    let bytes = inner.as_bytes();
+    let label_close = leading_spaces + close;
+    let colon = label_close + 1;
+    let mut pos = close + 2;
 
     pos = skip_ws_one_newline(bytes, pos)?;
 

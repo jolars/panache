@@ -1348,6 +1348,9 @@ fn reviewed_nested_blocks_format_idempotently() {
 #[test]
 fn list_and_quote_boundary_regressions_format_idempotently() {
     let rule = format!("> <hr>\n> {}\n", "-".repeat(78));
+    let quoted_rule_and_text = format!(">\n> {}\n> text\n", "-".repeat(78));
+    let rule_after_list_html = format!("- </script>\n\n  {}\n", "-".repeat(78));
+    let rule_in_list_quote = format!("- > a\n  >\n  > {}\n", "-".repeat(78));
     for (flavor, input, expected) in [
         (
             Flavor::Pandoc,
@@ -1385,6 +1388,130 @@ fn list_and_quote_boundary_regressions_format_idempotently() {
             Flavor::Pandoc,
             "-\nTerm\n\t:   Definition\n",
             "- Term\n  :   Definition\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "- a\n  - B  \n    C\n    ===\n",
+            "- a\n  - B  \n    C\n    ===\n",
+        ),
+        (
+            Flavor::Gfm,
+            "- a\n\t[^a]: Note\n\nUse [^a].\n",
+            "- a\n  [^a]: Note\n\nUse [^a].\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- \n  ```\n     : caption\n  ```\n",
+            "- \n  ```\n     : caption\n  ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            ">\n\t- - -\n\ttext\n",
+            quoted_rule_and_text.as_str(),
+        ),
+        (Flavor::Pandoc, "- > a\n>\n- b\n", "- > a\n  >\n\n- b\n"),
+        (
+            Flavor::CommonMark,
+            "- a\n  >\t2.\n  >\tparagraph\n",
+            "- a\n  > 2. \n  > paragraph\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "- [r]:\n===\n\n[r]\n",
+            "- [r]: ===\n\n[r]\n",
+        ),
+        (Flavor::Pandoc, "- [r]: /url\n---\n", "- ## [r]: /url\n"),
+        (Flavor::Pandoc, "- [r]: /url\n===\n", "- # [r]: /url\n"),
+        (
+            Flavor::Pandoc,
+            "> Term\n    : Definition\n",
+            "> Term\n> :   Definition\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> Term\n\t: Definition\n",
+            "> Term\n> :   Definition\n",
+        ),
+        (Flavor::Pandoc, "- \n```\n", "- \\`\\`\\`\n"),
+        (Flavor::Pandoc, "- \n:::\n", "- :::\n"),
+        (
+            Flavor::Pandoc,
+            ">>\n> ::: note\n:::\n",
+            "> >\n> > ::: note\n> > :::\n",
+        ),
+        (Flavor::Pandoc, "</script>\n---\n", "## </script>\n"),
+        (
+            Flavor::CommonMark,
+            "- - item\n  ~~~\nEnd\n",
+            "- - item\n  ~~~\nEnd\n",
+        ),
+        (Flavor::Pandoc, "> <hr>\n+ item\n", "> <hr>\n> - item\n"),
+        (Flavor::Pandoc, "- [r]\n-\n", "- [r]\n-\n"),
+        (
+            Flavor::Pandoc,
+            "> Name    Age\n------    ---\nAlice     42\n",
+            "  > Name   Age\n  -------- -----\n  Alice    42\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- </script>\n    ---\n",
+            rule_after_list_html.as_str(),
+        ),
+        (
+            Flavor::Pandoc,
+            ">>\n> ::: note\nBody\n:::\n- Item\n",
+            "> >\n> > ::: note\n> > Body\n> > :::\n> >\n> > - Item\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> - \n```python\n>\n> ```\n",
+            "> - \n> ```python\n>\n> ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- \n\t```\n\t: Explanation\n",
+            "- ```\n  :   Explanation\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "1. > Quoted text\n>\n- Next checklist\n",
+            "1. > Quoted text\n   >\n\n- Next checklist\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "1. > a\n>\n   - next\n",
+            "1. > a\n   >\n   - next\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > a\n  >\n***\n",
+            rule_in_list_quote.as_str(),
+        ),
+        (Flavor::CommonMark, "- [r]:\n  \t===\n", "- # [r]:\n"),
+        (
+            Flavor::CommonMark,
+            "- > -\n  >\n  >   ~~~\n",
+            "- > - \n  >\n  >   ~~~\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "- -\n\n\n  - next\n",
+            "- - \n\n  - next\n",
+        ),
+        (
+            Flavor::Gfm,
+            "> 2.\n>  \t[^r]: Note\n\nUse [^r].\n",
+            "> 2. \n> [^r]: Note\n\nUse [^r].\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "> - a\\\n>   \t>\n>   ====\n",
+            "> - a\\\n>   \t>\n>   ====\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "> - a\\\n>       >\n>   ====\n",
+            "> - a\\\n>       >\n>   ====\n",
         ),
     ] {
         let config = Config {

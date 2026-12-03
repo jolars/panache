@@ -35,9 +35,12 @@ pub(super) fn format_heading(node: &SyntaxNode, config: &FormatContext) -> Strin
     {
         // ATX syntax cannot hold a hard break within a heading. VitePress
         // also omits soft breaks from the anchor text.
-        return text_without_line_prefixes(node)
-            .trim_end_matches(['\r', '\n'])
-            .to_string();
+        let text = text_without_line_prefixes(node);
+        let text = text.trim_end_matches(['\r', '\n']);
+        if let Some((content, underline)) = text.rsplit_once('\n') {
+            return format!("{content}\n{}", underline.trim_start_matches([' ', '\t']));
+        }
+        return text.to_owned();
     }
     // These flavors derive anchors from each source space, so collapsing them can break links.
     let collapse_ws = !matches!(config.flavor, Flavor::Gfm | Flavor::Hugo | Flavor::Jupyter);

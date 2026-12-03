@@ -688,14 +688,19 @@ impl Formatter {
         self.max_marker_widths.push(max_marker_width);
 
         let list_children: Vec<_> = node.children().collect();
-        let has_blank_between_items = list_children.iter().enumerate().any(|(idx, child)| {
-            if child.kind() != SyntaxKind::BLANK_LINE {
+        let mut previous_block = None;
+        let mut saw_blank = false;
+        let has_blank_between_items = list_children.iter().any(|child| {
+            if child.kind() == SyntaxKind::BLANK_LINE {
+                saw_blank = true;
                 return false;
             }
-            let prev_is_item = idx > 0 && list_children[idx - 1].kind() == SyntaxKind::LIST_ITEM;
-            let next_is_item = idx + 1 < list_children.len()
-                && list_children[idx + 1].kind() == SyntaxKind::LIST_ITEM;
-            prev_is_item && next_is_item
+            let separates_items = saw_blank
+                && previous_block == Some(SyntaxKind::LIST_ITEM)
+                && child.kind() == SyntaxKind::LIST_ITEM;
+            previous_block = Some(child.kind());
+            saw_blank = false;
+            separates_items
         });
         let has_nested_lists = list_children.iter().any(|child| {
             child.kind() == SyntaxKind::LIST_ITEM

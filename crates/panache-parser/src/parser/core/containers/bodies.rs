@@ -47,6 +47,23 @@ pub(super) fn definition_term(
         return None;
     }
     let prefix = ContainerPrefix::from_ops(&container_ops(frames), true);
+    if options.dialect == crate::Dialect::Pandoc
+        && !frames.is_empty()
+        && frames.iter().all(|frame| matches!(frame, Frame::Quote(_)))
+        && leading_indent(next).0 >= 4
+        && try_parse_definition_marker(next.trim_start_matches([' ', '\t'])).is_some_and(
+            |(marker, ..)| {
+                marker != ':'
+                    || !options.extensions.table_captions
+                    || !is_caption_followed_by_table(
+                        &StrippedLines::new(lines, pos, &prefix),
+                        pos + 1,
+                    )
+            },
+        )
+    {
+        return Some(0);
+    }
     let blanks = next_line_is_definition_marker(
         &StrippedLines::new(lines, pos, &prefix),
         pos,

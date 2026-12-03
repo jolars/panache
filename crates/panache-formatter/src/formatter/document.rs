@@ -1,5 +1,6 @@
 use crate::formatter::Formatter;
 use crate::syntax::{AstNode, SyntaxKind, SyntaxNode, YamlMetadata};
+use panache_parser::parser::blocks::headings::try_parse_setext_heading;
 use rowan::NodeOrToken;
 
 use super::utils::is_block_element;
@@ -97,7 +98,24 @@ impl Formatter {
     }
 
     pub(super) fn format_reference_definition(&mut self, node: &SyntaxNode, indent: usize) {
-        let text = crate::syntax::text_without_line_prefixes(node);
+        let mut text = crate::syntax::text_without_line_prefixes(node);
+        if self.config.dialect() == panache_parser::Dialect::CommonMark
+            && node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
+            && let Some((label, rest)) = text.split_once('\n')
+            && label.trim_end().ends_with(':')
+            && rest.lines().next().is_some_and(|line| {
+                try_parse_setext_heading(&["text\n", line.trim_start_matches([' ', '\t'])], 0)
+                    .is_some()
+            })
+        {
+            text = format!(
+                "{} {}",
+                label.trim_end(),
+                rest.trim_start_matches([' ', '\t'])
+            );
+        }
         let text = match node.parent().map(|parent| parent.kind()) {
             Some(SyntaxKind::VITEPRESS_CONTAINER) => {
                 let source_indent = self.container_content_offset(node);

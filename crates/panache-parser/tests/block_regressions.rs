@@ -6570,3 +6570,161 @@ fn commonmark_bare_dash_after_reference_is_literal_in_list_item() {
         "-"
     );
 }
+
+#[test]
+fn tab_indented_gfm_footnote_stays_in_the_list_item() {
+    let tree = check(
+        "- a\n\t[^a]: Note\n\nUse [^a].\n",
+        &ParserOptions::for_flavor(Flavor::Gfm),
+    );
+    let note = tree
+        .descendants()
+        .find(|node| node.kind() == K::FOOTNOTE_DEFINITION)
+        .unwrap();
+    assert_eq!(note.parent().unwrap().kind(), K::LIST_ITEM);
+}
+
+#[test]
+fn commonmark_quote_padding_tab_does_not_indent_an_empty_list_item_body() {
+    let tree = check(
+        "- a\n  >\t2.\n  >\tparagraph\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    let quote = tree
+        .descendants()
+        .find(|node| node.kind() == K::BLOCK_QUOTE)
+        .unwrap();
+    assert_eq!(
+        quote.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::LIST, K::PARAGRAPH]
+    );
+}
+
+#[test]
+fn pandoc_lazy_marked_blank_does_not_split_sibling_items() {
+    let tree = check("- > a\n>\n- b\n", &ParserOptions::default());
+    let list = tree.first_child().unwrap();
+    assert_eq!(list.kind(), K::LIST);
+    assert_eq!(
+        list.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::LIST_ITEM, K::LIST_ITEM]
+    );
+    let quote = list.first_child().unwrap().first_child().unwrap();
+    assert_eq!(quote.kind(), K::BLOCK_QUOTE);
+    assert_eq!(quote.text().to_string(), "> a\n>\n");
+}
+
+#[test]
+fn pandoc_reviewed_block_openers_keep_their_container() {
+    for (input, kind, parent) in [
+        (">\n\t- - -\n\ttext\n", K::HORIZONTAL_RULE, K::BLOCK_QUOTE),
+        ("- [r]: /url\n---\n", K::HEADING, K::LIST_ITEM),
+        ("- [r]: /url\n===\n", K::HEADING, K::LIST_ITEM),
+        (
+            "> Term\n    : Definition\n",
+            K::DEFINITION_LIST,
+            K::BLOCK_QUOTE,
+        ),
+        (
+            "> Term\n\t: Definition\n",
+            K::DEFINITION_LIST,
+            K::BLOCK_QUOTE,
+        ),
+        ("- \n```\n", K::PLAIN, K::LIST_ITEM),
+        ("- \n:::\n", K::PLAIN, K::LIST_ITEM),
+        (">>\n> ::: note\n:::\n", K::DIV_FENCE_CLOSE, K::FENCED_DIV),
+        ("</script>\n---\n", K::INLINE_HTML, K::HEADING_CONTENT),
+        ("> <hr>\n+ item\n", K::LIST, K::BLOCK_QUOTE),
+    ] {
+        let tree = check(input, &ParserOptions::default());
+        let block = tree.descendants().find(|node| node.kind() == kind).unwrap();
+        assert_eq!(block.parent().unwrap().kind(), parent, "{input:?}");
+        if kind == K::PLAIN {
+            assert_eq!(block.text().to_string(), &input[2..]);
+        }
+    }
+}
+
+#[test]
+fn commonmark_reference_lookahead_rejects_complete_nonlabels() {
+    let source = "> # Heading\n> [Status]\n> # Another\n> [multi\n> line]: /url\n\n[multi line]\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::CommonMark));
+    let definitions: Vec<_> = tree
+        .descendants()
+        .filter(|node| node.kind() == K::REFERENCE_DEFINITION)
+        .collect();
+    assert_eq!(definitions.len(), 1);
+    assert!(definitions[0].text().to_string().contains("/url"));
+}
+
+#[test]
+fn commonmark_fence_after_a_marked_blank_is_outside_the_empty_item() {
+    let tree = check(
+        "- > -\n  >\n  >   ~~~\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    let fence = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_BLOCK)
+        .unwrap();
+    assert_eq!(fence.parent().unwrap().kind(), K::BLOCK_QUOTE);
+}
+
+#[test]
+fn commonmark_tabbed_underline_takes_precedence_over_a_reference_destination() {
+    let tree = check(
+        "- [r]:\n  \t===\n",
+        &ParserOptions::for_flavor(Flavor::CommonMark),
+    );
+    let heading = tree
+        .descendants()
+        .find(|node| node.kind() == K::HEADING)
+        .unwrap();
+    assert_eq!(heading.parent().unwrap().kind(), K::LIST_ITEM);
+}
+
+#[test]
+fn gfm_tab_indented_footnote_stays_in_the_quote() {
+    let tree = check(
+        "> 2.\n>  \t[^r]: Note\n\nUse [^r].\n",
+        &ParserOptions::for_flavor(Flavor::Gfm),
+    );
+    let note = tree
+        .descendants()
+        .find(|node| node.kind() == K::FOOTNOTE_DEFINITION)
+        .unwrap();
+    assert_eq!(note.parent().unwrap().kind(), K::BLOCK_QUOTE);
+}
+
+#[test]
+fn pandoc_fence_and_definition_lookahead_respects_block_ownership() {
+    for (source, kind, parent) in [
+        ("> - \n```python\n>\n> ```\n", K::CODE_BLOCK, K::BLOCK_QUOTE),
+        (
+            "- \n\t```\n\t: Explanation\n",
+            K::DEFINITION_LIST,
+            K::LIST_ITEM,
+        ),
+        (
+            "- ```\n  :   Explanation\n",
+            K::DEFINITION_LIST,
+            K::LIST_ITEM,
+        ),
+        ("- > a\n  >\n***\n", K::HORIZONTAL_RULE, K::BLOCK_QUOTE),
+        ("- </script>\n    ---\n", K::HORIZONTAL_RULE, K::LIST_ITEM),
+        (
+            "> Name    Age\n------    ---\nAlice     42\n",
+            K::SIMPLE_TABLE,
+            K::DOCUMENT,
+        ),
+        (
+            ">>\n> ::: note\nBody\n:::\n- Item\n",
+            K::LIST,
+            K::BLOCK_QUOTE,
+        ),
+    ] {
+        let tree = check(source, &ParserOptions::default());
+        let block = tree.descendants().find(|node| node.kind() == kind).unwrap();
+        assert_eq!(block.parent().unwrap().kind(), parent, "{source:?}");
+    }
+}

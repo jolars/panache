@@ -82,9 +82,12 @@ impl Formatter {
     pub(super) fn format_paragraph(&mut self, node: &SyntaxNode, indent: usize) {
         let line_width = self.config.line_width;
         if indent == 0
-            && node
-                .prev_sibling()
-                .is_some_and(|prev| prev.kind() == SyntaxKind::LIST)
+            && node.prev_sibling().is_some_and(|prev| {
+                prev.kind() == SyntaxKind::LIST
+                    && !(self.config.dialect() == panache_parser::Dialect::CommonMark
+                        && std::iter::successors(prev.last_child(), SyntaxNode::last_child)
+                            .any(|child| super::code_blocks::is_unclosed_fenced_code_block(&child)))
+            })
             && self.output.ends_with('\n')
             && !self.output.ends_with("\n\n")
         {
