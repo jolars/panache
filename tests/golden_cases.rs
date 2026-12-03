@@ -229,6 +229,16 @@ fn html_block_on_list_marker_line_preserves_commonmark_html() {
     }
 }
 
+#[test]
+fn commonmark_fenced_code_preserves_payload_and_sibling_html() {
+    for input in [
+        include_str!("fixtures/cases/commonmark_quoted_list_fence_straddling_tab/input.md"),
+        include_str!("fixtures/cases/commonmark_unclosed_fence_before_quoted_sibling/input.md"),
+    ] {
+        assert_commonmark_html_preserved(input, Flavor::CommonMark);
+    }
+}
+
 fn assert_commonmark_html_preserved(input: &str, flavor: Flavor) {
     let Ok(cmark) = which::which("cmark") else {
         eprintln!("Skipping CommonMark reference check: cmark is not installed");
@@ -1219,6 +1229,8 @@ golden_test_cases!(
     pandoc_empty_footnote_marker_trivia,
     pandoc_footnote_lazy_tex_environment,
     commonmark_quoted_list_fence_payload_tab,
+    commonmark_quoted_list_fence_straddling_tab,
+    commonmark_unclosed_fence_before_quoted_sibling,
     pandoc_footnote_lazy_pre_payload,
     pandoc_quoted_list_indented_setext_is_prose,
     pandoc_quote_tabbed_setext_is_prose,

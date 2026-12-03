@@ -145,13 +145,14 @@ impl<'a> PrefixCursor<'a> {
         let width = target.saturating_sub(self.source_column);
         let matched = match_indent(self.tail, self.source_column, width);
         let covered = matched.columns + matched.straddling_tab_width;
-        if covered < width && !allow_short {
+        let complete = covered >= width;
+        if !complete && !allow_short {
             return false;
         }
         self.tail = &self.tail[matched.bytes_through_tab()..];
         self.source_column += covered;
         self.column = target.min(self.source_column);
-        true
+        complete
     }
 
     fn match_quote(self, allow_tabbed_indent: bool) -> Option<QuotePrefix<'a>> {
@@ -949,9 +950,10 @@ impl ContainerPrefix {
         line: &'a str,
         source_tab_stops: bool,
     ) -> (ContainerPrefixLine, &'a str) {
-        let (pieces, tail) = prefix_pieces(self, line, source_tab_stops);
+        let projection = project_content_prefix(self, line, source_tab_stops);
+        let tail = projection.tail(line);
         let mut out = ContainerPrefixLine::default();
-        for (kind, range) in pieces {
+        for (kind, range) in projection.pieces {
             match kind {
                 RawPieceKind::Indent => out.push_indent(&line[range]),
                 RawPieceKind::BqRun | RawPieceKind::LazyGobble => out.push_bq(&line[range]),
@@ -1683,7 +1685,7 @@ pub(crate) fn content_line_prefix_tail<'a>(
 }
 
 /// One raw piece of a continuation line's consumed container prefix,
-/// as captured by [`prefix_pieces`]. `LazyGobble` is whitespace a lazy
+/// as captured by [`project_content_prefix`]. `LazyGobble` is whitespace a lazy
 /// line lost to the Pandoc gobble; it stays distinct because the two
 /// consumers tokenize it differently: [`walk_content_line_prefix`]
 /// coalesces it into the surrounding `WHITESPACE` run, while
@@ -1715,21 +1717,73 @@ pub(super) fn tabbed_quote_indent(raw: &str, tail: &str) -> usize {
     }
 }
 
-fn prefix_pieces<'a>(
+/// A prefix walk that can be used for both fence lookahead and emission.
+#[derive(PartialEq, Eq)]
+pub(crate) struct ContentPrefix {
+    pieces: RawPieces,
+    bytes: usize,
+    pub(crate) complete: bool,
+    source_column: usize,
+    column: usize,
+}
+
+impl ContentPrefix {
+    pub(crate) fn tail<'a>(&self, raw: &'a str) -> &'a str {
+        &raw[self.bytes..]
+    }
+
+    /// Indentation beyond the logical prefix, including any unspent tab
+    /// columns, and the number of literal whitespace bytes in the tail.
+    pub(crate) fn tail_indent(&self, tail: &str) -> (usize, usize) {
+        let (columns, bytes) = leading_indent_from(tail, self.source_column);
+        (
+            (self.source_column + columns).saturating_sub(self.column),
+            bytes,
+        )
+    }
+
+    pub(crate) fn emit(&self, builder: &mut GreenNodeBuilder<'static>, raw: &str) {
+        let mut pending_ws: Option<Range<usize>> = None;
+        for &(kind, ref range) in &self.pieces {
+            match kind {
+                RawPieceKind::Indent | RawPieceKind::LazyGobble => {
+                    pending_ws = Some(match pending_ws {
+                        Some(pending) => pending.start..range.end,
+                        None => range.clone(),
+                    });
+                }
+                RawPieceKind::BqRun => {
+                    if let Some(pending) = pending_ws.take() {
+                        builder.token(SyntaxKind::LINE_PREFIX.into(), &raw[pending]);
+                    }
+                    if !range.is_empty() {
+                        emit_blockquote_prefix_tokens(builder, &raw[range.clone()]);
+                    }
+                }
+            }
+        }
+        if let Some(pending) = pending_ws {
+            builder.token(SyntaxKind::LINE_PREFIX.into(), &raw[pending]);
+        }
+    }
+}
+
+pub(crate) fn project_content_prefix(
     prefix: &ContainerPrefix,
-    content_line: &'a str,
+    content_line: &str,
     source_tab_stops: bool,
-) -> (RawPieces, &'a str) {
+) -> ContentPrefix {
     let ops = prefix.ops();
     let mut pieces = RawPieces::new();
     let offset = |s: &str| content_line.len() - s.len();
     let mut cursor = PrefixCursor::new(content_line);
     let mut i = 0;
+    let mut complete = true;
     while i < ops.len() {
         let s = cursor.tail;
         match ops[i] {
             StripOp::ListAdvance(n) => {
-                cursor.advance_indent(n as usize, true);
+                complete &= cursor.advance_indent(n as usize, true) || s.trim().is_empty();
                 if cursor.tail.len() < s.len() {
                     pieces.push((RawPieceKind::Indent, offset(s)..offset(cursor.tail)));
                 }
@@ -1770,6 +1824,7 @@ fn prefix_pieces<'a>(
                 if !prefix.allow_tabbed_quote_indent {
                     pieces.push((RawPieceKind::BqRun, offset(s)..offset(cursor.tail)));
                 }
+                complete &= consumed == run;
                 if prefix.lazy_blockquote_gobble && consumed < run {
                     let s = cursor.tail;
                     let gobbled = lazy_gobble_trim(s);
@@ -1803,7 +1858,13 @@ fn prefix_pieces<'a>(
             }
         }
     }
-    (pieces, cursor.tail)
+    ContentPrefix {
+        pieces,
+        bytes: offset(cursor.tail),
+        complete,
+        source_column: cursor.source_column,
+        column: cursor.column,
+    }
 }
 
 fn walk_content_line_prefix<'a>(
@@ -1812,32 +1873,11 @@ fn walk_content_line_prefix<'a>(
     builder: Option<&mut GreenNodeBuilder<'static>>,
     source_tab_stops: bool,
 ) -> &'a str {
-    let (pieces, tail) = prefix_pieces(prefix, content_line, source_tab_stops);
-    if let Some(b) = builder {
-        let mut pending_ws: Option<Range<usize>> = None;
-        for (kind, range) in pieces {
-            match kind {
-                RawPieceKind::Indent | RawPieceKind::LazyGobble => {
-                    pending_ws = Some(match pending_ws {
-                        Some(pending) => pending.start..range.end,
-                        None => range,
-                    });
-                }
-                RawPieceKind::BqRun => {
-                    if let Some(pending) = pending_ws.take() {
-                        b.token(SyntaxKind::LINE_PREFIX.into(), &content_line[pending]);
-                    }
-                    if !range.is_empty() {
-                        emit_blockquote_prefix_tokens(b, &content_line[range]);
-                    }
-                }
-            }
-        }
-        if let Some(pending) = pending_ws {
-            b.token(SyntaxKind::LINE_PREFIX.into(), &content_line[pending]);
-        }
+    let projection = project_content_prefix(prefix, content_line, source_tab_stops);
+    if let Some(builder) = builder {
+        projection.emit(builder, content_line);
     }
-    tail
+    projection.tail(content_line)
 }
 
 /// Advance past `target` columns of `line`, counting **any** character

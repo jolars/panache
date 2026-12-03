@@ -18,10 +18,10 @@ use super::super::blocks::blockquotes::{
     github_alert_marker_len, strip_n_blockquote_markers,
 };
 use super::super::blocks::code_blocks::{
-    ContainerExitScan, FenceInfo, commonmark_quote_fence_padding, emit_planned_fenced_code_block,
-    emit_planned_fenced_math_block, fence_closer_tail, fenced_code_end,
-    has_bare_fence_closer_at_quote_depth, is_closing_fence, is_gfm_math_fence,
-    pandoc_quote_tab_padding, scan_fence_body, try_parse_fence_open,
+    ContainerExitScan, FenceBody, FenceInfo, commonmark_quote_fence_padding,
+    emit_planned_fenced_code_block, emit_planned_fenced_math_block, fence_closer_tail,
+    fenced_code_end, has_bare_fence_closer_at_quote_depth, is_closing_fence, is_gfm_math_fence,
+    pandoc_quote_tab_padding, plan_fence_body, scan_fence_body, try_parse_fence_open,
 };
 use super::super::blocks::container_prefix::{
     ContainerPrefix, PrefixCursor, StripOp, StrippedLines, match_quote_prefix,
@@ -110,28 +110,28 @@ pub(super) enum Event<'a> {
     Whitespace(&'a str),
     LinePrefix(&'a str),
     Fence(
-        Range<usize>,
+        usize,
         FenceInfo,
         ContainerPrefix,
         Option<&'a str>,
-        bool,
+        FenceBody,
     ),
     PlannedFence(
-        Range<usize>,
+        usize,
         FenceInfo,
         ContainerPrefix,
         Option<&'a str>,
-        bool,
+        FenceBody,
         bool,
     ),
     VitePressIndentedCode(Range<usize>, ContainerPrefix, &'a str, &'a str),
     BodyFence(
-        Range<usize>,
+        usize,
         FenceInfo,
         ContainerPrefix,
         &'a str,
         &'a str,
-        bool,
+        FenceBody,
         bool,
     ),
     IndentedCode(Range<usize>, usize, Option<&'a str>),
@@ -631,15 +631,14 @@ fn advance_list_indent(mut cursor: PrefixCursor<'_>, column: usize) -> Option<Pr
     })
 }
 
-fn pandoc_scalar_fence_tail<'a>(
-    raw: &'a str,
+fn pandoc_scalar_fence_continues(
+    raw: &str,
     (quote_depth, column, quotes_first): (usize, usize, bool),
-    prefix: &ContainerPrefix,
     exit: &mut ContainerExitScan,
     options: &ParserOptions,
     math_fence: bool,
-) -> Option<&'a str> {
-    let continues = if quote_depth > 0 && column == 0 {
+) -> bool {
+    if quote_depth > 0 && column == 0 {
         !is_blank_line(raw)
     } else if math_fence || (column > 0 && (quote_depth == 0 || quotes_first)) {
         let inner = if quotes_first {
@@ -656,8 +655,7 @@ fn pandoc_scalar_fence_tail<'a>(
                 && (leading_indent(raw).0 >= column || marker(raw, options).is_none()))
     } else {
         true
-    };
-    continues.then(|| prefix.strip(raw))
+    }
 }
 
 fn pandoc_lazy_quote_fence_close(
@@ -764,7 +762,8 @@ fn pandoc_fence_closes_in_parent(
         let mut exit = ContainerExitScan::new(column);
         rest.iter()
             .map_while(|&raw| {
-                pandoc_scalar_fence_tail(raw, owner, &prefix, &mut exit, options, math_fence)
+                pandoc_scalar_fence_continues(raw, owner, &mut exit, options, math_fence)
+                    .then(|| prefix.strip(raw))
                     .map(|tail| pandoc_quote_tab_padding(raw, tail).unwrap_or(tail))
             })
             .any(|tail| is_closing_fence(tail, fence))
@@ -1954,11 +1953,11 @@ pub(super) fn plan<'a>(
                         }
                         let end = pos + 1 + consumed;
                         planner.events.push(Event::PlannedFence(
-                            pos..end,
+                            pos,
                             fence,
                             prefix,
                             Some(first),
-                            true,
+                            FenceBody::from_scan(end, true),
                             math_fence,
                         ));
                         pos = end;
@@ -2404,11 +2403,11 @@ pub(super) fn plan<'a>(
                     && (after_pandoc_heading
                         || matches!(
                             planner.events.last(),
-                            Some(
-                                Event::Rule(..)
-                                    | Event::BodyFence(_, _, _, _, _, true, false)
-                                    | Event::BodyPipeTable(..)
-                            )
+                            Some(Event::Rule(..) | Event::BodyPipeTable(..))
+                        )
+                        || matches!(
+                            planner.events.last(),
+                            Some(Event::BodyFence(_, _, _, _, _, body, false)) if body.closed()
                         ))
                     && marker(remaining, options).is_some()
                     && try_parse_horizontal_rule(remaining).is_none())
@@ -4821,12 +4820,12 @@ pub(super) fn plan<'a>(
                 if fence_line != remaining {
                     let indent = &first[..first.len() - fence_line.len()];
                     planner.events.push(Event::BodyFence(
-                        pos..end,
+                        pos,
                         fence,
                         prefix,
                         fence_line,
                         indent,
-                        closed,
+                        FenceBody::from_scan(end, closed),
                         false,
                     ));
                 } else {
@@ -4835,21 +4834,21 @@ pub(super) fn plan<'a>(
                         && prefix.strip_line_0_for_emission(line) != first;
                     if tabbed_quote && !direct_item {
                         planner.events.push(Event::BodyFence(
-                            pos..end,
+                            pos,
                             fence,
                             prefix,
                             remaining,
                             retained,
-                            closed,
+                            FenceBody::from_scan(end, closed),
                             false,
                         ));
                     } else {
                         planner.events.push(Event::PlannedFence(
-                            pos..end,
+                            pos,
                             fence,
                             prefix,
                             opened_item.then_some(first),
-                            closed,
+                            FenceBody::from_scan(end, closed),
                             false,
                         ));
                     }
@@ -4891,11 +4890,11 @@ pub(super) fn plan<'a>(
                 planner.flush();
                 planner.structural_prefixes(prefixes);
                 planner.events.push(Event::Fence(
-                    pos..end,
+                    pos,
                     fence,
                     prefix,
                     Some(remaining),
-                    closed,
+                    FenceBody::from_scan(end, closed),
                 ));
                 pos = end;
                 continue;
@@ -4972,12 +4971,12 @@ pub(super) fn plan<'a>(
                 let indent = &first[..first.len() - fence_line.len()];
                 planner.structural_prefixes(prefixes);
                 planner.events.push(Event::BodyFence(
-                    pos..end,
+                    pos,
                     fence,
                     prefix,
                     fence_line,
                     indent,
-                    closed,
+                    FenceBody::from_scan(end, closed),
                     math_fence,
                 ));
                 pos = end;
@@ -5034,21 +5033,21 @@ pub(super) fn plan<'a>(
                 if fence_line != first {
                     let indent = &first[..first.len() - fence_line.len()];
                     planner.events.push(Event::BodyFence(
-                        pos..end,
+                        pos,
                         fence,
                         prefix,
                         fence_line,
                         indent,
-                        closed,
+                        FenceBody::from_scan(end, closed),
                         math_fence,
                     ));
                 } else {
                     planner.events.push(Event::PlannedFence(
-                        pos..end,
+                        pos,
                         fence,
                         prefix,
                         Some(first),
-                        closed,
+                        FenceBody::from_scan(end, closed),
                         math_fence,
                     ));
                 }
@@ -5065,30 +5064,37 @@ pub(super) fn plan<'a>(
             );
             prefix.allow_tabbed_quote_indent = commonmark && quote_depth > 0;
             let mut exit = ContainerExitScan::new(column);
-            let (end, closed) = scan_fence_body(lines, pos + 1, &fence, |_, raw| {
-                if myst_closer
-                    .as_ref()
-                    .is_some_and(|closer| closer.matches(raw))
-                {
-                    return None;
-                }
-                let tail = if !commonmark {
-                    pandoc_scalar_fence_tail(
-                        raw,
-                        (quote_depth, column, quotes_first),
-                        &prefix,
-                        &mut exit,
-                        options,
-                        math_fence,
-                    )
-                } else if quote_depth > 0 {
-                    prefix.strip_required_fence_prefix(raw)
-                } else {
-                    list_tail(raw, column)
-                }?;
-                Some(fence_closer_tail(raw, tail, options.dialect))
-            });
-            if !closed && !commonmark {
+            let mut pandoc_continues = |raw: &str| {
+                pandoc_scalar_fence_continues(
+                    raw,
+                    (quote_depth, column, quotes_first),
+                    &mut exit,
+                    options,
+                    math_fence,
+                )
+            };
+            let body = if math_fence {
+                let (end, closed) = scan_fence_body(lines, pos + 1, &fence, |_, raw| {
+                    let tail = if !commonmark {
+                        pandoc_continues(raw).then(|| prefix.strip(raw))
+                    } else if quote_depth > 0 {
+                        prefix.strip_required_fence_prefix(raw)
+                    } else {
+                        list_tail(raw, column)
+                    }?;
+                    Some(fence_closer_tail(raw, tail, options.dialect))
+                });
+                (commonmark || closed).then(|| FenceBody::from_scan(end, closed))
+            } else {
+                plan_fence_body(
+                    &StrippedLines::new(lines, pos, &prefix),
+                    &fence,
+                    options.dialect,
+                    myst_closer.as_ref(),
+                    |raw| commonmark || pandoc_continues(raw),
+                )
+            };
+            let Some(body) = body else {
                 if fence_line != remaining
                     && planner.paragraph.is_empty()
                     && matches!(planner.frames.last(), Some(Frame::Item { .. }))
@@ -5106,18 +5112,13 @@ pub(super) fn plan<'a>(
                 planner.push_text(remaining, prefixes);
                 pos += 1;
                 continue;
-            }
+            };
+            let end = body.end;
             if commonmark && quote_depth > 0 && fence_line != remaining {
                 let first = planner.interrupt_commonmark(line, remaining, prefixes);
                 let indent = &first[..first.len() - fence_line.len()];
                 planner.events.push(Event::BodyFence(
-                    pos..end,
-                    fence,
-                    prefix,
-                    fence_line,
-                    indent,
-                    closed,
-                    math_fence,
+                    pos, fence, prefix, fence_line, indent, body, math_fence,
                 ));
                 pos = end;
                 continue;
@@ -5129,21 +5130,15 @@ pub(super) fn plan<'a>(
                 if fence_line != first {
                     let indent = &first[..first.len() - fence_line.len()];
                     planner.events.push(Event::BodyFence(
-                        pos..end,
-                        fence,
-                        prefix,
-                        fence_line,
-                        indent,
-                        closed,
-                        math_fence,
+                        pos, fence, prefix, fence_line, indent, body, math_fence,
                     ));
                 } else {
                     planner.events.push(Event::PlannedFence(
-                        pos..end,
+                        pos,
                         fence,
                         prefix,
                         Some(first),
-                        closed,
+                        body,
                         math_fence,
                     ));
                 }
@@ -5178,20 +5173,20 @@ pub(super) fn plan<'a>(
                 // The planner owns padding that the fence emitter would
                 // otherwise read as part of the opening fence.
                 planner.events.push(Event::PlannedFence(
-                    pos..end,
+                    pos,
                     fence,
                     prefix,
                     Some(fence_line),
-                    closed,
+                    body,
                     math_fence,
                 ));
             } else {
                 planner.events.push(Event::Fence(
-                    pos..end,
+                    pos,
                     fence,
                     prefix,
                     opened_item.then_some(remaining),
-                    closed,
+                    body,
                 ));
             }
             pos = end;
@@ -5877,9 +5872,9 @@ pub(super) fn emit(
             Event::Newline(line) => builder.token(K::NEWLINE.into(), line),
             Event::Whitespace(indent) => builder.token(K::WHITESPACE.into(), indent),
             Event::LinePrefix(indent) => builder.token(K::LINE_PREFIX.into(), indent),
-            Event::Fence(range, fence, prefix, first, closed) => {
+            Event::Fence(opener, fence, prefix, first, body) => {
                 let window =
-                    StrippedLines::new(&lines[..start + range.end], start + range.start, &prefix);
+                    StrippedLines::new(&lines[..start + body.end], start + opener, &prefix);
                 // Fences on the list marker line emit ordinary code.
                 if first.is_none() && options.extensions.tex_math_gfm && is_gfm_math_fence(&fence) {
                     emit_planned_fenced_math_block(
@@ -5887,8 +5882,8 @@ pub(super) fn emit(
                         &window,
                         &fence,
                         first,
-                        start + range.end,
-                        closed,
+                        start + body.end,
+                        body.closed(),
                         options.dialect,
                     );
                 } else {
@@ -5904,13 +5899,13 @@ pub(super) fn emit(
                         first,
                         diagnostics,
                         options,
-                        closed,
+                        &body,
                     );
                 }
             }
-            Event::PlannedFence(range, fence, prefix, first, closed, math_fence) => {
+            Event::PlannedFence(opener, fence, prefix, first, body, math_fence) => {
                 let window =
-                    StrippedLines::new(&lines[..start + range.end], start + range.start, &prefix);
+                    StrippedLines::new(&lines[..start + body.end], start + opener, &prefix);
                 let window = if let Some(first) = first {
                     window.with_dispatch_override(first, "")
                 } else {
@@ -5922,8 +5917,8 @@ pub(super) fn emit(
                         &window,
                         &fence,
                         None,
-                        start + range.end,
-                        closed,
+                        start + body.end,
+                        body.closed(),
                         options.dialect,
                     );
                 } else {
@@ -5934,13 +5929,13 @@ pub(super) fn emit(
                         first,
                         diagnostics,
                         options,
-                        closed,
+                        &body,
                     );
                 }
             }
-            Event::BodyFence(range, fence, prefix, tail, indent, closed, math_fence) => {
+            Event::BodyFence(opener, fence, prefix, tail, indent, body, math_fence) => {
                 let window =
-                    StrippedLines::new(&lines[..start + range.end], start + range.start, &prefix)
+                    StrippedLines::new(&lines[..start + body.end], start + opener, &prefix)
                         .with_dispatch_override(tail, indent);
                 if math_fence {
                     emit_planned_fenced_math_block(
@@ -5948,8 +5943,8 @@ pub(super) fn emit(
                         &window,
                         &fence,
                         Some(tail),
-                        start + range.end,
-                        closed,
+                        start + body.end,
+                        body.closed(),
                         options.dialect,
                     );
                 } else {
@@ -5960,7 +5955,7 @@ pub(super) fn emit(
                         Some(tail),
                         diagnostics,
                         options,
-                        closed,
+                        &body,
                     );
                 }
             }

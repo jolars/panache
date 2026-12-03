@@ -273,7 +273,7 @@ lossless CST.
   fence in nested Pandoc quotes, the closer can select the owning quote.
   Quoted Pandoc fences get their own indentation from the typed CST.
 
-- [ ] **Pin fenced code boundaries.** Use the parser and formatter golden suites
+- [x] **Pin fenced code boundaries.** Use the parser and formatter golden suites
   to cover ordinary fences at the document root, in lists, and in block
   quotes. Vary which lines carry quote markers, how the fence ends, and how
   tabs cross the container indent. Include a quoted list with hashpipe YAML.
@@ -282,12 +282,14 @@ lossless CST.
   marked closer in the inner quote. [Inner quote
   fixture](tests/fixtures/cases/pandoc_nested_quote_lazy_fence_marked_closer/input.md)
 
-- [ ] **Share fence planning between document and container dispatch.** Build on
-  `PrefixCursor`, `StrippedLines`, and `fenced_code_end`. Give CommonMark
-  and Pandoc explicit rules for continuing the fence and handling a missing
-  closer. Let lookahead resolve the owner when it depends on the closer.
-  Pass the selected frame, line range, closer, and prefix information to
-  emission.
+- [x] **Share planning for ordinary fences.** Document and simple list and quote
+  dispatch share the fence plan. CommonMark accepts an unclosed fence up to
+  the owning frame's boundary. Pandoc requires a closer and can accept lazy
+  lines. Emission reuses the continuation prefixes for these fences.
+
+- [ ] **Extend the plan to other container stacks.** Reuse the resolved prefix
+  for alternating lists and quotes, body containers, and VitePress fences.
+  Carry the prefix selected by lazy Pandoc quote ownership into emission.
 
 - [ ] **Carry the prefix split through to formatting.** Preserve source prefix
   bytes in the CST and expose the payload through typed code block helpers.

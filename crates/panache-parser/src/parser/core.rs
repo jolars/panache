@@ -21,8 +21,8 @@ use super::SyntaxError;
 use super::blocks::blockquotes::{count_blockquote_markers, try_parse_blockquote_marker};
 use super::blocks::code_blocks::fence_enabled;
 use super::blocks::code_blocks::{
-    FenceInfo, emit_planned_fenced_code_block, emit_planned_fenced_math_block, is_gfm_math_fence,
-    scan_fence_body, try_parse_fence_open,
+    FenceBody, FenceInfo, emit_planned_fenced_code_block, emit_planned_fenced_math_block,
+    is_gfm_math_fence, plan_fence_body, try_parse_fence_open,
 };
 use super::blocks::container_prefix::{ContainerPrefix, StrippedLines};
 use super::blocks::fenced_divs::{DivFenceInfo, is_div_closing_fence, try_parse_div_fence_open};
@@ -148,7 +148,7 @@ enum Block<'a> {
     Html(PreparedCommonMarkHtml<'a>),
     PandocHtml(html::PreparedHtml<'a>),
     HtmlClose(usize),
-    Code(Range<usize>, FenceInfo, bool),
+    Code(usize, FenceInfo, FenceBody),
     Metadata(usize, usize, YamlContentOutcome),
     TomlMetadata(Range<usize>),
     Hugo(PreparedShortcode),
@@ -509,11 +509,17 @@ fn plan<'a>(
             && let Some(fence) = try_parse_fence_open(line, options.dialect)
             && fence_enabled(&fence, options)
             && (commonmark || fresh || (fence.fence_char != '~' && indent == 0))
-            && let (end, closed) = scan_fence_body(lines, pos + 1, &fence, |_, line| Some(line))
-            && (closed || commonmark)
+            && let Some(body) = plan_fence_body(
+                &StrippedLines::new(lines, pos, &prefix),
+                &fence,
+                options.dialect,
+                None,
+                |_| true,
+            )
         {
-            blocks.push(Block::Code(pos..end, fence, closed));
-            pos = end;
+            let start = pos;
+            pos = body.end;
+            blocks.push(Block::Code(start, fence, body));
             continue;
         } else if options.extensions.fenced_divs
             && marker == Some(b':')
@@ -1111,16 +1117,16 @@ fn parse_at(
             Block::HtmlClose(pos) => {
                 super::blocks::html_blocks::emit_standalone_close_tag(&mut builder, lines[pos]);
             }
-            Block::Code(range, fence, closed) => {
-                let window = StrippedLines::new(&lines[..range.end], range.start, &prefix);
+            Block::Code(start, fence, body) => {
+                let window = StrippedLines::new(&lines[..body.end], start, &prefix);
                 if options.extensions.tex_math_gfm && is_gfm_math_fence(&fence) {
                     emit_planned_fenced_math_block(
                         &mut builder,
                         &window,
                         &fence,
                         None,
-                        range.end,
-                        closed,
+                        body.end,
+                        body.closed(),
                         options.dialect,
                     );
                 } else {
@@ -1131,7 +1137,7 @@ fn parse_at(
                         None,
                         &diagnostics,
                         options,
-                        closed,
+                        &body,
                     );
                 }
             }

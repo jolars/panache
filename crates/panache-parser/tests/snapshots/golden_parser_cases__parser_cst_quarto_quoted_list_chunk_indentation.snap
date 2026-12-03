@@ -1,0 +1,62 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..96
+  BLOCK_QUOTE@0..96
+    BLOCK_QUOTE_MARKER@0..1 ">"
+    WHITESPACE@1..2 " "
+    LIST@2..96
+      LIST_ITEM@2..96
+        LIST_MARKER@2..3 "-"
+        WHITESPACE@3..4 " "
+        PLAIN@4..21
+          TEXT@4..20 "Example follows."
+          NEWLINE@20..21 "\n"
+        BLOCK_QUOTE_MARKER@21..22 ">"
+        BLANK_LINE@22..23
+          BLANK_LINE@22..23 "\n"
+        LINE_PREFIX@23..24 ">"
+        LINE_PREFIX@24..25 " "
+        CODE_BLOCK@25..96
+          LINE_PREFIX@25..27 "  "
+          CODE_FENCE_OPEN@27..39
+            CODE_FENCE_MARKER@27..30 "```"
+            CODE_INFO@30..38
+              TEXT@30..31 "{"
+              CODE_LANGUAGE@31..37 "python"
+              CHUNK_OPTIONS@37..38
+                TEXT@37..38 "}"
+            NEWLINE@38..39 "\n"
+          CODE_CONTENT@39..88
+            HASHPIPE_YAML_PREAMBLE@39..58
+              HASHPIPE_YAML_CONTENT@39..58
+                YAML_LINE_PREFIX@39..46 ">   #| "
+                YAML_DOCUMENT@46..58
+                  YAML_BLOCK_MAP@46..58
+                    YAML_BLOCK_MAP_ENTRY@46..58
+                      YAML_BLOCK_MAP_KEY@46..51
+                        YAML_SCALAR@46..50
+                          YAML_SCALAR_TEXT@46..50 "echo"
+                        YAML_COLON@50..51 ":"
+                      YAML_BLOCK_MAP_VALUE@51..58
+                        WHITESPACE@51..52 " "
+                        YAML_SCALAR@52..57
+                          YAML_SCALAR_TEXT@52..57 "false"
+                        NEWLINE@57..58 "\n"
+            LINE_PREFIX@58..59 ">"
+            LINE_PREFIX@59..60 " "
+            LINE_PREFIX@60..62 "  "
+            TEXT@62..70 "if True:"
+            NEWLINE@70..71 "\n"
+            LINE_PREFIX@71..72 ">"
+            LINE_PREFIX@72..73 " "
+            LINE_PREFIX@73..75 "  "
+            TEXT@75..87 "    print(1)"
+            NEWLINE@87..88 "\n"
+          LINE_PREFIX@88..89 ">"
+          LINE_PREFIX@89..90 " "
+          LINE_PREFIX@90..92 "  "
+          CODE_FENCE_CLOSE@92..96
+            CODE_FENCE_MARKER@92..95 "```"
+            NEWLINE@95..96 "\n"

@@ -34,14 +34,14 @@ pub(super) enum QuoteBlock {
 }
 
 pub(super) fn follows_closed_fence(previous: Option<&Event<'_>>) -> bool {
-    matches!(
-        previous,
+    match previous {
         Some(
-            Event::Fence(_, _, _, _, true)
-                | Event::PlannedFence(_, _, _, _, true, _)
-                | Event::BodyFence(_, _, _, _, _, true, false)
-        )
-    )
+            Event::Fence(_, _, _, _, body)
+            | Event::PlannedFence(_, _, _, _, body, _)
+            | Event::BodyFence(_, _, _, _, _, body, false),
+        ) => body.closed(),
+        _ => false,
+    }
 }
 
 impl<'a> Planner<'a, '_> {

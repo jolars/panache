@@ -1453,6 +1453,45 @@ fn edits_open_and_close_quarto_fences_in_alternating_containers() {
 }
 
 #[test]
+fn commonmark_reparse_counts_tab_columns_before_a_fence_closer() {
+    use panache_parser::syntax::{AstNode, CodeBlock};
+
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let input = format!(
+        "{}> 1. ```text\n>   \tpayload\n>   \t```\n> 2. Next.\n\n{}",
+        "Paragraph before.\n\n".repeat(32),
+        "Paragraph after.\n\n".repeat(32),
+    );
+    let (tree, errors) = Parser::new(&input, &options).parse_with_errors();
+    assert!(
+        tree.descendants()
+            .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
+    );
+
+    // The tab leaves three columns in the code. A fourth column makes
+    // the backticks literal, and the next list item ends the fence.
+    let offset = input.rfind("```").unwrap();
+    let edit = Edit {
+        range: offset..offset,
+        insert: " ".into(),
+    };
+    let edited = edit.apply(&input);
+    let result = reparse(&tree.green().to_owned(), &errors, &edit, &edited, &options)
+        .expect("the surrounding paragraphs allow incremental reuse");
+    let (fresh, fresh_errors) = Parser::new(&edited, &options).parse_with_errors();
+    assert_eq!(result.green, fresh.green().to_owned());
+    assert_eq!(result.errors, fresh_errors);
+    assert!(
+        !fresh
+            .descendants()
+            .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
+    );
+    let code = fresh.descendants().find_map(CodeBlock::cast).unwrap();
+    assert_eq!(code.syntax().parent().unwrap().kind(), K::LIST_ITEM);
+    assert!(!code.content_text().contains("Next."));
+}
+
+#[test]
 fn commonmark_fence_in_quote_inside_list() {
     check(
         "- > ```\n  > code\n  > ```\n",

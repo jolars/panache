@@ -9,8 +9,9 @@ use rowan::{GreenNodeBuilder, TextRange};
 
 use super::blockquotes::{count_blockquote_markers, strip_n_blockquote_markers};
 use super::container_prefix::{
-    ContainerPrefixLine, ContainerPrefixState, StripOp, StrippedLines,
+    ContainerPrefixLine, ContainerPrefixState, ContentPrefix, StripOp, StrippedLines,
     advance_emitted_marker_columns, content_line_prefix_tail, emit_grafted_prefix,
+    project_content_prefix,
 };
 use super::myst_directives::DirectiveCloser;
 use crate::options::{Flavor, ParserOptions};
@@ -1149,6 +1150,93 @@ pub(crate) fn scan_fence_body<'a>(
     (lines.len(), false)
 }
 
+/// The accepted fence body, with continuation prefixes for fences that resolve
+/// them during lookahead. Indices are relative to the dispatcher's line slice.
+pub(crate) struct FenceBody {
+    pub(crate) end: usize,
+    pub(crate) closer: Option<usize>,
+    // Consecutive lines usually share a prefix layout. Store each change
+    // once to keep large fenced listings cheap to plan.
+    prefixes: Vec<(usize, ContentPrefix)>,
+}
+
+impl FenceBody {
+    pub(crate) fn from_scan(end: usize, closed: bool) -> Self {
+        Self {
+            end,
+            closer: closed.then(|| end - 1),
+            prefixes: Vec::new(),
+        }
+    }
+
+    pub(crate) fn closed(&self) -> bool {
+        self.closer.is_some()
+    }
+
+    fn emit_prefix<'a>(
+        &self,
+        builder: &mut GreenNodeBuilder<'static>,
+        window: &StrippedLines<'a, '_>,
+        pos: usize,
+    ) -> Option<&'a str> {
+        let line = pos - window.pos() - 1;
+        let run = self.prefixes.partition_point(|(start, _)| *start <= line);
+        let (_, prefix) = self.prefixes.get(run.checked_sub(1)?)?;
+        let raw = window.raw()[pos];
+        prefix.emit(builder, raw);
+        Some(prefix.tail(raw))
+    }
+}
+
+/// Plan an ordinary fence whose owner is already known. CommonMark requires
+/// the container prefix and allows an omitted closer. The Pandoc caller
+/// supplies its continuation policy, which can accept lazy lines.
+pub(crate) fn plan_fence_body(
+    window: &StrippedLines<'_, '_>,
+    fence: &FenceInfo,
+    dialect: crate::options::Dialect,
+    boundary: Option<&DirectiveCloser>,
+    mut continues: impl FnMut(&str) -> bool,
+) -> Option<FenceBody> {
+    let commonmark = dialect == crate::options::Dialect::CommonMark;
+    let prefix = window.prefix();
+    let mut prefixes = Vec::new();
+    let start = window.pos() + 1;
+    let (end, closed) = scan_fence_body(window.raw(), start, fence, |pos, raw| {
+        if boundary.is_some_and(|boundary| boundary.matches(raw)) || !continues(raw) {
+            return None;
+        }
+        if prefix.ops().is_empty() {
+            return Some(raw);
+        }
+
+        let projected = project_content_prefix(prefix, raw, commonmark);
+        if commonmark && !projected.complete {
+            return None;
+        }
+        let tail = projected.tail(raw);
+        let tail = if commonmark {
+            let (indent, bytes) = projected.tail_indent(tail);
+            if indent < 4 {
+                &tail[bytes..]
+            } else {
+                // The line belongs to the fence, but the marker is too indented.
+                ""
+            }
+        } else {
+            fence_closer_tail(raw, tail, dialect)
+        };
+        if prefixes.last().is_none_or(|(_, prior)| *prior != projected) {
+            prefixes.push((pos - start, projected));
+        }
+        Some(tail)
+    });
+    (closed || commonmark).then(|| FenceBody {
+        prefixes,
+        ..FenceBody::from_scan(end, closed)
+    })
+}
+
 /// Resolve the code span within the active block window.
 pub(crate) fn fenced_code_end(
     window: &StrippedLines<'_, '_>,
@@ -1208,8 +1296,11 @@ fn emit_fence_content_prefix<'a>(
     pos: usize,
     tab_quote_dialect: Option<crate::options::Dialect>,
     fence_line: bool,
+    body: Option<&FenceBody>,
 ) -> &'a str {
-    let tail = if tab_quote_dialect == Some(crate::options::Dialect::CommonMark) {
+    let tail = if let Some(tail) = body.and_then(|body| body.emit_prefix(builder, window, pos)) {
+        tail
+    } else if tab_quote_dialect == Some(crate::options::Dialect::CommonMark) {
         window.emit_commonmark_fence_prefix(builder, pos)
     } else {
         window.emit_prefix_at(builder, pos)
@@ -1236,7 +1327,7 @@ pub(crate) fn emit_planned_fenced_code_block(
     first_line_override: Option<&str>,
     diags: &Diagnostics,
     options: &ParserOptions,
-    found_closing: bool,
+    body: &FenceBody,
 ) {
     let lines = window.raw();
     let start_pos = window.pos();
@@ -1289,7 +1380,7 @@ pub(crate) fn emit_planned_fenced_code_block(
     let content_quote_dialect =
         tab_quote_dialect.filter(|&dialect| dialect == crate::options::Dialect::CommonMark);
     let current_pos = lines.len();
-    let content_lines = &lines[start_pos + 1..current_pos - usize::from(found_closing)];
+    let content_lines = &lines[start_pos + 1..current_pos - usize::from(body.closed())];
 
     if !content_lines.is_empty() {
         builder.start_node(SyntaxKind::CODE_CONTENT.into());
@@ -1369,6 +1460,7 @@ pub(crate) fn emit_planned_fenced_code_block(
                 start_pos + 1 + k,
                 content_quote_dialect,
                 false,
+                Some(body),
             );
             let (line_without_newline, newline_str) = strip_newline(after_indent);
 
@@ -1383,9 +1475,15 @@ pub(crate) fn emit_planned_fenced_code_block(
         builder.finish_node(); // CodeContent
     }
 
-    if found_closing {
-        let closing_stripped =
-            emit_fence_content_prefix(builder, window, current_pos - 1, tab_quote_dialect, true);
+    if let Some(closer) = body.closer {
+        let closing_stripped = emit_fence_content_prefix(
+            builder,
+            window,
+            current_pos - body.end + closer,
+            tab_quote_dialect,
+            true,
+            Some(body),
+        );
         let (closing_without_newline, newline_str) = strip_newline(closing_stripped);
         let closing_trimmed_start = closing_without_newline.trim_start_matches([' ', '\t']);
         let leading_ws_len = closing_without_newline.len() - closing_trimmed_start.len();
@@ -1496,7 +1594,7 @@ pub(crate) fn emit_planned_fenced_math_block(
 
     if found_closing {
         let closing_stripped =
-            emit_fence_content_prefix(builder, window, end - 1, tab_quote_dialect, true);
+            emit_fence_content_prefix(builder, window, end - 1, tab_quote_dialect, true, None);
         let (closing_without_newline, newline_str) = strip_newline(closing_stripped);
         let closing_trimmed_start = strip_leading_spaces(closing_without_newline);
         let leading_ws_len = closing_without_newline.len() - closing_trimmed_start.len();
