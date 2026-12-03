@@ -53,7 +53,7 @@ use super::super::blocks::line_blocks::{PreparedLineBlock, try_parse_line_block_
 use super::super::blocks::lists::{
     ListMarker, ListMarkerMatch, OpenListHint, OrderedMarker, emit_list_item_with_checkbox,
     is_task_checkbox, list_item_content_col, marker_spaces_after, marker_start_number,
-    markers_match, try_parse_list_marker,
+    markers_match, try_parse_list_marker, try_parse_list_marker_at_indent,
 };
 use super::super::blocks::metadata::prepare_container_yaml_content;
 use super::super::blocks::myst_directives::{
@@ -536,19 +536,19 @@ fn marker(line: &str, options: &ParserOptions) -> Option<ListMarkerMatch> {
 }
 
 fn pandoc_list_continues(
-    line: &str,
+    prefix: PrefixCursor<'_>,
     first: &ListMarker,
     base_indent: usize,
     options: &ParserOptions,
 ) -> bool {
-    let indent = leading_indent(line).0;
+    let indent = prefix.indent();
     let hint = if indent == base_indent {
         alpha_hint(first)
     } else {
         OpenListHint::None
     };
     indent < 4
-        && try_parse_list_marker(line, options, hint)
+        && try_parse_list_marker_at_indent(prefix.tail, indent, options, hint)
             .is_some_and(|next| markers_match(first, &next.marker, options.dialect))
 }
 
@@ -1707,8 +1707,8 @@ pub(super) fn plan<'a>(
             })
             && try_parse_horizontal_rule(next).is_none()
             && let inside_item = leading_indent(next).0 >= *column
-            && let same_list =
-                (!inside_item && pandoc_list_continues(next, first, *indent, options))
+            && let same_list = (!inside_item
+                && pandoc_list_continues(PrefixCursor::new(next), first, *indent, options))
             && (same_list || marker(next, options).is_some())
         {
             planner.flush();
@@ -1773,7 +1773,7 @@ pub(super) fn plan<'a>(
                         ..,
                     ] = planner.frames.as_slice()
                         && let Some(next) = next
-                        && pandoc_list_continues(next, first, *indent, options)
+                        && pandoc_list_continues(PrefixCursor::new(next), first, *indent, options)
                     {
                         planner.close_to(1);
                         planner.events.push(Event::Blank(line));
@@ -4303,6 +4303,7 @@ pub(super) fn plan<'a>(
             && planner.paragraph.is_empty()
             && !vitepress_flavor
             && !after_html
+            && !lazy_tex_environment
             && (if let Some(indent) = tabbed_definition_indent {
                 indent
             } else if commonmark && list_columns > 0 && !in_body {
@@ -5108,7 +5109,7 @@ pub(super) fn plan<'a>(
             && !matches!(
                 planner.frames.as_slice(),
                 [.., Frame::List { marker: first, indent }, Frame::Item { .. }]
-                    if pandoc_list_continues(underline, first, *indent, options)
+                    if pandoc_list_continues(PrefixCursor::new(underline), first, *indent, options)
             )
             && try_parse_setext_heading(&[remaining, underline], 0).is_some()
         {

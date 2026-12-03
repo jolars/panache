@@ -78,6 +78,56 @@ fn pandoc_nested_list_tab_after_marked_blank() {
 }
 
 #[test]
+fn pandoc_quoted_list_blank_respects_source_tab_stop() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("> - - b\n>\n> \tx\n", &options);
+    let text = tree
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .find(|token| token.text().trim_start() == "x")
+        .unwrap();
+    assert_eq!(
+        text.parent_ancestors()
+            .filter(|n| n.kind() == K::LIST_ITEM)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn pandoc_indented_quote_verbatim_after_fence() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check(
+        "- > ~~~\n  > ~~~\n      \\begin{verbatim} x \\end{verbatim}\n",
+        &options,
+    );
+    let tex = tree
+        .descendants()
+        .find(|node| node.kind() == K::TEX_BLOCK)
+        .unwrap();
+    assert_eq!(tex.parent().unwrap().kind(), K::BLOCK_QUOTE);
+}
+
+#[test]
+fn pandoc_tabbed_siblings_continue_the_same_list_after_a_blank() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for (input, preceding, following) in [
+        ("1. - a\n\n   \t- b\n", "a", "b"),
+        ("1. - 1. a\n       2. b\n\n\t \t2. x\n", "b", "x"),
+    ] {
+        let tree = check(input, &options);
+        let list_of = |word| {
+            tree.descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .find(|token| token.text().trim_start() == word)
+                .and_then(|token| token.parent_ancestors().find(|node| node.kind() == K::LIST))
+                .unwrap()
+        };
+        assert_eq!(list_of(preceding), list_of(following), "{input:?}");
+    }
+}
+
+#[test]
 fn commonmark_quote_in_list_fence_counts_columns_left_in_a_tab() {
     let options = ParserOptions::for_flavor(Flavor::CommonMark);
     let tree = check("- > ~~~\n\t  > raw\n  > ~~~\n", &options);

@@ -259,9 +259,30 @@ pub(crate) fn try_parse_list_marker_with(
     open_alpha_hint: OpenListHint,
 ) -> Option<ListMarkerMatch> {
     let line = trim_end_newlines(line);
-    let (_indent_cols, indent_bytes) = leading_indent(line);
-    let trimmed = &line[indent_bytes..];
+    let (indent, indent_bytes) = leading_indent(line);
+    parse_list_marker_at_indent(&line[indent_bytes..], indent, detect, open_alpha_hint)
+}
 
+pub(in crate::parser) fn try_parse_list_marker_at_indent(
+    line: &str,
+    indent: usize,
+    config: &ParserOptions,
+    open_alpha_hint: OpenListHint,
+) -> Option<ListMarkerMatch> {
+    parse_list_marker_at_indent(
+        trim_end_newlines(line).trim_start_matches([' ', '\t']),
+        indent,
+        ListMarkerDetect::from_options(config),
+        open_alpha_hint,
+    )
+}
+
+fn parse_list_marker_at_indent(
+    trimmed: &str,
+    _indent_cols: usize,
+    detect: ListMarkerDetect,
+    open_alpha_hint: OpenListHint,
+) -> Option<ListMarkerMatch> {
     if crate::parser::blocks::horizontal_rules::try_parse_horizontal_rule(trimmed).is_some() {
         return None;
     }

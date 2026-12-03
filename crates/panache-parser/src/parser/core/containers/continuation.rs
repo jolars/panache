@@ -166,7 +166,8 @@ impl<'a> Planner<'a, '_> {
     ) -> Option<usize> {
         let options = self.options;
         let commonmark = options.dialect == Dialect::CommonMark;
-        let mut cursor = next.map(PrefixCursor::new);
+        let raw = next?;
+        let mut cursor = Some(PrefixCursor::new(raw));
         let mut inside_item = false;
         for frame in &self.frames[..matched] {
             cursor = match frame {
@@ -181,7 +182,7 @@ impl<'a> Planner<'a, '_> {
                                 (!commonmark && !inside_item && quote_depth > 0)
                                     .then(|| line.trim_start_matches([' ', '\t']))
                             })
-                            .map(PrefixCursor::new)
+                            .map(|tail| PrefixCursor::after_prefix(raw, tail))
                     })
                 }
                 Frame::Item { column, .. } => {
@@ -202,7 +203,7 @@ impl<'a> Planner<'a, '_> {
             while let Some(frame) = self.frames.get(depth) {
                 match frame {
                     Frame::List { marker, indent } => {
-                        if !pandoc_list_continues(prefix.tail, marker, *indent, options)
+                        if !pandoc_list_continues(prefix, marker, *indent, options)
                             && !matches!(self.frames.get(depth + 1),
                                 Some(Frame::Item { column, .. }) if advance_list_indent(prefix, *column).is_some())
                         {
@@ -226,8 +227,7 @@ impl<'a> Planner<'a, '_> {
             marker: first,
             indent,
         }) = self.frames.get(matched.wrapping_sub(1))
-            && cursor
-                .is_some_and(|prefix| pandoc_list_continues(prefix.tail, first, *indent, options))
+            && cursor.is_some_and(|prefix| pandoc_list_continues(prefix, first, *indent, options))
         {
             return Some(matched);
         }

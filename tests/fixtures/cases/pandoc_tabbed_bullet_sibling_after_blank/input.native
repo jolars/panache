@@ -1,0 +1,7 @@
+[ OrderedList
+    ( 1 , Decimal , Period )
+    [ [ BulletList
+          [ [ Para [ Str "a" ] ] , [ Para [ Str "b" ] ] ]
+      ]
+    ]
+]

@@ -1,7 +1,7 @@
 //! Recognition and continuation of definition lists and footnote bodies.
 
 use super::{
-    ContainerPrefix, FOOTNOTE_INDENT_COLUMNS, Frame, ParserOptions, StrippedLines,
+    ContainerPrefix, FOOTNOTE_INDENT_COLUMNS, Frame, ParserOptions, PrefixCursor, StrippedLines,
     byte_index_at_column, container_ops, count_blockquote_markers, leading_indent, list_tail,
     pandoc_list_continues, quote_prefix, try_parse_definition_marker,
 };
@@ -140,7 +140,7 @@ pub(super) fn body_blank_depth(
                 keep = index + 1;
             }
             Frame::List { marker, indent } => {
-                if pandoc_list_continues(tail, marker, *indent, options) {
+                if pandoc_list_continues(PrefixCursor::new(tail), marker, *indent, options) {
                     keep = index + 1;
                 }
             }

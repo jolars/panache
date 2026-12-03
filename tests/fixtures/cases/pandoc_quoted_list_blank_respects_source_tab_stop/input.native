@@ -1,0 +1,8 @@
+[ BlockQuote
+    [ BulletList
+        [ [ BulletList [ [ Plain [ Str "b" ] ] ]
+          , Plain [ Str "x" ]
+          ]
+        ]
+    ]
+]
