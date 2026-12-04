@@ -61,6 +61,15 @@ impl Formatter {
             && node
                 .parent()
                 .is_some_and(|parent| parent.kind() == SyntaxKind::BLOCK_QUOTE);
+        let in_quote = node
+            .ancestors()
+            .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE);
+        let keep_lifted_quote_prefixes = in_quote
+            && node.kind() == SyntaxKind::HTML_BLOCK
+            && node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
+            && self.html_starts_on_marker_line(node);
         let mut text = String::new();
         let mut after_marker = false;
         let mut prefix_start = 0;
@@ -80,7 +89,18 @@ impl Formatter {
                 {
                     continue;
                 }
-                if token.text().contains('>') {
+                if keep_lifted_quote_prefixes
+                    && token
+                        .parent_ancestors()
+                        .take_while(|ancestor| ancestor != node)
+                        .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE)
+                {
+                    // This lifted quote carries its outer markers in the
+                    // source. The list formatter can emit those lines as is.
+                    text.push_str(token.text());
+                    continue;
+                }
+                if in_quote && token.text().contains('>') {
                     // The enclosing quote emits its own list indentation and
                     // marker. Keep only indentation inside the quote.
                     text.truncate(prefix_start);

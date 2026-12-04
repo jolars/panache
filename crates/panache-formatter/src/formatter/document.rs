@@ -1,20 +1,11 @@
 use crate::formatter::Formatter;
 use crate::syntax::{AstNode, SyntaxKind, SyntaxNode, YamlMetadata};
 use panache_parser::parser::blocks::headings::try_parse_setext_heading;
+use panache_parser::parser::blocks::horizontal_rules::try_parse_horizontal_rule;
 use rowan::NodeOrToken;
 
+use super::code_blocks::list_ends_in_unclosed_fence;
 use super::utils::is_block_element;
-
-fn list_ends_in_unclosed_fence(mut node: SyntaxNode) -> bool {
-    while matches!(node.kind(), SyntaxKind::LIST | SyntaxKind::LIST_ITEM) {
-        let Some(last) = node.last_child() else {
-            return false;
-        };
-        node = last;
-    }
-    node.kind() == SyntaxKind::CODE_BLOCK
-        && super::code_blocks::is_unclosed_fenced_code_block(&node)
-}
 
 impl Formatter {
     pub(super) fn format_document(&mut self, node: &SyntaxNode, indent: usize) {
@@ -114,15 +105,19 @@ impl Formatter {
 
     pub(super) fn format_reference_definition(&mut self, node: &SyntaxNode, indent: usize) {
         let mut text = crate::syntax::text_without_line_prefixes(node);
+        let parent = node.parent().map(|parent| parent.kind());
         if self.config.dialect() == panache_parser::Dialect::CommonMark
-            && node
-                .parent()
-                .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
+            && matches!(
+                parent,
+                Some(SyntaxKind::LIST_ITEM | SyntaxKind::BLOCK_QUOTE)
+            )
             && let Some((label, rest)) = text.split_once('\n')
             && label.trim_end().ends_with(':')
             && rest.lines().next().is_some_and(|line| {
-                try_parse_setext_heading(&["text\n", line.trim_start_matches([' ', '\t'])], 0)
-                    .is_some()
+                let line = line.trim_start_matches([' ', '\t']);
+                try_parse_setext_heading(&["text\n", line], 0).is_some()
+                    || try_parse_horizontal_rule(line).is_some()
+                    || self.config.parser_extensions.raw_html && line.starts_with('<')
             })
         {
             text = format!(
@@ -131,7 +126,7 @@ impl Formatter {
                 rest.trim_start_matches([' ', '\t'])
             );
         }
-        let text = match node.parent().map(|parent| parent.kind()) {
+        let text = match parent {
             Some(SyntaxKind::VITEPRESS_CONTAINER) => {
                 let source_indent = self.container_content_offset(node);
                 super::raw::reindent_lines(&text, source_indent, indent, false).unwrap_or(text)
@@ -207,8 +202,9 @@ impl Formatter {
                 && matches!(next.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN)
                 && (next.first_child()
                     .is_some_and(|child| child.kind() == SyntaxKind::INLINE_HTML)
-                    && node.parent().is_some_and(|parent| parent.kind() == SyntaxKind::BLOCK_QUOTE)
-                    || self.config.wrap == Some(crate::config::WrapMode::Preserve)
+                    && parent == Some(SyntaxKind::BLOCK_QUOTE)
+                    || parent != Some(SyntaxKind::BLOCK_QUOTE)
+                        && self.config.wrap == Some(crate::config::WrapMode::Preserve)
                         && next.first_token().is_some_and(|token| {
                             token.text().starts_with("    ")
                                 || token.text().trim_start_matches(' ').starts_with('\t')

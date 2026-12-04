@@ -679,6 +679,11 @@ impl Formatter {
             && self.fenced_div_depth == 0
             && !self.output.is_empty()
             && !self.output.ends_with("\n\n")
+            && !(self.config.dialect() == panache_parser::Dialect::CommonMark
+                && node.prev_sibling().is_some_and(|previous| {
+                    previous.kind() == SyntaxKind::LIST
+                        && super::code_blocks::list_ends_in_unclosed_fence(previous)
+                }))
         {
             self.output.push('\n');
         }
@@ -816,9 +821,7 @@ impl Formatter {
                     && !Self::has_open_only_fenced_div(&child)
                     // A blank before the next marker would become code payload.
                     && !(self.config.dialect() == panache_parser::Dialect::CommonMark
-                        && child.last_child().is_some_and(|block| {
-                            super::code_blocks::is_unclosed_fenced_code_block(&block)
-                        }))
+                        && super::code_blocks::list_ends_in_unclosed_fence(child.clone()))
                 {
                     let mut next = child.next_sibling();
                     while let Some(sibling) = next.clone() {

@@ -237,6 +237,16 @@ pub(super) fn is_unclosed_fenced_code_block(node: &SyntaxNode) -> bool {
     has_open && !has_close
 }
 
+pub(super) fn list_ends_in_unclosed_fence(mut node: SyntaxNode) -> bool {
+    while matches!(node.kind(), SyntaxKind::LIST | SyntaxKind::LIST_ITEM) {
+        let Some(last) = node.last_child() else {
+            return false;
+        };
+        node = last;
+    }
+    is_unclosed_fenced_code_block(&node)
+}
+
 fn expand_tabs_with_width(text: &str, tab_width: usize) -> String {
     let mut out = String::with_capacity(text.len());
     let mut col = 0usize;

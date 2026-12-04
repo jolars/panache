@@ -82,6 +82,7 @@ impl CodeBlock {
                     .is_some_and(|token| token.text().contains('\t'))
             })
             || self.content_node().is_some_and(|content| {
+                let indented_opener = self.opening_fence_indent() > 0;
                 content
                     .descendants_with_tokens()
                     .any(|element| match element.kind() {
@@ -89,6 +90,11 @@ impl CodeBlock {
                         | SyntaxKind::CODE_TAB_TWO_COLUMNS
                         | SyntaxKind::CODE_TAB_THREE_COLUMNS => true,
                         SyntaxKind::CODE_FENCE_INDENT => element
+                            .as_token()
+                            .is_some_and(|token| token.text().contains('\t')),
+                        // A prefix tab can pass the content column and cover
+                        // the fence indent as well. A space prefix cannot.
+                        SyntaxKind::LINE_PREFIX if indented_opener => element
                             .as_token()
                             .is_some_and(|token| token.text().contains('\t')),
                         _ => false,

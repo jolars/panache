@@ -228,8 +228,8 @@ enum DivSource {
     Ordinary,
     // Restore continuation prefixes at token boundaries.
     BufferedListItem,
-    // A blank after the item marker lets the div open directly.
-    ListItem,
+    // The div opens directly after a bare item marker.
+    ListItem { lazy_quote: bool },
 }
 
 pub(super) enum Prefix<'a> {
@@ -995,9 +995,10 @@ fn plan_reference<'a>(
         }
         if commonmark_container
             && first_spans.is_none()
-            && (try_parse_horizontal_rule(tail).is_some()
+            && vitepress::frame_indent(tail, &raw[..raw.len() - tail.len()]).0 < 4
+            && (try_parse_horizontal_rule(tail.trim_start_matches([' ', '\t'])).is_some()
                 || options.extensions.raw_html
-                    && try_parse_html_block_start(tail, true)
+                    && try_parse_html_block_start(tail.trim_start_matches([' ', '\t']), true)
                         .is_some_and(|kind| !matches!(kind, HtmlBlockType::Type7)))
         {
             return None;
@@ -1549,6 +1550,37 @@ pub(super) fn plan<'a>(
             }
         }
 
+        let lazy_quoted_item_div = !commonmark
+            && options.extensions.fenced_divs
+            && sibling.is_none()
+            && matches!(planner.frames.get(matched), Some(Frame::Quote(_)))
+            && !is_blank_line(remaining);
+        let lazy_div_opener = lazy_quoted_item_div
+            && bare_item_block
+            && matches!(
+                &planner.frames[matched..],
+                [quotes @ .., Frame::List { .. }, Frame::Item { .. }]
+                    if quotes.iter().all(|frame| matches!(frame, Frame::Quote(_)))
+            )
+            && try_parse_div_fence_open(remaining.trim_start_matches([' ', '\t'])).is_some();
+        let lazy_div_continuation = lazy_quoted_item_div
+            && matches!(
+                &planner.frames[matched..],
+                [quotes @ .., Frame::List { .. }, Frame::Item { .. }, Frame::Div {
+                    source: DivSource::ListItem { lazy_quote: true },
+                    ..
+                }] if quotes.iter().all(|frame| matches!(frame, Frame::Quote(_)))
+            );
+        if lazy_div_opener || lazy_div_continuation {
+            // Pandoc collects these unmarked lines into the quoted list.
+            let (indent, tail) = remaining.split_at(leading_indent(remaining).1);
+            if !indent.is_empty() {
+                prefixes.push(Prefix::Indent(indent));
+            }
+            remaining = tail;
+            matched = planner.frames.len();
+        }
+
         if options.extensions.fenced_divs
             && remaining.trim_start_matches(' ').starts_with(':')
             && is_div_closing_fence(remaining)
@@ -1577,7 +1609,7 @@ pub(super) fn plan<'a>(
             planner.close_to(depth + 1);
             let source = planner.div_source();
             planner.frames.pop();
-            if source == DivSource::ListItem
+            if matches!(source, DivSource::ListItem { .. })
                 || planner.frames.last().is_some_and(|frame| body_column(frame).is_some())
             {
                 planner.events.push(Event::CloseDiv(unstripped, ""));
@@ -2167,7 +2199,13 @@ pub(super) fn plan<'a>(
                     let ops = container_ops(&planner.frames);
                     let mut prefix = ContainerPrefix::from_ops(&ops, false);
                     prefix.lazy_blockquote_gobble = true;
-                    html::valid_start(lines, pos, &prefix.without_innermost_list_advance(), &kind)
+                    html::valid_start(
+                        lines,
+                        pos,
+                        &prefix.without_innermost_list_advance(),
+                        &kind,
+                        None,
+                    )
                 });
             let continues_after_html = after_html
                 && sibling.is_none()
@@ -2367,8 +2405,7 @@ pub(super) fn plan<'a>(
                 && matches!(planner.frames[..matched].last(), Some(Frame::Quote(_)))
                 && matches!(planner.frames[matched..], [Frame::Quote(_)])
                 && planner.paragraph.text().lines().count() == 1
-                && let (columns, bytes) = leading_indent(remaining)
-                && columns >= 4
+                && let (_, bytes) = leading_indent(remaining)
                 && try_parse_setext_heading(&[planner.paragraph.text(), &remaining[bytes..]], 0)
                     .is_some()
             {
@@ -3212,7 +3249,7 @@ pub(super) fn plan<'a>(
                         || (!commonmark && body_column(frame).is_some())
                 });
                 let item_owns_indent = (continuing_list && !body_owns_indent)
-                    || planner.div_source() == DivSource::ListItem
+                    || matches!(planner.div_source(), DivSource::ListItem { .. })
                     || matches!(
                         planner.frames.last(),
                         Some(Frame::Item { .. } | Frame::VitePress { .. })
@@ -3408,7 +3445,9 @@ pub(super) fn plan<'a>(
                                 outer_div_indent,
                                 options,
                             );
-                            html::valid_start(lines, pos, &prefix, &kind)
+                            html::valid_start(
+                                lines, pos, &prefix, &kind, opened_item.then_some(remaining),
+                            )
                         }))
                     && (opened_body
                         || !options.extensions.line_blocks
@@ -3689,8 +3728,12 @@ pub(super) fn plan<'a>(
             && commonmark_list_indent(line, list_frame_start, list_columns) < 4
         {
             remaining.trim_start_matches([' ', '\t'])
-        } else if commonmark && matches!(planner.frames.last(), Some(Frame::Quote(_))) {
-            commonmark_quote_fence_padding(line, remaining, false)
+        } else if commonmark
+            && matches!(planner.frames.last(), Some(Frame::Quote(_)))
+            && remaining.trim_start_matches(' ').starts_with('\t')
+            && vitepress::frame_indent(remaining, &line[..line.len() - remaining.len()]).0 < 4
+        {
+            remaining.trim_start_matches([' ', '\t'])
         } else {
             remaining
         };
@@ -4484,6 +4527,16 @@ pub(super) fn plan<'a>(
                     && continuation.is_some_and(|tail| try_parse_div_fence_open(tail).is_some());
                 let unindented_div =
                     div_after_marker && continuation.is_some_and(|tail| tail.starts_with(':'));
+                let lazy_quoted_div = !commonmark
+                    && options.extensions.fenced_divs
+                    && next_line.is_some_and(|next| {
+                        let matched = ContainerPrefix::match_required_ops(next, &ops);
+                        ops.get(matched.matched_ops) == Some(&StripOp::BlockQuoteMarker)
+                            && try_parse_div_fence_open(
+                                matched.tail.trim_start_matches([' ', '\t']),
+                            )
+                            .is_some()
+                    });
                 let starts_block = continuation.is_some_and(|tail| {
                     (options.extensions.pipe_tables
                         && tail.contains('|')
@@ -4499,6 +4552,7 @@ pub(super) fn plan<'a>(
                         || (!commonmark
                             && (quote_prefix(tail).is_some()
                                 || unindented_div
+                                || lazy_quoted_div
                                 || try_parse_horizontal_rule(tail).is_some()
                                 || (!tail.starts_with([' ', '\t'])
                                     && try_parse_atx_heading(tail).is_some())
@@ -4540,7 +4594,7 @@ pub(super) fn plan<'a>(
                                             options,
                                         );
                                         prefix.lazy_blockquote_gobble = true;
-                                        !html::valid_start(lines, pos + 1, &prefix, &kind)
+                                        !html::valid_start(lines, pos + 1, &prefix, &kind, None)
                                     }))
                                 || (!commonmark
                                     && leading_indent(tail).0 >= 4
@@ -4577,18 +4631,20 @@ pub(super) fn plan<'a>(
                     .any(|frame| matches!(frame, Frame::Quote(_)))
             {
                 if lines.get(pos + 1).is_some_and(|line| is_blank_line(line)) {
-                    DivSource::ListItem
+                    DivSource::ListItem { lazy_quote: false }
                 } else {
                     DivSource::BufferedListItem
                 }
             } else if matches!(planner.frames.last(), Some(Frame::Item { .. }))
                 && (bare_item_block || pos > 0 && is_blank_line(lines[pos - 1]))
             {
-                DivSource::ListItem
+                DivSource::ListItem {
+                    lazy_quote: lazy_div_opener,
+                }
             } else {
                 parent_source
             };
-            let opener = if (!opened_item && source == DivSource::ListItem)
+            let opener = if (!opened_item && matches!(source, DivSource::ListItem { .. }))
                 || planner
                     .frames
                     .last()
@@ -5834,7 +5890,7 @@ pub(super) fn plan<'a>(
             {
                 remaining = &line[line.len() - remaining.len() - indent.len()..];
             }
-            if planner.div_source() == DivSource::ListItem {
+            if matches!(planner.div_source(), DivSource::ListItem { .. }) {
                 remaining = restore_trailing_indent(line, remaining, &mut prefixes);
             }
             if matches!(

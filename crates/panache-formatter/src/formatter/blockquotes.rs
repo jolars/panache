@@ -117,8 +117,6 @@ impl Formatter {
                                 && panache_parser::parser::blocks::headings::try_parse_setext_heading(
                                     &["text\n", line], 0,
                                 ).is_some()
-                                && (self.config.parser_extensions.mmd_link_attributes
-                                    || self.config.dialect() == panache_parser::Dialect::Pandoc)
                             {
                                 self.output.push('\\');
                             }

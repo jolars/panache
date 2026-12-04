@@ -3302,12 +3302,20 @@ pub(crate) fn pandoc_html_open_tag_closes(
         return false;
     }
     let first = prefix.strip_line_0_for_emission(lines[start_pos]);
+    pandoc_html_open_tag_closes_from(first, &lines[start_pos + 1..], prefix)
+}
+
+fn pandoc_html_open_tag_closes_from(
+    first: &str,
+    following: &[&str],
+    prefix: &ContainerPrefix,
+) -> bool {
     let Some(open) = first.trim_start_matches(' ').strip_prefix('<') else {
         return false;
     };
     html_tag_has_unquoted_gt(
         open.bytes().chain(
-            lines[start_pos + 1..]
+            following
                 .iter()
                 .take_while(|line| !prefix.list_start_ends_line(line))
                 .flat_map(|line| prefix.strip(line).bytes()),
@@ -3336,6 +3344,7 @@ pub(crate) fn pandoc_html_block_start_is_valid(
     start_pos: usize,
     prefix: &ContainerPrefix,
     block_type: &HtmlBlockType,
+    first: Option<&str>,
 ) -> bool {
     let HtmlBlockType::BlockTag {
         tag_name,
@@ -3345,13 +3354,15 @@ pub(crate) fn pandoc_html_block_start_is_valid(
     else {
         return true;
     };
-    pandoc_html_open_tag_closes(lines, start_pos, prefix)
-        && (*is_closing
-            || tag_name != "div"
-            || !matches!(
-                rejected_div_boundary(lines, start_pos, prefix),
-                Some(RejectedDivBoundary::Markdown)
-            ))
+    first.map_or_else(
+        || pandoc_html_open_tag_closes(lines, start_pos, prefix),
+        |first| pandoc_html_open_tag_closes_from(first, &lines[start_pos + 1..], prefix),
+    ) && (*is_closing
+        || tag_name != "div"
+        || !matches!(
+            rejected_div_boundary(lines, start_pos, prefix),
+            Some(RejectedDivBoundary::Markdown)
+        ))
 }
 
 /// Emit the lines of a multi-line open tag as

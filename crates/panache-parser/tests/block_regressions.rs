@@ -18,6 +18,92 @@ fn check_fragment(input: &str, options: &ParserOptions) -> SyntaxNode {
 }
 
 #[test]
+fn commonmark_quote_references_resolve_across_tab_indentation() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for (definition, destination) in [
+        (">\t[ref]: /url", "/url"),
+        ("> [ref]:\n\t***", "***"),
+        ("> [ref]:\n>     ---", "---"),
+    ] {
+        let tree = check(&format!("{definition}\n\n[ref]\n"), &options);
+        let quote = tree.first_child().unwrap();
+        let url = quote
+            .children()
+            .find(|node| node.kind() == K::REFERENCE_DEFINITION)
+            .and_then(|node| node.children().find(|node| node.kind() == K::REFERENCE_URL))
+            .expect("reference destination in the quote");
+        assert_eq!(url.text(), destination);
+        assert!(
+            tree.last_child()
+                .unwrap()
+                .children()
+                .any(|node| node.kind() == K::LINK)
+        );
+    }
+
+    let tree = check("> [ref]:\n>\t***\n\n[ref]\n", &options);
+    assert!(
+        !tree
+            .descendants()
+            .any(|node| node.kind() == K::REFERENCE_DEFINITION)
+    );
+}
+
+#[test]
+fn pandoc_quoted_list_prefers_html_to_a_definition_term() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("> -\t<hr>\n>      ~ details\n", &options);
+    let item = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST_ITEM)
+        .unwrap();
+    assert!(
+        item.children()
+            .any(|node| matches!(node.kind(), K::HTML_BLOCK | K::HTML_BLOCK_RAW))
+    );
+    assert!(
+        !item
+            .children()
+            .any(|node| node.kind() == K::DEFINITION_LIST)
+    );
+}
+
+#[test]
+fn pandoc_lazy_fenced_div_after_a_quoted_bare_item() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("> -  \n    ::: {.note}\n    Content\n    :::\n", &options);
+    let item = tree
+        .descendants()
+        .find(|node| node.kind() == K::LIST_ITEM)
+        .unwrap();
+    let div = item
+        .children()
+        .find(|node| node.kind() == K::FENCED_DIV)
+        .expect("div in the quoted list item");
+    assert!(
+        div.children().any(|node| node.kind() == K::DIV_FENCE_CLOSE),
+        "{tree:#?}"
+    );
+}
+
+#[test]
+fn pandoc_lazy_indented_setext_underline_in_a_nested_quote() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("> > > > Inner\n> > >\n> > Section\n> >  ---\n", &options);
+    let heading = tree
+        .descendants()
+        .find(|node| node.kind() == K::HEADING)
+        .unwrap();
+    assert_eq!(
+        heading
+            .ancestors()
+            .filter(|node| node.kind() == K::BLOCK_QUOTE)
+            .count(),
+        3
+    );
+}
+
+#[test]
 fn pandoc_unmarked_quote_heading_after_reference() {
     let options = ParserOptions::for_flavor(Flavor::Pandoc);
     for line in ["    # Beta\n", ">     # Beta\n", "> > # Beta\n"] {

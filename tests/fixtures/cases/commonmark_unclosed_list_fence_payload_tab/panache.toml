@@ -1,0 +1,3 @@
+flavor = "commonmark"
+[format]
+tab-stops = "preserve"

@@ -226,7 +226,7 @@ fn prepare_with_closer<'a>(
     let pos = window.pos();
     let lines = window.raw();
     let prefix = window.prefix();
-    if !valid_start(lines, pos, prefix, &kind) {
+    if !valid_start(lines, pos, prefix, &kind, first_line_content) {
         return None;
     }
     let wrapper_kind = if matches!(
