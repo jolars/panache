@@ -1180,6 +1180,7 @@ golden_test_cases!(
     wrapped_multiline_code_span_stays_lazy,
     yaml_metadata,
     yaml_metadata_dots_closer,
+    yaml_empty_metadata_before_rule,
     yaml_metadata_normalization,
     yaml_metadata_opening_blank_not_metadata,
     hugo_quoted_heading_shortcode,
