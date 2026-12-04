@@ -30,7 +30,10 @@ impl Formatter {
         let has_content = body
             .iter()
             .any(|child| child.kind() != SyntaxKind::BLANK_LINE);
-        if !has_close && !has_content {
+        // A synthesized outer closer would otherwise close this empty inner
+        // div on the next parse, leaving the outer div unclosed.
+        let directly_nested = node.parent().and_then(FencedDiv::cast).is_some();
+        if !has_close && !has_content && !directly_nested {
             let text = div
                 .opening_fence()
                 .map(|open| open.syntax().text().to_string())
@@ -115,7 +118,7 @@ impl Formatter {
                 continue;
             }
             previous_was_blank = false;
-            if in_list_item && child.kind() == SyntaxKind::YAML_METADATA {
+            if child.kind() == SyntaxKind::YAML_METADATA {
                 // The metadata opener needs a blank line inside the div.
                 if !self.output.ends_with("\n\n") {
                     self.output.push('\n');

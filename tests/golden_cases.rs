@@ -640,6 +640,8 @@ golden_test_cases!(
     fenced_div_list_idempotency_setup,
     fenced_div_close_grid_table,
     fenced_div_trim_blank_lines,
+    fenced_div_nested_open_fences,
+    fenced_div_metadata_separator,
     fenced_div_missing_blank_line_340,
     bracketed_span_footnote_reflow_291,
     footnote_body_simple_table,
