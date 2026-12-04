@@ -1,4 +1,6 @@
+use super::core::parse_inline_text_recursive;
 use super::sink::InlineSink;
+use crate::options::ParserOptions;
 use crate::parser::utils::helpers::backtick_run;
 /// Parsing for inline code spans (`code`)
 use crate::syntax::SyntaxKind;
@@ -87,8 +89,7 @@ pub(crate) fn bare_backtick_run(line: &str) -> Option<usize> {
 /// the end of the buffered text makes whatever later line closes it code-span
 /// content rather than a block start: ```` b ```r\nc\n``` ```` is one
 /// `Para [Str "b", Code "r c"]`, not a paragraph plus a fenced code block.
-/// Paragraph-interrupting block detectors consult this to stay out of an open
-/// span.
+/// This scans raw runs without interpreting other inline constructs.
 ///
 /// Runs are reported in source order; a run whose closer is already in `text`
 /// is consumed along with its span and not reported.
@@ -96,8 +97,46 @@ pub fn pending_code_span_openers(text: &str) -> Vec<usize> {
     pending_runs(text).collect()
 }
 
-pub(crate) fn has_pending_code_span_opener(text: &str, length: usize) -> bool {
-    pending_runs(text).any(|run| run == length)
+/// Check whether the candidate is emitted as a code span's closing marker.
+pub(crate) fn bare_backticks_close_code_span(
+    paragraph: &str,
+    length: usize,
+    options: &ParserOptions,
+) -> bool {
+    let marker = backtick_run(length);
+    if !paragraph.contains(marker.as_ref()) {
+        return false;
+    }
+
+    // Probe the same inline parser used for paragraph emission so escapes and
+    // opaque constructs consume their backticks before they can open a span.
+    let mut text = String::with_capacity(paragraph.len() + 1 + length);
+    text.push_str(paragraph);
+    if !paragraph.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&marker);
+
+    let mut probe = CodeSpanCloserProbe::default();
+    parse_inline_text_recursive(&mut probe, &text, options, false);
+    probe.ends_with_marker
+}
+
+#[derive(Default)]
+struct CodeSpanCloserProbe {
+    ends_with_marker: bool,
+}
+
+impl InlineSink for CodeSpanCloserProbe {
+    fn token(&mut self, kind: rowan::SyntaxKind, text: &str) {
+        if !text.is_empty() {
+            self.ends_with_marker = kind == SyntaxKind::INLINE_CODE_MARKER.into();
+        }
+    }
+
+    fn start_node(&mut self, _: rowan::SyntaxKind) {}
+
+    fn finish_node(&mut self) {}
 }
 
 fn pending_runs(mut rest: &str) -> impl Iterator<Item = usize> {

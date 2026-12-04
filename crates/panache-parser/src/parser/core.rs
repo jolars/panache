@@ -65,7 +65,7 @@ use super::blocks::tables::{
 };
 use super::blocks::vitepress_containers::{Leaf as VitePressLeaf, OpenContainer};
 use super::diagnostics::Diagnostics;
-use super::inlines::code_spans::{bare_backtick_run, has_pending_code_span_opener};
+use super::inlines::code_spans::{bare_backtick_run, bare_backticks_close_code_span};
 use super::inlines::math::try_parse_display_math;
 use super::inlines::refdef_map::{RefdefMap, normalize_label};
 use super::utils::container_stack::{OpenDisplayMath, leading_indent};
@@ -322,8 +322,13 @@ impl ParagraphMath {
 
 /// A bare run can close a code span in an open Pandoc paragraph. Only
 /// inspect the buffered text when the current line could supply a closer.
-fn closes_inline_code<'a>(line: &str, paragraph: impl FnOnce() -> &'a str) -> bool {
-    bare_backtick_run(line).is_some_and(|length| has_pending_code_span_opener(paragraph(), length))
+fn closes_inline_code<'a>(
+    line: &str,
+    options: &ParserOptions,
+    paragraph: impl FnOnce() -> &'a str,
+) -> bool {
+    bare_backtick_run(line)
+        .is_some_and(|length| bare_backticks_close_code_span(paragraph(), length, options))
 }
 
 fn push_paragraph(blocks: &mut Vec<Block<'_>>, pos: usize) {
@@ -502,7 +507,7 @@ fn plan<'a>(
         } else if !commonmark
             && marker == Some(b'`')
             && let Some(Block::Paragraph(range, _)) = blocks.last()
-            && closes_inline_code(line, || source_span(input, lines, range.clone()))
+            && closes_inline_code(line, options, || source_span(input, lines, range.clone()))
         {
             push_paragraph(&mut blocks, pos);
             math.update(line, options, true);

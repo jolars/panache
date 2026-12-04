@@ -1758,7 +1758,7 @@ pub(super) fn plan<'a>(
             && sibling.is_none()
             && !planner.paragraph.is_empty()
             && let Some(count) = bare_backtick_run(remaining)
-            && super::has_pending_code_span_opener(planner.paragraph.text(), count)
+            && super::bare_backticks_close_code_span(planner.paragraph.text(), count, options)
             && !(options.extensions.backtick_code_blocks
                 && planner.frames[matched..]
                     .iter()

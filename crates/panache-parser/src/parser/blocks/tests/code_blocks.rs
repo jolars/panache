@@ -173,6 +173,45 @@ fn bare_fence_with_closing_fence_can_interrupt_paragraph() {
     assert_eq!(get_code_content(&node).unwrap(), "c\n");
 }
 
+#[test]
+fn escaped_backtick_run_does_not_hide_bare_fence() {
+    assert_bare_fence_after_paragraph("a \\```");
+}
+
+#[test]
+fn escaped_backtick_run_in_list_item_does_not_hide_bare_fence() {
+    let input = "- a \\```\n  ```\n  c\n  ```\n";
+    let node = parse_blocks(input);
+
+    assert_eq!(node.text().to_string(), input);
+    let fence = find_first(&node, SyntaxKind::CODE_BLOCK).unwrap();
+    assert_eq!(fence.parent().unwrap().kind(), SyntaxKind::LIST_ITEM);
+}
+
+#[test]
+fn opaque_inline_backticks_do_not_hide_bare_fence() {
+    for paragraph in [
+        r#"a <span title="```">text</span>"#,
+        "a $x```$",
+        "a [text](/```)",
+    ] {
+        assert_bare_fence_after_paragraph(paragraph);
+    }
+}
+
+fn assert_bare_fence_after_paragraph(paragraph: &str) {
+    let input = format!("{paragraph}\n```\nc\n```\n");
+    let node = parse_blocks(&input);
+
+    assert_eq!(node.text().to_string(), input);
+    assert_block_kinds_for_node(
+        &node,
+        &[SyntaxKind::PARAGRAPH, SyntaxKind::CODE_BLOCK],
+        &input,
+    );
+    assert_eq!(get_code_content(&node).unwrap(), "c\n");
+}
+
 /// pandoc: `[ Para [ Str "b", Space, Code ("",[],[]) "r c" ] ]`.
 ///
 /// The counterweight to the case above: a bare fence that closes an inline
@@ -186,6 +225,10 @@ fn bare_fence_closing_an_open_code_span_stays_paragraph_text() {
 
     assert_eq!(node.text().to_string(), input, "parser must be lossless");
     assert_block_kinds_for_node(&node, &[SyntaxKind::PARAGRAPH], input);
+    assert!(
+        node.descendants()
+            .any(|n| n.kind() == SyntaxKind::INLINE_CODE)
+    );
 }
 
 #[test]

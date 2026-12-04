@@ -244,11 +244,6 @@ analogue; do not re-audit them: call hierarchy, type hierarchy,
 
 ### Block parsing
 
-- [ ] Use the inline lexer's escape and opaque-span rules when deciding whether
-  a bare Pandoc backtick line closes a code span. An escaped backtick run in
-  prose can currently cause the parser to absorb a fenced code block into
-  the paragraph. Check the block boundary against Pandoc and retain coverage
-  for genuine multiline code spans.
 - [ ] Preserve diagnostics from lifted Pandoc HTML bodies and map their ranges
   back to the original document, including container prefixes. For example,
   malformed YAML with `title: [bad` reports an error at document root, but
