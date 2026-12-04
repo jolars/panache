@@ -1483,9 +1483,7 @@ fn has_dash_rule_line(text: &str) -> bool {
 }
 
 fn is_definition_marker_line(line: &str) -> bool {
-    line.trim_start()
-        .strip_prefix([':', '~'])
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' ') || rest.starts_with('\t'))
+    super::blocks::definition_lists::try_parse_definition_marker(line).is_some()
 }
 
 fn has_definition_marker_line(text: &str) -> bool {
@@ -2423,6 +2421,24 @@ mod tests {
         assert!(old.is_char_boundary(e.range.start));
         assert!(old.is_char_boundary(e.range.end));
         assert_eq!(e.apply(old), new);
+    }
+
+    #[test]
+    fn reparse_definition_marker_followed_by_carriage_return() {
+        let before = "y\n\n~z";
+        let after = "y\n\n~\rz";
+        let options = ParserOptions::default();
+        let (previous, errors) = Parser::new(before, &options).parse_with_errors();
+        let expected = Parser::new(after, &options).parse();
+        let result = reparse(
+            &previous.green().to_owned(),
+            &errors,
+            &diff_edit(before, after),
+            after,
+            &options,
+        );
+        let actual = result.map_or_else(|| expected.green().to_owned(), |splice| splice.green);
+        assert_eq!(actual, expected.green().to_owned());
     }
 
     #[test]
