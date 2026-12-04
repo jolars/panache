@@ -1871,6 +1871,30 @@ pub(super) fn plan<'a>(
                         .iter()
                         .take_while(|frame| matches!(frame, Frame::Quote(_)))
                         .count();
+                if bytes == 0
+                    && quote_end == planner.frames.len()
+                    && !planner.paragraph.is_empty()
+                    && bare_backtick_run(first).is_some()
+                    && let Some(fence) = try_parse_fence_open(first, options.dialect)
+                        .filter(|fence| fence_enabled(fence, options))
+                    && !parent_fence_closes(
+                        fence_pos,
+                        &planner.frames[..matched],
+                        &fence,
+                        fences::ParentProbe::Ordinary,
+                    )
+                    && !parent_fence_closes(
+                        fence_pos,
+                        &planner.frames[..quote_end],
+                        &fence,
+                        fences::ParentProbe::Ordinary,
+                    )
+                {
+                    // A bare run with no closer stays in the lazy paragraph.
+                    planner.push_text(remaining, prefixes);
+                    pos += 1;
+                    continue;
+                }
                 let bare_quoted_item = planner.paragraph.is_empty()
                     && matches!(
                         planner.frames[quote_end..],

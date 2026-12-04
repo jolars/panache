@@ -1311,6 +1311,7 @@ golden_test_cases!(
     pandoc_quoted_div_closer_preserve,
     pandoc_footnote_marker_yaml,
     pandoc_lazy_fence_after_doubly_quoted_list,
+    pandoc_lazy_unclosed_backticks_in_quote,
     gfm_empty_footnote_stops_at_quoted_prose,
     pandoc_empty_quoted_footnote_lazy_verse,
     gfm_indented_pipe_separator_with_dashes,
