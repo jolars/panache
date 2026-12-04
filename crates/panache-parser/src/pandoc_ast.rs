@@ -21,9 +21,9 @@ use std::collections::{HashMap, HashSet};
 use crate::SyntaxNode;
 use crate::parser::utils::attributes::decode_html_attr_entities;
 use crate::syntax::{
-    AstNode, ExampleListMarker, LinkDest, List, ListItem, SyntaxKind, SyntaxToken,
-    code_span_payload, separator_column_segments, separator_marker_tokens,
-    text_without_line_prefixes,
+    AstNode, CodeBlock, ExampleListMarker, LinkDest, List, ListItem, ReferenceDefinition,
+    SyntaxKind, SyntaxToken, TexBlock, code_span_payload, quote_tab_indent,
+    separator_column_segments, separator_marker_tokens, source_column, text_without_line_prefixes,
 };
 use rowan::NodeOrToken;
 use serde_json::{Value, json};
@@ -48,6 +48,8 @@ struct RefsCtx {
     /// explicit `{#id}`. Off for `commonmark` and `myst`, where pandoc leaves
     /// every heading with an empty id.
     auto_identifiers: bool,
+    four_space_rule: bool,
+    dialect: crate::Dialect,
     refs: HashMap<String, (String, String)>,
     heading_ids: HashSet<String>,
     /// Heading text-range start → final disambiguated id. Lets
@@ -203,6 +205,8 @@ fn build_refs_ctx(tree: &SyntaxNode, options: &crate::ParserOptions) -> RefsCtx 
         None,
         options.extensions.auto_identifiers,
         options.effective_pandoc_compat(),
+        options.extensions.four_space_rule,
+        options.dialect,
     )
 }
 
@@ -211,10 +215,14 @@ fn build_refs_ctx_inherited(
     parent: Option<&RefsCtx>,
     auto_identifiers: bool,
     pandoc_compat: crate::PandocCompat,
+    four_space_rule: bool,
+    dialect: crate::Dialect,
 ) -> RefsCtx {
     let mut ctx = RefsCtx {
         auto_identifiers,
         pandoc_compat,
+        four_space_rule,
+        dialect,
         ..RefsCtx::default()
     };
     collect_cite_note_nums(tree, &mut ctx);
@@ -223,6 +231,7 @@ fn build_refs_ctx_inherited(
     REFS_CTX.with(|c| {
         let mut borrowed = c.borrow_mut();
         borrowed.pandoc_compat = ctx.pandoc_compat;
+        borrowed.four_space_rule = four_space_rule;
         borrowed.cite_note_num_by_offset = ctx.cite_note_num_by_offset.clone();
         borrowed.example_label_to_num = ctx.example_label_to_num.clone();
         borrowed.example_list_start_by_offset = ctx.example_list_start_by_offset.clone();
@@ -376,6 +385,11 @@ fn collect_refs_and_headings(
         match child.kind() {
             SyntaxKind::REFERENCE_DEFINITION => {
                 if let Some((label, url, title)) = parse_reference_def(&child) {
+                    let title = if ctx.dialect == crate::Dialect::Pandoc && title.contains('\n') {
+                        title.split_whitespace().collect::<Vec<_>>().join(" ")
+                    } else {
+                        title
+                    };
                     ctx.refs
                         .entry(normalize_ref_label(&label))
                         .or_insert((url, title));
@@ -446,61 +460,23 @@ fn parse_footnote_def(node: &SyntaxNode) -> Option<(String, Vec<Block>)> {
 }
 
 fn code_block_with_extra_strip(node: &SyntaxNode, extra: usize) -> Block {
-    let raw_format = code_block_raw_format(node);
-    let attr = code_block_attr(node);
-    let is_fenced = node
-        .children()
-        .any(|c| c.kind() == SyntaxKind::CODE_FENCE_OPEN);
-    let mut content = code_content_text(node, false);
-    while content.ends_with('\n') {
-        content.pop();
-    }
-    let strip = if is_fenced {
-        extra.max(pre_fence_indent_columns(node))
+    let block = CodeBlock::cast(node.clone()).expect("code block");
+    let content = if let Some(content) = block.fenced_content_with_expanded_tabs() {
+        content
+            .strip_suffix("\r\n")
+            .or_else(|| content.strip_suffix('\n'))
+            .unwrap_or(&content)
+            .to_owned()
     } else {
-        extra
+        let content = indented_code_content(node);
+        let content = strip_leading_spaces_per_line(content.trim_end_matches('\n'), extra);
+        strip_indented_code_indent(&content)
     };
-    content = strip_leading_spaces_per_line(&content, strip);
-    if !is_fenced {
-        content = strip_indented_code_indent(&content);
+    if let Some(format) = code_block_raw_format(node) {
+        Block::Raw(format, content)
+    } else {
+        Block::Code(code_block_attr(node), content)
     }
-    if let Some(fmt) = raw_format {
-        return Block::Raw(fmt, content);
-    }
-    Block::Code(attr, content)
-}
-
-/// Columns of indentation standing between the start of a fenced block and its
-/// opening fence.
-///
-/// Pandoc's `codeBlockFenced` reads the fence after `nonindentSpaces` and then
-/// gobbles at most that many spaces off every body line, so the fence's own
-/// indent is never payload. Unlike a container prefix, the emitter does *not*
-/// peel a body line's share of it into a token — it stays inside that line's
-/// `TEXT` — so the strip cannot fall out of [`code_content_text`] and has to
-/// happen by column here.
-///
-/// The `WHITESPACE` run before `CODE_FENCE_OPEN` is whatever host indent the
-/// parser left inside the block, *followed by* the fence's own indent (a list
-/// item at content column 2 whose fence is indented one further emits `"  "`
-/// then `" "`). The run is therefore `host + fence` when the parser left the
-/// host indent here and `fence` alone when it peeled it into the container's
-/// own tokens — which is why callers take the larger of this and the host
-/// indent they already know about, rather than summing.
-fn pre_fence_indent_columns(node: &SyntaxNode) -> usize {
-    let mut cols = 0usize;
-    for el in node.children_with_tokens() {
-        match el {
-            NodeOrToken::Token(t)
-                if matches!(t.kind(), SyntaxKind::WHITESPACE | SyntaxKind::LINE_PREFIX) =>
-            {
-                cols += t.text().chars().take_while(|&c| c == ' ').count();
-            }
-            NodeOrToken::Node(n) if n.kind() == SyntaxKind::CODE_FENCE_OPEN => return cols,
-            _ => {}
-        }
-    }
-    0
 }
 
 fn strip_leading_spaces_per_line(s: &str, n: usize) -> String {
@@ -543,10 +519,8 @@ fn parse_reference_def(node: &SyntaxNode) -> Option<(String, String, String)> {
         .unwrap_or(&url_raw)
         .to_string();
 
-    let title = node
-        .children()
-        .find(|c| c.kind() == SyntaxKind::REFERENCE_TITLE)
-        .map(|t| parse_dest_title(&t.text().to_string()))
+    let title = ReferenceDefinition::cast(node.clone())?
+        .title()
         .unwrap_or_default();
 
     Some((unescape_label(&label), url, title))
@@ -907,24 +881,7 @@ fn blockquote_blocks(node: &SyntaxNode) -> Vec<Block> {
 }
 
 fn code_block(node: &SyntaxNode) -> Block {
-    let raw_format = code_block_raw_format(node);
-    let attr = code_block_attr(node);
-    let is_fenced = node
-        .children()
-        .any(|c| c.kind() == SyntaxKind::CODE_FENCE_OPEN);
-    let mut content = code_content_text(node, fenced_in_blockquote(node, is_fenced));
-    while content.ends_with('\n') {
-        content.pop();
-    }
-    if is_fenced {
-        content = strip_leading_spaces_per_line(&content, pre_fence_indent_columns(node));
-    } else {
-        content = strip_indented_code_indent(&content);
-    }
-    if let Some(fmt) = raw_format {
-        return Block::Raw(fmt, content);
-    }
-    Block::Code(attr, content)
+    code_block_with_extra_strip(node, 0)
 }
 
 /// Pandoc's raw-attribute syntax (`Ext_raw_attribute`) treats a fenced code
@@ -1082,51 +1039,8 @@ fn expand_tabs_from_col(text: &str, col: &mut usize) -> String {
     out
 }
 
-/// A fenced code block whose immediate container is a blockquote — the one
-/// place a line-start `WHITESPACE` inside `CODE_CONTENT` can be dropped
-/// token-wise.
-///
-/// Everywhere else the host indent has to come off by *column*
-/// ([`strip_leading_spaces_per_line`]), because the emitter's token boundary
-/// is not column-exact once tabs are involved: for a `:\t` definition marker
-/// (content column 4) the emitter peels `"\t\t"` — 8 columns — into the
-/// prefix token, and dropping that whole token loses 4 columns of code
-/// (corpus 44). Inside a blockquote there is no such column arithmetic: the
-/// whitespace is either a marker's padding or pandoc's own lazy-line gobble,
-/// both of which the emitter reproduces exactly.
-///
-/// Restricted to fenced blocks because an indented block's line-start
-/// whitespace is its significant indent, emitted as a token of its own after
-/// any marker.
-fn fenced_in_blockquote(node: &SyntaxNode, is_fenced: bool) -> bool {
-    is_fenced && node.parent().map(|p| p.kind()) == Some(SyntaxKind::BLOCK_QUOTE)
-}
-
-/// Rebuild a code block's payload from its `CODE_CONTENT` children, dropping
-/// the container prefix the emitters interleave there.
-///
-/// For losslessness a block parser re-emits each *continuation* line's
-/// container prefix inside `CODE_CONTENT` as `LINE_PREFIX` tokens, so the
-/// node's raw text is the source line, not the code. Pandoc sees only what
-/// survives container stripping.
-///
-/// Marker bytes (`>` and the one padding space each owns) are always
-/// dropped: a `>` is never code, and no caller compensates for one. Prefix
-/// *indent* is different: the emitter's peel is not column-exact when tabs
-/// are in play (a straddling tab cannot be split byte-losslessly), so its
-/// expanded text stays in the string for the caller's column-based
-/// [`strip_leading_spaces_per_line`] to measure — exactly like line-start
-/// `WHITESPACE`, which is host indent the emitter never peeled. The
-/// `LINE_PREFIX` kind bounds this walk structurally (genuine content can no
-/// longer be mistaken for prefix); the marker-vs-indent split within a
-/// tagged run is byte-driven.
-///
-/// `drop_indent` drops that line-start indent here instead. Only
-/// [`fenced_in_blockquote`] sets it — see that function for why the token
-/// boundary is trustworthy there and nowhere else. With it clear, an
-/// indented block keeps its significant indent and a fenced one keeps a
-/// host indent the caller will strip by column.
-fn code_content_text(node: &SyntaxNode, drop_indent: bool) -> String {
+/// Rebuild indented code, retaining the leading columns for its caller.
+fn indented_code_content(node: &SyntaxNode) -> String {
     let is_marker_piece = |el: &crate::syntax::SyntaxElement| {
         el.kind() == SyntaxKind::LINE_PREFIX && {
             el.as_token()
@@ -1139,9 +1053,14 @@ fn code_content_text(node: &SyntaxNode, drop_indent: bool) -> String {
         .filter(|c| c.kind() == SyntaxKind::CODE_CONTENT)
     {
         let elements: Vec<crate::syntax::SyntaxElement> = content.children_with_tokens().collect();
-        let mut col = 0usize;
+        // The first indented line's quote marker is outside CODE_CONTENT.
+        // Start tab expansion at the whitespace token's actual source column.
+        let first_indent = content
+            .first_token()
+            .filter(|token| token.kind() == SyntaxKind::WHITESPACE && token.text().contains('\t'));
+        let mut col = first_indent.as_ref().map_or(0, source_column);
         let mut in_prefix = true;
-        let mut saw_bq = false;
+        let mut saw_bq = first_indent.as_ref().and_then(quote_tab_indent).is_some();
         for (i, el) in elements.iter().enumerate() {
             let Some(token) = el.as_token() else {
                 let text = el.as_node().expect("element is a node").text().to_string();
@@ -1164,7 +1083,7 @@ fn code_content_text(node: &SyntaxNode, drop_indent: bool) -> String {
                 continue;
             }
             if is_marker_piece(el) {
-                saw_bq = true;
+                saw_bq = token.text().ends_with('>');
                 continue;
             }
             match token.kind() {
@@ -1176,7 +1095,7 @@ fn code_content_text(node: &SyntaxNode, drop_indent: bool) -> String {
                         expanded.as_str()
                     };
                     saw_bq = false;
-                    if next_is_marker || drop_indent || rest.is_empty() {
+                    if next_is_marker || rest.is_empty() {
                         continue;
                     }
                     out.push_str(rest);
@@ -1184,7 +1103,11 @@ fn code_content_text(node: &SyntaxNode, drop_indent: bool) -> String {
                 }
                 _ => {
                     in_prefix = false;
-                    out.push_str(&expanded);
+                    if saw_bq && token.text().starts_with('\t') {
+                        out.push_str(&expanded[1..]);
+                    } else {
+                        out.push_str(&expanded);
+                    }
                 }
             }
         }
@@ -1866,13 +1789,13 @@ fn is_raw_text_element_open(s: &str) -> bool {
     if bytes.is_empty() || bytes[0] != b'<' {
         return false;
     }
-    let rest = &s[1..];
+    let rest = &bytes[1..];
     for tag in ["script", "style", "pre", "textarea"] {
         if rest.len() < tag.len() {
             continue;
         }
-        if rest[..tag.len()].eq_ignore_ascii_case(tag) {
-            let after = rest.as_bytes().get(tag.len()).copied();
+        if rest[..tag.len()].eq_ignore_ascii_case(tag.as_bytes()) {
+            let after = rest.get(tag.len()).copied();
             match after {
                 None => return true,
                 Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'>') | Some(b'/') => {
@@ -1914,7 +1837,11 @@ fn parse_pandoc_blocks(text: &str) -> Vec<Block> {
         return Vec::new();
     }
     let mut options = pandoc_flavor_options();
-    options.pandoc_compat = REFS_CTX.with(|c| c.borrow().pandoc_compat);
+    REFS_CTX.with(|c| {
+        let parent = c.borrow();
+        options.pandoc_compat = parent.pandoc_compat;
+        options.extensions.four_space_rule = parent.four_space_rule;
+    });
     let doc = crate::parse(text, Some(options));
     let outer = REFS_CTX.with(|c| std::mem::take(&mut *c.borrow_mut()));
     let inner_ctx = build_refs_ctx_inherited(
@@ -1922,6 +1849,8 @@ fn parse_pandoc_blocks(text: &str) -> Vec<Block> {
         Some(&outer),
         outer.auto_identifiers,
         outer.pandoc_compat,
+        outer.four_space_rule,
+        outer.dialect,
     );
     REFS_CTX.with(|c| *c.borrow_mut() = inner_ctx);
     let mut out = Vec::new();
@@ -1933,7 +1862,11 @@ fn parse_pandoc_blocks(text: &str) -> Vec<Block> {
 }
 
 fn tex_block(node: &SyntaxNode) -> Block {
-    let mut content = node.text().to_string();
+    let four_space_rule = REFS_CTX.with(|c| c.borrow().four_space_rule);
+    let mut content = TexBlock::cast(node.clone())
+        .expect("TeX block")
+        .content(four_space_rule)
+        .replace("\r\n", "\n");
     while content.ends_with('\n') {
         content.pop();
     }
@@ -1953,10 +1886,24 @@ fn fenced_div(node: &SyntaxNode) -> Block {
             }
         })
         .unwrap_or_default();
+    let list_indent = node
+        .ancestors()
+        .skip(1)
+        .find(|ancestor| ancestor.kind() != SyntaxKind::FENCED_DIV)
+        .filter(|parent| ListItem::can_cast(parent.kind()))
+        .map(|item| list_item_content_offset(&item));
     let mut blocks = Vec::new();
     for child in node.children() {
         match child.kind() {
             SyntaxKind::DIV_FENCE_OPEN | SyntaxKind::DIV_FENCE_CLOSE => {}
+            SyntaxKind::CODE_BLOCK
+                if list_indent.is_some()
+                    && !child
+                        .children()
+                        .any(|node| node.kind() == SyntaxKind::CODE_FENCE_OPEN) =>
+            {
+                blocks.push(code_block_with_extra_strip(&child, list_indent.unwrap()));
+            }
             _ => collect_block(&child, &mut blocks),
         }
     }
@@ -3313,6 +3260,19 @@ fn list_item_blocks(item: &SyntaxNode, followed_by_blank: bool) -> Vec<Block> {
     let task_checkbox = task_checkbox_for_item(item);
     let mut checkbox_emitted = false;
     for child in item.children() {
+        // A task marker has its own CST token. When the item begins
+        // with a structural HTML block, its glyph has no prose to join.
+        if !checkbox_emitted
+            && out.is_empty()
+            && matches!(
+                child.kind(),
+                SyntaxKind::HTML_BLOCK | SyntaxKind::HTML_BLOCK_RAW | SyntaxKind::HTML_BLOCK_DIV
+            )
+            && let Some(glyph) = task_checkbox
+        {
+            out.push(Block::Plain(vec![Inline::Str(glyph.to_string())]));
+            checkbox_emitted = true;
+        }
         match child.kind() {
             SyntaxKind::PLAIN => {
                 let mut inlines = coalesce_inlines(inlines_from(&child));
@@ -3977,7 +3937,9 @@ fn inline_from_node(node: &SyntaxNode) -> Inline {
         SyntaxKind::LATEX_COMMAND => latex_command_inline(node),
         SyntaxKind::BRACKETED_SPAN => bracketed_span_inline(node),
         SyntaxKind::INLINE_HTML_SPAN => inline_html_span_inline(node),
-        SyntaxKind::INLINE_HTML => Inline::Raw("html".to_string(), node.text().to_string()),
+        SyntaxKind::INLINE_HTML => {
+            Inline::Raw("html".to_string(), text_without_line_prefixes(node))
+        }
         SyntaxKind::FOOTNOTE_REFERENCE => footnote_reference_inline(node),
         SyntaxKind::INLINE_FOOTNOTE => inline_footnote_inline(node),
         other => Inline::Unsupported(format!("{other:?}")),
@@ -4332,26 +4294,6 @@ fn escape_link_dest(s: &str) -> String {
         }
     }
     out
-}
-
-fn parse_dest_title(s: &str) -> String {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() {
-        return String::new();
-    }
-    let (open, close) = match bytes[0] {
-        b'"' => (b'"', b'"'),
-        b'\'' => (b'\'', b'\''),
-        b'(' => (b'(', b')'),
-        _ => return String::new(),
-    };
-    if !s.starts_with(open as char) {
-        return String::new();
-    }
-    if let Some(end) = s[1..].rfind(close as char) {
-        return s[1..1 + end].to_string();
-    }
-    String::new()
 }
 
 fn coalesce_inlines(input: Vec<Inline>) -> Vec<Inline> {

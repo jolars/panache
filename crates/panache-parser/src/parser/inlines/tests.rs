@@ -1292,6 +1292,37 @@ mod extension_guard_tests {
     }
 
     #[test]
+    fn adjacent_attributes_block_legacy_inline_execution() {
+        let mut config = ParserOptions::default();
+        config.extensions.rmarkdown_inline_code = true;
+        config.extensions.inline_code_attributes = false;
+        let input = "`prefix`{.literal}r x``";
+        let tree = parse_with_config(input, config);
+        assert_eq!(tree.to_string(), input);
+        assert_eq!(count_kind(&tree, SyntaxKind::INLINE_EXEC), 0);
+        let span = tree
+            .descendants()
+            .find(|node| node.kind() == SyntaxKind::INLINE_CODE)
+            .unwrap();
+        assert_eq!(span.to_string(), "`prefix`");
+    }
+
+    #[test]
+    fn code_spans_inside_disabled_attributes_still_parse() {
+        let mut config = ParserOptions::default();
+        config.extensions.inline_code_attributes = false;
+        let input = "Text `outer`{key=\"``inner``\"}";
+        let tree = parse_with_config(input, config);
+        assert_eq!(tree.to_string(), input);
+        let spans: Vec<_> = tree
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::INLINE_CODE)
+            .map(|node| node.to_string())
+            .collect();
+        assert_eq!(spans, ["`outer`", "``inner``"]);
+    }
+
+    #[test]
     fn braced_form_not_parsed_when_only_rmarkdown_inline_enabled() {
         let mut config = ParserOptions::default();
         config.extensions.rmarkdown_inline_code = true;

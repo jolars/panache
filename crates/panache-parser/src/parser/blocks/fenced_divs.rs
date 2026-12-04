@@ -1,8 +1,10 @@
 //! Fenced div parsing utilities.
 
+use crate::parser::utils::{attributes::emit_div_info_node, helpers::strip_newline};
 use crate::parser::utils::{
     attributes::find_matching_open_brace_for_trailing_block, helpers::strip_leading_spaces,
 };
+use rowan::GreenNodeBuilder;
 
 /// Information about a detected div fence opening.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,7 +13,7 @@ pub(crate) struct DivFenceInfo {
     pub fence_count: usize,
     /// Indentation (in columns) of the opening fence, measured in the
     /// container-prefix-stripped frame. A closing fence more indented than
-    /// this is not a closer (pandoc rule); see `FencedDivCloseParser`.
+    /// this cannot close the div under Pandoc rules.
     pub open_indent_cols: usize,
 }
 
@@ -100,6 +102,88 @@ pub(crate) fn is_div_closing_fence(content: &str) -> bool {
     }
 
     trimmed[colon_count..].trim().is_empty()
+}
+
+pub(in crate::parser) fn emit_div_fence_open(
+    builder: &mut GreenNodeBuilder<'static>,
+    line_no_bq: &str,
+    div_fence: &DivFenceInfo,
+) {
+    use crate::syntax::SyntaxKind;
+    builder.start_node(SyntaxKind::DIV_FENCE_OPEN.into());
+
+    let trimmed = line_no_bq.trim_start();
+
+    let leading_ws_len = line_no_bq.len() - trimmed.len();
+    if leading_ws_len > 0 {
+        builder.token(SyntaxKind::WHITESPACE.into(), &line_no_bq[..leading_ws_len]);
+    }
+
+    let fence_str: String = ":".repeat(div_fence.fence_count);
+    builder.token(SyntaxKind::TEXT.into(), &fence_str);
+
+    let after_colons = &trimmed[div_fence.fence_count..];
+    let (content_before_newline, newline_str) = strip_newline(after_colons);
+
+    if !div_fence.attributes.is_empty() {
+        let content_after_space = content_before_newline.trim_start();
+        let leading_space_len = content_before_newline.len() - content_after_space.len();
+        if leading_space_len > 0 {
+            builder.token(
+                SyntaxKind::WHITESPACE.into(),
+                &content_before_newline[..leading_space_len],
+            );
+        }
+
+        emit_div_info_node(builder, &div_fence.attributes);
+
+        let after_attrs = &content_after_space[div_fence.attributes.len()..];
+
+        if !after_attrs.is_empty() {
+            let suffix_trimmed = after_attrs.trim_start();
+            let ws_len = after_attrs.len() - suffix_trimmed.len();
+            if ws_len > 0 {
+                builder.token(SyntaxKind::WHITESPACE.into(), &after_attrs[..ws_len]);
+            }
+            if !suffix_trimmed.is_empty() {
+                builder.token(SyntaxKind::TEXT.into(), suffix_trimmed);
+            }
+        }
+    }
+
+    if !newline_str.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline_str);
+    }
+
+    builder.finish_node(); // DIV_FENCE_OPEN
+}
+
+pub(in crate::parser) fn emit_div_fence_close_with_prefix(
+    builder: &mut GreenNodeBuilder<'static>,
+    line_no_bq: &str,
+    prefix: &str,
+) {
+    use crate::syntax::SyntaxKind;
+    builder.start_node(SyntaxKind::DIV_FENCE_CLOSE.into());
+    if !prefix.is_empty() {
+        builder.token(SyntaxKind::LINE_PREFIX.into(), prefix);
+    }
+
+    let trimmed = line_no_bq.trim_start();
+
+    let leading_ws_len = line_no_bq.len() - trimmed.len();
+    if leading_ws_len > 0 {
+        builder.token(SyntaxKind::WHITESPACE.into(), &line_no_bq[..leading_ws_len]);
+    }
+
+    let (content_without_newline, line_ending) = strip_newline(trimmed);
+    builder.token(SyntaxKind::TEXT.into(), content_without_newline);
+
+    if !line_ending.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), line_ending);
+    }
+
+    builder.finish_node();
 }
 
 #[cfg(test)]

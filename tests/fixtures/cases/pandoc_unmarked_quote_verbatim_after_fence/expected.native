@@ -1,0 +1,6 @@
+[ BlockQuote
+    [ CodeBlock ( "" , [] , [] ) "raw"
+    , RawBlock
+        (Format "tex") "\\begin{verbatim}\nx\n\\end{verbatim}"
+    ]
+]

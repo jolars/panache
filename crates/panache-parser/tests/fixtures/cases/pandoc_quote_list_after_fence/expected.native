@@ -1,0 +1,28 @@
+[ BlockQuote
+    [ CodeBlock ( "" , [ "text" ] , [] ) "sample"
+    , BulletList
+        [ [ Plain [ Str "Next" , Space , Str "step" ] ] ]
+    ]
+, BulletList
+    [ [ Plain
+          [ Str "Outside" , Space , Str "the" , Space , Str "quote" ]
+      ]
+    ]
+, BlockQuote
+    [ BlockQuote
+        [ CodeBlock ( "" , [ "text" ] , [] ) "nested"
+        , BulletList
+            [ [ Plain
+                  [ Str "In"
+                  , Space
+                  , Str "the"
+                  , Space
+                  , Str "nested"
+                  , Space
+                  , Str "quote"
+                  ]
+              ]
+            ]
+        ]
+    ]
+]

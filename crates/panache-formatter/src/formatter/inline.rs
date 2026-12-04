@@ -310,7 +310,13 @@ fn format_inline_node_with_options(
                 } else {
                     expand_tabs_code_span(node, config)
                 };
-            if collapse_block_chunk {
+            if collapse_block_chunk
+                || (config.dialect() == panache_parser::Dialect::Pandoc
+                    && content.contains('\n')
+                    && node
+                        .ancestors()
+                        .any(|ancestor| ancestor.kind() == SyntaxKind::FOOTNOTE_DEFINITION))
+            {
                 normalized_content = normalized_content.trim().to_string();
             }
 

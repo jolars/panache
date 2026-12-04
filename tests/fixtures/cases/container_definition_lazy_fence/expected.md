@@ -1,0 +1,6 @@
+Term
+
+:   definition
+    ```
+    x
+    ```

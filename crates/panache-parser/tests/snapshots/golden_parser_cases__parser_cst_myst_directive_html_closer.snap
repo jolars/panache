@@ -82,7 +82,7 @@ DOCUMENT@0..317
             TEXT@162..179 "  <div>body</div>"
             NEWLINE@179..180 "\n"
         MYST_DIRECTIVE_CLOSE@180..186
-          WHITESPACE@180..182 "  "
+          LINE_PREFIX@180..182 "  "
           MYST_DIRECTIVE_FENCE@182..185 "```"
           NEWLINE@185..186 "\n"
   BLANK_LINE@186..187

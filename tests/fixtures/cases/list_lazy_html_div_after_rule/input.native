@@ -1,0 +1,6 @@
+[ BulletList
+    [ [ HorizontalRule
+      , Div ( "" , [] , [] ) [ Para [ Str "Text" ] ]
+      ]
+    ]
+]

@@ -90,7 +90,9 @@ Code](configure.qmd#configure-linting-and-embedded-code) for setup and the
 [formatter presets](../reference/formatter-presets.qmd) for supported tools.
 
 In CommonMark and GFM, Panache preserves indentation inside HTML blocks,
-including a multiline tag's closing `>` on its own line.
+including a multiline tag's closing `>` on its own line. Tabs in a `<pre>`
+block's content stay intact when Panache reformats an enclosing list or
+blockquote.
 
 ### Ignore Directives
 
@@ -134,16 +136,18 @@ Output
     wrapping mode for your project.
     ```
 
-Panache preserves hard line breaks in every wrapping mode. It writes them as a
-backslash at the end of the line, which is easier to see than two trailing
-spaces.
+Panache preserves hard line breaks in every wrapping mode. In paragraphs, it
+writes them as a backslash at the end of the line, which is easier to see than
+two trailing spaces.
 
 ### Headings
 
-Panache writes headings with `#`, `##`, and so on (ATX headings). It removes
-decorative hashes at the end and adds blank lines around each heading. It also
-separates attributes with a single space. In Pandoc, Quarto, and R Markdown, it
-expands the `{-}` shorthand to the heading attribute `{.unnumbered}`.
+Panache writes headings with `#`, `##`, and so on (ATX headings). It keeps the
+underline (Setext syntax) for headings containing a hard line break, including
+headings inside list items. Panache removes decorative hashes at the end of ATX
+headings, adds blank lines around headings, and separates attributes with a
+single space. In Pandoc, Quarto, and R Markdown, it expands the `{-}` shorthand
+to the heading attribute `{.unnumbered}`.
 
 Input
 
@@ -212,7 +216,15 @@ Output
     ````
 
 Tabs become spaces by default. To keep tabs in code, set
-[`tab-stops = "preserve"`](../reference/configuration.qmd#tab-stops).
+[`tab-stops = "preserve"`](../reference/configuration.qmd#tab-stops). This keeps
+tabs in the code when Panache converts indented code in a blockquote or list
+item to a fence. It also keeps tabs in an unclosed fence when the enclosing list
+item moves, and in fenced code inside a quoted CommonMark list. When a tab spans
+both a container's indentation and the code, Panache writes the tab's remaining
+code columns as spaces.
+
+Panache keeps code indentation inside Quarto chunks when it formats their `#|`
+options or moves their enclosing list item.
 
 ### Lists
 
@@ -224,14 +236,26 @@ In CommonMark, you can put a list marker on a line of its own. Once that item
 contains a block of content, later blocks stay in the item if they have the
 indentation that item requires, even after a blank line.
 
+A bare GFM list marker can introduce an indented pipe table. Panache places the
+table header after the marker and aligns the remaining rows beneath it.
+
 In CommonMark and GitHub-Flavored Markdown (GFM), a nested ordered list can
 start at any number if it immediately follows a heading or horizontal rule. If
 it follows paragraph text, it must start at `1` or have a blank line before it.
 A nested list marker with no content stays part of the current paragraph.
 
+In Pandoc Markdown, enable `lists-without-preceding-blankline` to let a list
+start immediately after a paragraph. Inside a block quote, put a `>` marker on
+the list line to keep the list in the quote.
+
 CommonMark and GFM also allow an HTML block immediately after a list marker.
 When Panache adjusts the list's indentation, it keeps the raw HTML and its
 relative indentation.
+
+In Pandoc Markdown, a line can start a different list inside a block quote even
+when it omits the `>` marker. Panache keeps both lists in the quote when it adds
+the missing markers. If display math in an item is missing its closing
+delimiter, a following nested list marker can still start a list.
 
 Input
 
@@ -262,6 +286,10 @@ requires four spaces of indentation for each nesting level, enable the
 Each definition starts with `:` followed by three spaces. When a definition
 contains several blocks, Panache separates them with blank lines and indents
 continuation blocks by four spaces.
+
+In Pandoc Markdown, an outdented bullet or ordered list can follow a definition
+list on the next line. Panache keeps that boundary without adding a blank line
+that would make the last definition loose.
 
 Tables and HTML comments stay inside the definition they belong to, including in
 Hugo documents. Panache adjusts the indentation of HTML that continues a
@@ -332,6 +360,9 @@ When Pandoc reads a table, it uses these proportions only if a source row is
 longer than its configured width (72 columns by default). Panache keeps enough
 padding to stay above that threshold.
 
+A caption above a pipe table stays there when moving it would absorb a following
+link reference definition.
+
 Input
 
 :   ```markdown
@@ -383,7 +414,9 @@ Output
 #### Simple Tables
 
 Panache sizes columns to fit their contents and aligns cell text according to
-the header. It moves captions below the table and prefixes them with `:`.
+the header. It moves captions below the table and prefixes them with `:`. When a
+dash table starts a list item, its `Table:` caption stays on the marker line so
+the table border cannot turn that line into a horizontal rule.
 
 Input
 
@@ -656,7 +689,9 @@ Output
 
 Set `horizontal-rule-style = "compact"` to use `---` instead. Panache adds blank
 lines around rules to keep them distinct from heading underlines and metadata
-delimiters.
+delimiters. Inside quotes, the separating blank line retains its quote marker.
+In Pandoc-based documents, Panache uses asterisks when hyphens would change the
+surrounding list item or footnote.
 
 ### Blank Lines
 

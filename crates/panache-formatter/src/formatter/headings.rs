@@ -8,31 +8,72 @@ use super::smart::smart_token_text;
 use crate::config::Flavor;
 use crate::syntax::{AstNode, Heading, SyntaxKind, SyntaxNode, text_without_line_prefixes};
 
-/// Render a single heading line (`### content {attrs}`), formatting inline
-/// elements and normalizing attributes. Surrounding blank lines and the
-/// trailing newline are the caller's responsibility.
+/// Render a heading, keeping Setext syntax if its line breaks are significant.
+/// Surrounding blank lines and the trailing newline are the caller's
+/// responsibility.
 ///
 /// This is the single source of truth for heading content: both the
 /// document-body `HEADING` branch and the list-nested heading path call it, so
 /// inline content (code spans, links, emphasis) and attributes are reformatted
-/// identically regardless of where the heading appears. The `#` prefix means
-/// the rendered line can never collide with a thematic break.
+/// identically regardless of where the heading appears.
 pub(super) fn format_heading(node: &SyntaxNode, config: &FormatContext) -> String {
     let vitepress_heading =
         (config.flavor == Flavor::VitePress).then(|| Heading::cast(node.clone()).expect("heading"));
-    if let Some(heading) = &vitepress_heading
-        && node
-            .children()
-            .any(|child| child.kind() == SyntaxKind::SETEXT_HEADING_UNDERLINE)
-        && heading
-            .content()
+    if node
+        .children()
+        .any(|child| child.kind() == SyntaxKind::SETEXT_HEADING_UNDERLINE)
+        && (vitepress_heading
+            .as_ref()
+            .and_then(Heading::content)
             .is_some_and(|content| content.syntax().text().contains_char('\n'))
+            || node
+                .descendants_with_tokens()
+                .filter_map(NodeOrToken::into_token)
+                .any(|token| {
+                    token.kind() == SyntaxKind::HARD_LINE_BREAK && token.text().contains('\n')
+                }))
     {
-        // VitePress omits soft breaks from the anchor text and uses hard
-        // breaks in the rendered title. Preserve the original line structure.
-        return text_without_line_prefixes(node)
-            .trim_end_matches(['\r', '\n'])
-            .to_string();
+        // ATX syntax cannot hold a hard break within a heading. VitePress
+        // also omits soft breaks from the anchor text.
+        let text = text_without_line_prefixes(node);
+        let text = text.trim_end_matches(['\r', '\n']);
+        if let Some((content, underline)) = text.rsplit_once('\n') {
+            let content = if config.dialect() == panache_parser::Dialect::CommonMark
+                && node
+                    .descendants_with_tokens()
+                    .filter_map(NodeOrToken::into_token)
+                    .any(|token| crate::syntax::quote_tab_indent(&token).is_some())
+            {
+                // Rebuilding the quote prefix can move a source tab to a
+                // different column and turn the heading into indented code.
+                std::borrow::Cow::Owned(
+                    content
+                        .split('\n')
+                        .map(|line| {
+                            let trimmed = line.trim_start_matches([' ', '\t']);
+                            if line[..line.len() - trimmed.len()].contains('\t') {
+                                trimmed
+                            } else {
+                                line
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            } else {
+                std::borrow::Cow::Borrowed(content)
+            };
+            let content = if node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
+            {
+                content.trim_start_matches([' ', '\t'])
+            } else {
+                &content
+            };
+            return format!("{content}\n{}", underline.trim_start_matches([' ', '\t']));
+        }
+        return text.to_owned();
     }
     // These flavors derive anchors from each source space, so collapsing them can break links.
     let collapse_ws = !matches!(config.flavor, Flavor::Gfm | Flavor::Hugo | Flavor::Jupyter);
@@ -51,10 +92,13 @@ pub(super) fn format_heading(node: &SyntaxNode, config: &FormatContext) -> Strin
                 level = if t.trim().starts_with('=') { 1 } else { 2 };
             }
             SyntaxKind::HEADING_CONTENT => {
+                let mut after_break = false;
                 for element in child.children_with_tokens() {
                     match element {
+                        NodeOrToken::Token(t) if t.kind() == SyntaxKind::LINE_PREFIX => {}
                         NodeOrToken::Token(t) => {
                             if t.kind() == SyntaxKind::NEWLINE {
+                                after_break = true;
                                 if !content.ends_with(' ') {
                                     content.push(' ');
                                 }
@@ -65,10 +109,16 @@ pub(super) fn format_heading(node: &SyntaxNode, config: &FormatContext) -> Strin
                                 } else {
                                     text
                                 };
-                                content.push_str(&text);
+                                if after_break && collapse_ws {
+                                    content.push_str(text.trim_start_matches([' ', '\t']));
+                                } else {
+                                    content.push_str(&text);
+                                }
+                                after_break = false;
                             }
                         }
                         NodeOrToken::Node(n) => {
+                            after_break = false;
                             content.push_str(&format_inline_node_with_spacing(
                                 &n,
                                 config,

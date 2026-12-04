@@ -1,0 +1,8 @@
+[ BulletList [ [ BlockQuote [] ] ]
+, Para
+    [ Str "See"
+    , Space
+    , Str "note."
+    , Note [ Para [ Str "Note." ] ]
+    ]
+]

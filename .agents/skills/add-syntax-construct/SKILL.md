@@ -68,30 +68,11 @@ If the flag adds a config key, regenerate the schema:
 
 ## Step 4a — Block-level constructs
 
-Add a module under `crates/panache-parser/src/parser/blocks/` exporting
-`try_parse_*()` / `emit_*()`. Implement `BlockParser` in
-`crates/panache-parser/src/parser/block_dispatcher.rs` and insert it into the
-`BlockParserRegistry::new()` vector.
-
-**Registry order is precedence.** The vector is deliberately aligned with
-pandoc's reader order, documented in a doc comment on the registry citing
-`pandoc/src/Text/Pandoc/Readers/Markdown.hs:487-515`. Placing a parser in the
-wrong slot is the single most common cause of subtly wrong output. Existing
-load-bearing constraints, each with a comment at its entry:
-
-- fenced code must precede YAML metadata
-- MyST directives must precede fenced code (brace-tagged opener wins)
-- close-parsers precede their open-parsers (fenced divs, MyST directives)
-- headings must precede horizontal rules
-- admonitions must precede indented code (4-space body would be eaten)
-- indented code must follow fenced code
-
-Justify your position in a comment next to the entry, as the existing ones do.
-
-`detect_prepared()` may return a payload (`Box<dyn Any>`) that
-`parse_prepared()` consumes, so emission never re-parses. Use it instead of
-scanning the line twice — re-scanning in emission is the quiet path back to
-two-pass parsing.
+Put block recognizers and emitters under `crates/panache-parser/src/parser/blocks/`.
+Add document-level decisions to `parser/core.rs` and container decisions to
+`parser/core/containers.rs`. Place each decision according to the dialect's
+precedence. Pass recognized ranges and markers to emission so it can preserve
+source bytes without repeating block recognition.
 
 ## Step 4b — Inline-level constructs
 

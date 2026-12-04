@@ -1,0 +1,42 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..74
+  BLOCK_QUOTE@0..17
+    BLOCK_QUOTE_MARKER@0..1 ">"
+    WHITESPACE@1..2 " "
+    BLOCK_QUOTE@2..17
+      BLOCK_QUOTE_MARKER@2..3 ">"
+      WHITESPACE@3..4 "\t"
+      TEX_BLOCK@4..17
+        TEXT@4..16 "\\emph{value}"
+        NEWLINE@16..17 "\n"
+  BLANK_LINE@17..18
+    BLANK_LINE@17..18 "\n"
+  PARAGRAPH@18..24
+    TEXT@18..23 "Text."
+    NEWLINE@23..24 "\n"
+  BLANK_LINE@24..25
+    BLANK_LINE@24..25 "\n"
+  BLOCK_QUOTE@25..74
+    BLOCK_QUOTE_MARKER@25..26 ">"
+    WHITESPACE@26..27 " "
+    BLOCK_QUOTE@27..74
+      BLOCK_QUOTE_MARKER@27..28 ">"
+      WHITESPACE@28..29 "\t"
+      TEX_BLOCK@29..74
+        TEXT@29..45 "\\begin{verbatim}"
+        NEWLINE@45..46 "\n"
+        LINE_PREFIX@46..47 ">"
+        LINE_PREFIX@47..48 " "
+        LINE_PREFIX@48..49 ">"
+        LINE_PREFIX@49..50 "\t"
+        TEXT@50..54 "body"
+        NEWLINE@54..55 "\n"
+        LINE_PREFIX@55..56 ">"
+        LINE_PREFIX@56..57 " "
+        LINE_PREFIX@57..58 ">"
+        LINE_PREFIX@58..59 "\t"
+        TEXT@59..73 "\\end{verbatim}"
+        NEWLINE@73..74 "\n"

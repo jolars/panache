@@ -119,6 +119,25 @@ fn insertion_at_blank_line_after_unterminated_fence() {
 }
 
 #[test]
+fn lazy_quote_line_changes_list_type() {
+    let before = "Earlier.\n\n> - > - First\n- Next\n\nLater.\n";
+    let marker = before.find("- Next").unwrap();
+    check_incremental_strategy(before, (marker, marker + 1), "2.", "suffix_window");
+}
+
+#[test]
+fn removing_display_math_closer_exposes_a_nested_list() {
+    let before = "Earlier.\n\n> - $$\n>   - Nested\n>   $$\n- Sibling\n\nLater.\n";
+    let closer = before.find(">   $$").unwrap();
+    check_incremental_strategy(
+        before,
+        (closer, closer + ">   $$\n".len()),
+        "",
+        "suffix_window",
+    );
+}
+
+#[test]
 fn definition_marker_suffix_after_a_retained_paragraph() {
     check_incremental("see [x] and [foo] here\n\nmore prose\n", (24, 35), ":");
 }

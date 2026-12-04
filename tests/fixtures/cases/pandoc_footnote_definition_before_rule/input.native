@@ -1,0 +1,9 @@
+[ BlockQuote []
+, Para
+    [ Note
+        [ DefinitionList
+            [ ( [ Str "a" ] , [ [ Para [ Str "definition" ] ] ] ) ]
+        , HorizontalRule
+        ]
+    ]
+]

@@ -1,0 +1,3 @@
+- > - \newcommand{\foo}{
+  >   Literal text
+  >   }

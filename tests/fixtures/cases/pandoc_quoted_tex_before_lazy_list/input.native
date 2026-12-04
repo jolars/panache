@@ -1,0 +1,6 @@
+[ BlockQuote
+    [ RawBlock (Format "tex") "\\newpage"
+    , BulletList
+        [ [ Plain [ Str "One" ] ] , [ Plain [ Str "Two" ] ] ]
+    ]
+]

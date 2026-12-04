@@ -9,14 +9,12 @@ pub mod attributes; // Public for use in inline parser and formatter
 pub mod chunk_options; // Public for hashpipe formatter
 #[path = "utils/container_stack.rs"]
 pub mod container_stack;
-#[path = "utils/continuation.rs"]
-pub mod continuation;
+#[path = "utils/graft.rs"]
+pub(crate) mod graft;
 #[path = "utils/helpers.rs"]
 pub mod helpers;
 #[path = "utils/inline_emission.rs"]
 pub mod inline_emission;
-#[path = "utils/list_item_buffer.rs"]
-pub mod list_item_buffer;
 #[path = "utils/marker_utils.rs"]
 pub mod marker_utils;
 #[path = "utils/raw_html.rs"]

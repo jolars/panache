@@ -93,11 +93,11 @@ DOCUMENT@0..201
         NEWLINE@186..187 "\n"
       BLOCK_QUOTE_MARKER@187..188 ">"
       WHITESPACE@188..189 " "
-      PARAGRAPH@189..197
+      PARAGRAPH@189..195
         TEXT@189..194 "Text."
         NEWLINE@194..195 "\n"
-        LINE_PREFIX@195..196 ">"
-        LINE_PREFIX@196..197 " "
+      BLOCK_QUOTE_MARKER@195..196 ">"
+      WHITESPACE@196..197 " "
       DIV_FENCE_CLOSE@197..201
         TEXT@197..200 ":::"
         NEWLINE@200..201 "\n"

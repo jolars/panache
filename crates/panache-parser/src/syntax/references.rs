@@ -2,7 +2,7 @@
 
 use super::ast::support;
 use super::links::Link;
-use super::{AstNode, PanacheLanguage, SyntaxKind, SyntaxNode};
+use super::{AstNode, PanacheLanguage, SyntaxKind, SyntaxNode, text_without_line_prefixes};
 
 fn strip_title_delimiters(raw: &str) -> String {
     let bytes = raw.as_bytes();
@@ -78,7 +78,7 @@ impl ReferenceDefinition {
             .0
             .children()
             .find(|n| n.kind() == SyntaxKind::REFERENCE_TITLE)?;
-        Some(strip_title_delimiters(&node.text().to_string()))
+        Some(strip_title_delimiters(&text_without_line_prefixes(&node)))
     }
 
     /// Raw destination text, including any `<…>` angle brackets (but no

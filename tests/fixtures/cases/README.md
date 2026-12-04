@@ -10,3 +10,7 @@ This corpus may share case names with parser corpus, but it is managed
 independently from `crates/panache-parser/tests/fixtures/cases/`.
 
 Do not assume automatic syncing between the two corpora.
+
+A case can include `input.native` and `expected.native` to assert the Pandoc
+AST of the source and formatted Markdown. Generate them with Pandoc 3.12
+using `-f markdown -t native`.

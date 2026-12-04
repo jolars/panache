@@ -111,7 +111,10 @@ pub enum SyntaxKind {
     MATH_COMMENT,        // % to end of line (TeX comment)
     MATH_WORD,           // Badness-equivalent run of ordinary math characters
     MATH_SPACE,          // run of spaces/tabs
-    MATH_NEWLINE,        // newline within math content
+    MATH_TAB_ONE_COLUMN, // One source tab with one payload column remaining
+    MATH_TAB_TWO_COLUMNS,
+    MATH_TAB_THREE_COLUMNS,
+    MATH_NEWLINE, // newline within math content
     MATH_EQUATION_LABEL,
 
     INLINE_FOOTNOTE_START, // ^[
@@ -295,9 +298,14 @@ pub enum SyntaxKind {
     CHUNK_LABEL,            // Special case: unlabeled first option in {r mylabel}
     HASHPIPE_YAML_PREAMBLE, // Hashpipe YAML option preamble region inside CODE_CONTENT
     HASHPIPE_YAML_CONTENT,  // Content lines belonging to hashpipe YAML preamble
+    HASHPIPE_CODE_INDENT,   // Code whitespace before a hashpipe comment marker
     HASHPIPE_PREFIX,        // Hashpipe option marker prefix (e.g., #|, //|, --|)
 
     CODE_CONTENT,
+    CODE_FENCE_INDENT, // Body whitespace removed by the opening fence's indentation
+    CODE_TAB_ONE_COLUMN, // One source tab with one payload column remaining
+    CODE_TAB_TWO_COLUMNS,
+    CODE_TAB_THREE_COLUMNS,
 
     DIV_FENCE_OPEN,
     DIV_FENCE_CLOSE,
@@ -351,6 +359,29 @@ pub enum SyntaxKind {
     VITEPRESS_TOC,
     VITEPRESS_TOC_MARKER,
     VITEPRESS_TOC_SUFFIX,
+}
+
+impl SyntaxKind {
+    pub(crate) fn is_math_tab(self) -> bool {
+        matches!(
+            self,
+            Self::MATH_TAB_ONE_COLUMN | Self::MATH_TAB_TWO_COLUMNS | Self::MATH_TAB_THREE_COLUMNS
+        )
+    }
+
+    /// Host trivia that YAML consumers skip when decoding a multiline value.
+    pub fn is_yaml_line_prefix(self) -> bool {
+        matches!(
+            self,
+            Self::YAML_LINE_PREFIX
+                | Self::LINE_PREFIX
+                | Self::CODE_FENCE_INDENT
+                | Self::HASHPIPE_CODE_INDENT
+                | Self::CODE_TAB_ONE_COLUMN
+                | Self::CODE_TAB_TWO_COLUMNS
+                | Self::CODE_TAB_THREE_COLUMNS
+        )
+    }
 }
 
 impl From<SyntaxKind> for rowan::SyntaxKind {

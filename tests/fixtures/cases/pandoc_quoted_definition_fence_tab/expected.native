@@ -1,0 +1,8 @@
+[ BlockQuote
+    [ DefinitionList
+        [ ( [ Str "Term" ]
+          , [ [ CodeBlock ( "" , [ "text" ] , [] ) "  payload" ] ]
+          )
+        ]
+    ]
+]

@@ -1,0 +1,15 @@
+[ BulletList
+    [ [ Div
+          ( "" , [ "outer" ] , [] )
+          [ LineBlock
+              [ [ Str "Some" , Space , Str "verse" ]
+              , [ Str "more" , Space , Str "verse" ]
+              ]
+          , Header
+              2
+              ( "section-title" , [] , [] )
+              [ Str "Section" , Space , Str "title" ]
+          ]
+      ]
+    ]
+]

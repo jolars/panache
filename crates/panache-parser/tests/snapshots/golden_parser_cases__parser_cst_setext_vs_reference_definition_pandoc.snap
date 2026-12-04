@@ -5,7 +5,7 @@ expression: cst_output
 DOCUMENT@0..22
   HEADING@0..16
     HEADING_CONTENT@0..11
-      LINK@0..5
+      UNRESOLVED_REFERENCE@0..5
         LINK_START@0..1
           LINK_START@0..1 "["
         LINK_TEXT@1..4
@@ -17,7 +17,7 @@ DOCUMENT@0..22
       SETEXT_HEADING_UNDERLINE@12..15 "==="
     NEWLINE@15..16 "\n"
   PARAGRAPH@16..22
-    LINK@16..21
+    UNRESOLVED_REFERENCE@16..21
       LINK_START@16..17
         LINK_START@16..17 "["
       LINK_TEXT@17..20

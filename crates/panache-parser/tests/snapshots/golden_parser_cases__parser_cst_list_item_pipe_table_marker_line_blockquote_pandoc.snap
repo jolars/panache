@@ -141,8 +141,7 @@ DOCUMENT@0..113
                   TEXT@99..100 "b"
                 NEWLINE@100..101 "\n"
               TABLE_SEPARATOR@101..113
-                LINE_PREFIX@101..102 " "
-                LINE_PREFIX@102..103 " "
+                LINE_PREFIX@101..103 "  "
                 LINE_PREFIX@103..104 ">"
                 LINE_PREFIX@104..105 " "
                 LINE_PREFIX@105..107 "  "

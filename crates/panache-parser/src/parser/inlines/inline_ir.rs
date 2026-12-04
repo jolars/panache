@@ -40,7 +40,7 @@
 //! three byte-keyed plans built by [`build_full_plans`]: an
 //! [`EmphasisPlan`] for delim-run dispositions, a [`BracketPlan`] for
 //! resolved link/image bracket pairs, and a [`ConstructPlan`] for
-//! standalone Pandoc constructs (inline footnotes, native spans, footnote
+//! standalone constructs (code spans, inline footnotes, native spans, footnote
 //! references, citations, bracketed spans). Matched delim runs become
 //! `EMPHASIS` / `STRONG` nodes; matched bracket pairs become `LINK` /
 //! `IMAGE` nodes via the dispatcher's `try_parse_*` recognizers (called
@@ -51,6 +51,7 @@ use crate::options::ParserOptions;
 use crate::parser::inlines::hard_breaks;
 use crate::parser::inlines::refdef_map::{RefdefMap, normalize_label};
 use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmphasisKind {
@@ -102,7 +103,7 @@ impl EmphasisPlan {
 
 use super::bracketed_spans::try_parse_bracketed_span;
 use super::citations::{try_parse_bare_citation, try_parse_bracketed_citation};
-use super::code_spans::try_parse_code_span;
+use super::code_spans::CodeSpanMatch;
 use super::escapes::{EscapeType, try_parse_escape};
 use super::inline_footnotes::{try_parse_footnote_reference, try_parse_inline_footnote};
 use super::inline_html::try_parse_inline_html;
@@ -131,12 +132,9 @@ pub enum IrEvent {
     Text { start: usize, end: usize },
 
     /// An opaque higher-precedence construct (escape, code span, autolink,
-    /// raw HTML). The emission pass re-parses these from the source byte
-    /// range using the existing per-construct emitters; we don't store a
-    /// pre-built `GreenNode` because `rowan::GreenNodeBuilder` doesn't
-    /// support inserting subtrees directly. The byte range is what makes
-    /// emission well-defined — the construct kind is recovered by the
-    /// emitter dispatching on the leading byte.
+    /// raw HTML). The emission pass uses the source byte range and the
+    /// per-construct emitters. The scan also records code span matches in
+    /// the construct plan so emission can slice their payload and attributes.
     Construct {
         start: usize,
         end: usize,
@@ -353,7 +351,7 @@ pub enum LinkKind {
 pub fn build_ir(text: &str, start: usize, end: usize, config: &ParserOptions) -> Vec<IrEvent> {
     let mut events = Vec::new();
     let hugo = build_hugo_index(text, start, end, config);
-    build_ir_into(text, start, end, config, &mut events, &hugo, true);
+    build_ir_into(text, start..end, config, &mut events, &hugo, true, None);
     events
 }
 
@@ -373,14 +371,14 @@ fn build_hugo_index(
 /// Like [`build_ir`] but writes into a caller-provided `Vec<IrEvent>`,
 /// clearing it first. Used by [`build_full_plans`] to amortise the
 /// per-call allocation through a thread-local scratch pool.
-pub(super) fn build_ir_into(
+fn build_ir_into(
     text: &str,
-    start: usize,
-    end: usize,
+    Range { start, end }: Range<usize>,
     config: &ParserOptions,
     events: &mut Vec<IrEvent>,
     hugo: &super::hugo::HugoIndex,
     include_citation_suffixes: bool,
+    mut code_spans: Option<&mut Vec<(usize, CodeSpanMatch)>>,
 ) {
     events.clear();
     let bytes = text.as_bytes();
@@ -499,16 +497,19 @@ pub(super) fn build_ir_into(
         }
 
         if b == b'`'
-            && let Some((len, _, _, _)) = try_parse_code_span(&text[pos..])
-            && pos + len <= end
+            && let Some(span) = CodeSpanMatch::recognize(&text[pos..])
+            && pos + span.len <= end
         {
             flush_text!();
             events.push(IrEvent::Construct {
                 start: pos,
-                end: pos + len,
+                end: pos + span.len,
                 kind: ConstructKind::CodeSpan,
             });
-            pos += len;
+            if let Some(code_spans) = code_spans.as_deref_mut() {
+                code_spans.push((pos, span));
+            }
+            pos += span.len;
             text_run_start = pos;
             continue;
         }
@@ -2210,10 +2211,8 @@ pub enum ConstructDispo {
     WikiLink { end: usize },
 }
 
-/// A byte-keyed view of the IR's standalone Pandoc constructs that the
-/// emission walk consumes directly: inline footnotes, native spans,
-/// footnote references, bracketed citations, bare citations, and
-/// bracketed spans. Recognition is authoritative in `build_ir` under
+/// A byte-keyed view of the IR's standalone constructs used by emission.
+/// For the Pandoc-only constructs, recognition is authoritative in `build_ir` under
 /// `Dialect::Pandoc`; the dispatcher's legacy branches for these
 /// constructs (`^[`, `<span>`, `[^id]`, `[@cite]`, `@cite` / `-@cite`,
 /// `[text]{attrs}`) are gated to `Dialect::CommonMark` only and only
@@ -2221,6 +2220,8 @@ pub enum ConstructDispo {
 #[derive(Debug, Default, Clone)]
 pub struct ConstructPlan {
     by_pos: BTreeMap<usize, ConstructDispo>,
+    // The scan records these in source order. Only backtick dispatch needs them.
+    code_spans: Vec<(usize, CodeSpanMatch)>,
 }
 
 impl ConstructPlan {
@@ -2228,14 +2229,20 @@ impl ConstructPlan {
         self.by_pos.get(&pos)
     }
 
+    pub(super) fn code_span_at(&self, pos: usize) -> Option<CodeSpanMatch> {
+        let index = self
+            .code_spans
+            .binary_search_by_key(&pos, |&(start, _)| start)
+            .ok()?;
+        Some(self.code_spans[index].1)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.by_pos.is_empty()
     }
 }
 
-/// Build a [`ConstructPlan`] from the resolved IR. Each
-/// `Construct { kind: InlineFootnote | NativeSpan, .. }` becomes one
-/// entry keyed at its start byte.
+/// Build a [`ConstructPlan`] from the resolved IR, keyed by source start byte.
 pub fn build_construct_plan(events: &[IrEvent]) -> ConstructPlan {
     let mut by_pos: BTreeMap<usize, ConstructDispo> = BTreeMap::new();
     for ev in events {
@@ -2269,7 +2276,10 @@ pub fn build_construct_plan(events: &[IrEvent]) -> ConstructPlan {
             }
         }
     }
-    ConstructPlan { by_pos }
+    ConstructPlan {
+        by_pos,
+        code_spans: Vec::new(),
+    }
 }
 
 /// Pandoc `notAfterString`, delimiter-adjacent case: demote a bare
@@ -2460,14 +2470,15 @@ fn build_full_plans_impl(
     bundle.excluded.clear();
 
     let hugo = build_hugo_index(text, start, end, config);
+    let mut code_spans = Vec::new();
     build_ir_into(
         text,
-        start,
-        end,
+        start..end,
         config,
         &mut bundle.events,
         &hugo,
         include_citation_suffixes,
+        Some(&mut code_spans),
     );
     process_brackets(
         &mut bundle.events,
@@ -2558,7 +2569,10 @@ fn build_full_plans_impl(
     InlinePlans {
         emphasis: build_emphasis_plan(&bundle.events),
         brackets: build_bracket_plan(&bundle.events),
-        constructs: build_construct_plan(&bundle.events),
+        constructs: ConstructPlan {
+            code_spans,
+            ..build_construct_plan(&bundle.events)
+        },
         hugo,
     }
 }
@@ -2809,7 +2823,8 @@ mod tests {
     #[test]
     fn scan_handles_code_span_opacity() {
         let opts = cm_opts();
-        let ir = build_ir("a `*x*` b", 0, 9, &opts);
+        let text = "a ``*x* `y` ``{.example} b";
+        let ir = build_ir(text, 0, text.len(), &opts);
         let has_delim_run = ir.iter().any(|e| matches!(e, IrEvent::DelimRun { .. }));
         assert!(
             !has_delim_run,
@@ -2822,6 +2837,11 @@ mod tests {
                 ..
             }
         )));
+        let plans = build_full_plans(text, 0, text.len(), &opts);
+        let span = plans.constructs.code_span_at(2).unwrap();
+        assert_eq!(span.delimiter_len, 2);
+        assert_eq!(span.content(&text[2..]), "*x* `y` ");
+        assert_eq!(span.attributes(&text[2..]), Some("{.example}"));
     }
 
     #[test]

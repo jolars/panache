@@ -1,0 +1,5 @@
+Term
+
+:   definition
+- first
+- second

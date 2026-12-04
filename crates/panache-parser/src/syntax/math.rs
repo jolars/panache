@@ -15,9 +15,16 @@ use super::{AstNode, PanacheLanguage, SyntaxElement, SyntaxKind, SyntaxNode, Syn
 pub fn math_content_text(math: &SyntaxNode) -> String {
     math.descendants_with_tokens()
         .filter_map(|el| el.into_token())
-        .filter(|tok| is_math_content_token(tok.kind()))
-        .map(|tok| tok.text().to_string())
-        .collect()
+        .fold(String::new(), |mut content, token| {
+            match token.kind() {
+                SyntaxKind::MATH_TAB_ONE_COLUMN => content.push(' '),
+                SyntaxKind::MATH_TAB_TWO_COLUMNS => content.push_str("  "),
+                SyntaxKind::MATH_TAB_THREE_COLUMNS => content.push_str("   "),
+                kind if is_math_content_token(kind) => content.push_str(token.text()),
+                _ => {}
+            }
+            content
+        })
 }
 
 fn is_math_content_token(kind: SyntaxKind) -> bool {
@@ -205,15 +212,16 @@ impl MathScripted {
     /// The atom to which the scripts attach.
     pub fn base(&self) -> Option<SyntaxElement> {
         self.0.children_with_tokens().find(|element| {
-            !matches!(
-                element.kind(),
-                SyntaxKind::MATH_SUBSCRIPT
-                    | SyntaxKind::MATH_SUPERSCRIPT
-                    | SyntaxKind::MATH_SPACE
-                    | SyntaxKind::MATH_NEWLINE
-                    | SyntaxKind::LINE_PREFIX
-                    | SyntaxKind::NEWLINE
-            )
+            !element.kind().is_math_tab()
+                && !matches!(
+                    element.kind(),
+                    SyntaxKind::MATH_SUBSCRIPT
+                        | SyntaxKind::MATH_SUPERSCRIPT
+                        | SyntaxKind::MATH_SPACE
+                        | SyntaxKind::MATH_NEWLINE
+                        | SyntaxKind::LINE_PREFIX
+                        | SyntaxKind::NEWLINE
+                )
         })
     }
 
@@ -1079,6 +1087,7 @@ fn delimiter_after(node: &SyntaxNode, command: &str) -> Option<SyntaxToken> {
             }
             rowan::NodeOrToken::Token(token)
                 if after_command
+                    && !token.kind().is_math_tab()
                     && !matches!(
                         token.kind(),
                         SyntaxKind::MATH_SPACE
@@ -1097,15 +1106,16 @@ fn delimiter_after(node: &SyntaxNode, command: &str) -> Option<SyntaxToken> {
 
 fn script_argument(node: &SyntaxNode) -> Option<SyntaxElement> {
     node.children_with_tokens().find(|element| {
-        !matches!(
-            element.kind(),
-            SyntaxKind::MATH_CARET
-                | SyntaxKind::MATH_UNDERSCORE
-                | SyntaxKind::MATH_SPACE
-                | SyntaxKind::MATH_NEWLINE
-                | SyntaxKind::LINE_PREFIX
-                | SyntaxKind::NEWLINE
-        )
+        !element.kind().is_math_tab()
+            && !matches!(
+                element.kind(),
+                SyntaxKind::MATH_CARET
+                    | SyntaxKind::MATH_UNDERSCORE
+                    | SyntaxKind::MATH_SPACE
+                    | SyntaxKind::MATH_NEWLINE
+                    | SyntaxKind::LINE_PREFIX
+                    | SyntaxKind::NEWLINE
+            )
     })
 }
 

@@ -1,19 +1,22 @@
 //! Fenced code block parsing utilities.
 
 use crate::parser::diagnostics::{Diagnostics, SyntaxError, SyntaxErrorSource};
+use crate::parser::math::{MathParseOptions, parse_math_content};
 use crate::parser::utils::attributes::emit_code_info_attrs;
 use crate::parser::utils::chunk_options::hashpipe_comment_prefix;
-use crate::syntax::SyntaxKind;
+use crate::syntax::{SyntaxKind, SyntaxNode};
 use rowan::{GreenNodeBuilder, TextRange};
 
 use super::blockquotes::{count_blockquote_markers, strip_n_blockquote_markers};
 use super::container_prefix::{
-    StrippedLines, advance_emitted_marker_columns, content_line_prefix_tail,
+    ContainerPrefixState, ContentPrefix, StrippedLines, advance_emitted_marker_columns,
+    emit_container_prefix_tokens, emit_grafted_prefix, emit_grafted_token, project_fence_prefix,
 };
 use super::myst_directives::DirectiveCloser;
-use crate::options::{Dialect, Flavor};
+use crate::options::{Dialect, Flavor, ParserOptions};
 use crate::parser::utils::container_stack::{byte_index_at_column, leading_indent};
-use crate::parser::utils::tree_copy::copy_green_children;
+use crate::parser::utils::graft::graft_node;
+use crate::parser::utils::tree_copy::copy_green_node;
 use crate::parser::yaml::{
     YamlValidationContext, locate_yaml_diagnostic_ctx, parse_stream_with_prefix,
 };
@@ -434,7 +437,7 @@ impl InfoString {
 }
 
 /// Information about a detected code fence opening.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FenceInfo {
     pub fence_char: char,
     pub fence_count: usize,
@@ -506,11 +509,22 @@ fn prepare_fence_open_line<'a>(
     window: &StrippedLines<'a, '_>,
     first_line_override: Option<&'a str>,
 ) -> &'a str {
+    if let Some((tail, _)) = window.dispatch_override() {
+        let trimmed = strip_leading_spaces(tail);
+        let tail = window.emit_or_dispatch_tail(builder, window.pos());
+        let indent = &tail[..tail.len() - trimmed.len()];
+        if !indent.is_empty() {
+            builder.token(SyntaxKind::WHITESPACE.into(), indent);
+        }
+        return trimmed;
+    }
     let source_line = window.raw_at(0);
     let prefix = window.prefix();
     let bq_depth = prefix.bq_depth();
     if let Some(first_line) = first_line_override {
-        if bq_depth > 0 && source_line != first_line {
+        let quote_prefix_emitted =
+            prefix.list_marker_consumed_on_line_0 && !prefix.lazy_blockquote_gobble;
+        if !quote_prefix_emitted && bq_depth > 0 && source_line != first_line {
             let stripped = strip_n_blockquote_markers(source_line, bq_depth);
             let prefix_len = source_line.len().saturating_sub(stripped.len());
             if prefix_len > 0 {
@@ -604,28 +618,11 @@ fn prepare_fence_open_line<'a>(
     first_trimmed
 }
 
-pub(crate) fn compute_hashpipe_preamble_line_count(
-    content_lines: &[&str],
+fn compute_hashpipe_preamble_line_count<'a>(
     prefix: &str,
-    bq_depth: usize,
-    list_content_col: usize,
-    bq_outer: bool,
-    content_indent: usize,
-    lazy_gobble: bool,
+    line: impl Fn(usize) -> Option<&'a str>,
 ) -> usize {
-    let preview = |idx: usize| -> Option<&str> {
-        let line = content_lines.get(idx)?;
-        let after_indent = content_line_prefix_tail(
-            line,
-            bq_depth,
-            list_content_col,
-            bq_outer,
-            content_indent,
-            lazy_gobble,
-        );
-        Some(strip_newline(after_indent).0)
-    };
-
+    let preview = |idx| line(idx).map(|line| strip_newline(line).0);
     let mut line_idx = 0usize;
     while let Some(preview_without_newline) = preview(line_idx) {
         if is_hashpipe_option_line(preview_without_newline, prefix)
@@ -645,29 +642,6 @@ pub(crate) fn compute_hashpipe_preamble_line_count(
     }
 
     line_idx
-}
-
-fn hashpipe_composite_marker<'a>(
-    first_line: &'a str,
-    prefix: &str,
-    bq_depth: usize,
-    list_content_col: usize,
-    bq_outer: bool,
-    content_indent: usize,
-    lazy_gobble: bool,
-) -> &'a str {
-    let after_container = content_line_prefix_tail(
-        first_line,
-        bq_depth,
-        list_content_col,
-        bq_outer,
-        content_indent,
-        lazy_gobble,
-    );
-    let container_len = first_line.len() - after_container.len();
-    let ws_before = after_container.len() - trim_start_spaces_tabs(after_container).len();
-    let marker_len = (container_len + ws_before + prefix.len()).min(first_line.len());
-    &first_line[..marker_len]
 }
 
 fn is_hashpipe_option_line(line_without_newline: &str, prefix: &str) -> bool {
@@ -705,6 +679,40 @@ fn is_hashpipe_blank_line(line_without_newline: &str, prefix: &str) -> bool {
         return false;
     };
     trim_start_spaces_tabs(after_prefix).is_empty()
+}
+
+/// A tab after a quote marker supplies optional padding and may also
+/// contribute to a fence's indentation.
+pub(crate) fn commonmark_quote_fence_padding<'a>(
+    raw: &str,
+    tail: &'a str,
+    fence_line: bool,
+) -> &'a str {
+    if !tail.starts_with('\t') {
+        return tail;
+    }
+    let prefix = &raw[..raw.len() - tail.len()];
+    if prefix.ends_with('>')
+        || fence_line
+            && prefix
+                .strip_suffix(" ")
+                .is_some_and(|prefix| prefix.ends_with('>'))
+    {
+        let indent = if fence_line { tail } else { "\t" };
+        let (columns, _) = super::vitepress_containers::frame_indent(indent, prefix);
+        if columns <= if fence_line { 3 } else { 0 } {
+            return &tail[1..];
+        }
+    }
+    tail
+}
+
+pub(crate) fn pandoc_quote_tab_padding<'a>(raw: &str, tail: &'a str) -> Option<&'a str> {
+    let prefix = &raw[..raw.len() - tail.len()];
+    (tail.starts_with('\t')
+        && prefix.ends_with('>')
+        && super::vitepress_containers::frame_indent(tail, prefix).0 < 4)
+        .then(|| &tail[1..])
 }
 
 /// Check if a line is a valid closing fence for the given fence info.
@@ -1011,9 +1019,14 @@ fn emit_code_info_node(
 
     match &info.block_type {
         CodeBlockType::DisplayShortcut { language } => {
+            let trimmed = info_string.trim_start();
+            let leading = &info_string[..info_string.len() - trimmed.len()];
+            if !leading.is_empty() {
+                builder.token(SyntaxKind::WHITESPACE.into(), leading);
+            }
             builder.token(SyntaxKind::CODE_LANGUAGE.into(), language);
 
-            let after_lang = &info_string[language.len()..];
+            let after_lang = &trimmed[language.len()..];
             if !after_lang.is_empty()
                 && !emit_code_info_attrs(builder, after_lang, /* carve */ false)
             {
@@ -1021,13 +1034,23 @@ fn emit_code_info_node(
             }
         }
         CodeBlockType::Executable { language } => {
-            builder.token(SyntaxKind::TEXT.into(), "{");
-            builder.token(SyntaxKind::CODE_LANGUAGE.into(), language);
-
-            let start_offset = 1 + language.len(); // Skip "{r"
-            if start_offset < info_string.len() {
-                let rest = &info_string[start_offset..];
+            let trimmed = info_string.trim_start();
+            let leading = &info_string[..info_string.len() - trimmed.len()];
+            if !leading.is_empty() {
+                builder.token(SyntaxKind::WHITESPACE.into(), leading);
+            }
+            let body = &trimmed[1..];
+            let content = body.trim_start();
+            if let Some(rest) = content.strip_prefix(language) {
+                builder.token(SyntaxKind::TEXT.into(), "{");
+                let leading = &body[..body.len() - content.len()];
+                if !leading.is_empty() {
+                    builder.token(SyntaxKind::WHITESPACE.into(), leading);
+                }
+                builder.token(SyntaxKind::CODE_LANGUAGE.into(), language);
                 emit_chunk_options(builder, rest);
+            } else {
+                builder.token(SyntaxKind::TEXT.into(), trimmed);
             }
         }
         CodeBlockType::DisplayExplicit { .. } => {
@@ -1043,36 +1066,161 @@ fn emit_code_info_node(
     builder.finish_node(); // CodeInfo
 }
 
-/// Parse a fenced code block, consuming lines from the parser.
-/// Parse a fenced code block, consuming lines from the parser.
-/// Returns the new position after the code block.
-///
-/// All container geometry (blockquote depth, list-item indent,
-/// footnote/definition base indent, and the bq-vs-list strip order) is
-/// derived from `window.prefix()`; detection scans and the open-fence
-/// emitter read those derived scalars, and content/closing-fence lines
-/// re-emit their container prefix via [`StrippedLines::emit_prefix_at`].
-pub(crate) fn parse_fenced_code_block(
+/// Scan from the line after the opener. The caller projects each line into
+/// the owning container, or returns `None` at its boundary.
+/// Returns the exclusive end and whether it includes a closing fence.
+pub(crate) fn scan_fence_body<'a>(
+    lines: &[&'a str],
+    body_start: usize,
+    fence: &FenceInfo,
+    mut content: impl FnMut(usize, &'a str) -> Option<&'a str>,
+) -> (usize, bool) {
+    for (offset, &line) in lines[body_start..].iter().enumerate() {
+        let pos = body_start + offset;
+        let Some(tail) = content(pos, line) else {
+            return (pos, false);
+        };
+        if is_closing_fence(tail, fence) {
+            return (pos + 1, true);
+        }
+    }
+    (lines.len(), false)
+}
+
+/// The accepted fence body, with continuation prefixes for fences that resolve
+/// them during lookahead. Indices are relative to the dispatcher's line slice.
+pub(crate) struct FenceBody {
+    pub(crate) end: usize,
+    pub(crate) closer: Option<usize>,
+    opening_indent: usize,
+    // Consecutive lines usually share a prefix layout. Store each change
+    // once to keep large fenced listings cheap to plan.
+    prefixes: Vec<(usize, ContentPrefix)>,
+}
+
+impl FenceBody {
+    pub(crate) fn from_scan(end: usize, closed: bool) -> Self {
+        Self {
+            end,
+            closer: closed.then(|| end - 1),
+            opening_indent: 0,
+            prefixes: Vec::new(),
+        }
+    }
+
+    pub(crate) fn relative_to(mut self, start: usize) -> Self {
+        self.end -= start;
+        self.closer = self.closer.map(|closer| closer - start);
+        self
+    }
+
+    pub(crate) fn closed(&self) -> bool {
+        self.closer.is_some()
+    }
+
+    pub(crate) fn with_opening_indent(mut self, opening_indent: usize) -> Self {
+        self.opening_indent = opening_indent;
+        self
+    }
+
+    /// Once a lazy closer has selected its quote, resolve the lines in that
+    /// frame without another search for the closer.
+    pub(crate) fn with_prefixes(
+        mut self,
+        window: &StrippedLines<'_, '_>,
+        dialect: Dialect,
+    ) -> Self {
+        let start = window.pos() + 1;
+        for (index, raw) in window.raw()[start..self.end].iter().enumerate() {
+            self.push_prefix(index, project_fence_prefix(window.prefix(), raw, dialect));
+        }
+        self
+    }
+
+    fn push_prefix(&mut self, line: usize, prefix: ContentPrefix) {
+        if self
+            .prefixes
+            .last()
+            .is_none_or(|(_, prior)| *prior != prefix)
+        {
+            self.prefixes.push((line, prefix));
+        }
+    }
+
+    fn prefix_at(&self, line: usize) -> &ContentPrefix {
+        let run = self.prefixes.partition_point(|(start, _)| *start <= line);
+        &self.prefixes[run - 1].1
+    }
+}
+
+/// Plan a fence in its owning frame. The continuation policy can
+/// accept a line with a partial prefix, for example a lazy Pandoc quote.
+pub(crate) fn plan_fence_body(
+    window: &StrippedLines<'_, '_>,
+    fence: &FenceInfo,
+    dialect: Dialect,
+    boundary: Option<&DirectiveCloser>,
+    continues: impl FnMut(&str, &ContentPrefix, bool) -> bool,
+) -> Option<FenceBody> {
+    let body = plan_fence_run(window, fence, dialect, boundary, continues);
+    (body.closed() || dialect == Dialect::CommonMark).then_some(body)
+}
+
+/// Resolve the continuation prefixes and closer in the same scan.
+pub(crate) fn plan_fence_run(
+    window: &StrippedLines<'_, '_>,
+    fence: &FenceInfo,
+    dialect: Dialect,
+    boundary: Option<&DirectiveCloser>,
+    mut continues: impl FnMut(&str, &ContentPrefix, bool) -> bool,
+) -> FenceBody {
+    let mut body = FenceBody::from_scan(window.raw().len(), false);
+    let start = window.pos() + 1;
+    for (line, raw) in window.raw()[start..].iter().enumerate() {
+        let pos = start + line;
+        if boundary.is_some_and(|boundary| boundary.matches(raw)) {
+            body.end = pos;
+            break;
+        }
+
+        let prefix = project_fence_prefix(window.prefix(), raw, dialect);
+        let tail = prefix.tail(raw);
+        let (indent, bytes) = prefix.tail_indent(tail);
+        let closes = indent < 4 && is_closing_fence(&tail[bytes..], fence)
+            || window.prefix().allow_unmarked_math_closer
+                && prefix.matched_ops < window.prefix().ops().len()
+                && is_closing_fence(raw.trim_start_matches([' ', '\t']), fence);
+        if !continues(raw, &prefix, closes) {
+            body.end = pos;
+            break;
+        }
+        body.push_prefix(line, prefix);
+        if closes {
+            body.end = pos + 1;
+            body.closer = Some(pos);
+            break;
+        }
+    }
+    body
+}
+
+pub(crate) fn emit_planned_fenced_code_block(
     builder: &mut GreenNodeBuilder<'static>,
     window: &StrippedLines<'_, '_>,
     fence: FenceInfo,
     first_line_override: Option<&str>,
     diags: &Diagnostics,
-    flavor: Flavor,
-    myst_directive_closer: Option<&DirectiveCloser>,
-) -> usize {
+    options: &ParserOptions,
+    body: &FenceBody,
+) {
     let lines = window.raw();
     let start_pos = window.pos();
     let prefix = window.prefix();
     let bq_depth = prefix.bq_depth();
-    let list_content_col = prefix.list_content_col();
-    let bq_outer = bq_outer_of_list(prefix);
-    let content_indent = prefix.content_indent();
-    let lazy_gobble = prefix.lazy_blockquote_gobble;
 
     builder.start_node(SyntaxKind::CODE_BLOCK.into());
 
-    let first_trimmed = if flavor == Flavor::VitePress && first_line_override.is_none() {
+    let first_trimmed = if options.flavor == Flavor::VitePress && first_line_override.is_none() {
         let line = window.emit_or_dispatch_tail(builder, start_pos);
         let trimmed = strip_leading_spaces(line);
         if line.len() > trimmed.len() {
@@ -1096,10 +1244,10 @@ pub(crate) fn parse_fenced_code_block(
     if let Some(_space_stripped) = after_fence.strip_prefix(' ') {
         builder.token(SyntaxKind::WHITESPACE.into(), " ");
         if !fence.info_string.is_empty() {
-            emit_code_info_node(builder, &fence.info_string, Dialect::for_flavor(flavor));
+            emit_code_info_node(builder, &fence.info_string, options.dialect);
         }
     } else if !fence.info_string.is_empty() {
-        emit_code_info_node(builder, &fence.info_string, Dialect::for_flavor(flavor));
+        emit_code_info_node(builder, &fence.info_string, options.dialect);
     }
 
     let (_, newline_str) = strip_newline(first_trimmed);
@@ -1108,43 +1256,8 @@ pub(crate) fn parse_fenced_code_block(
     }
     builder.finish_node(); // CodeFenceOpen
 
-    let mut current_pos = start_pos + 1;
-    let mut content_lines: Vec<&str> = Vec::new(); // Store original lines for lossless parsing
-    let mut found_closing = false;
-
-    while current_pos < lines.len() {
-        let line = lines[current_pos];
-
-        let probe = if bq_outer {
-            line
-        } else {
-            strip_list_indent(line, list_content_col)
-        };
-        let (line_bq_depth, _) = count_blockquote_markers(probe);
-        let gobbled_lazily = Dialect::for_flavor(flavor) == crate::options::Dialect::Pandoc
-            && bq_depth > 0
-            && !line.trim().is_empty();
-        if line_bq_depth < bq_depth && !gobbled_lazily {
-            break;
-        }
-
-        let inner_stripped = window.peek_prefix_at(current_pos);
-
-        // The directive extracts its body before nested code is parsed, so
-        // its closer takes precedence over a code closer or unfinished code.
-        if myst_directive_closer.is_some_and(|closer| closer.matches(line)) {
-            break;
-        }
-
-        if is_closing_fence(inner_stripped, &fence) {
-            found_closing = true;
-            current_pos += 1;
-            break;
-        }
-
-        content_lines.push(line);
-        current_pos += 1;
-    }
+    let tab_quote_dialect = (bq_depth > 0).then_some(options.dialect);
+    let content_lines = &lines[start_pos + 1..lines.len() - usize::from(body.closed())];
 
     if !content_lines.is_empty() {
         builder.start_node(SyntaxKind::CODE_CONTENT.into());
@@ -1153,72 +1266,22 @@ pub(crate) fn parse_fenced_code_block(
             _ => None,
         };
 
-        let mut line_idx = 0usize;
-        if let Some(prefix) = hashpipe_prefix {
-            let prepared_hashpipe_lines = compute_hashpipe_preamble_line_count(
-                &content_lines,
-                prefix,
-                bq_depth,
-                list_content_col,
-                bq_outer,
-                content_indent,
-                lazy_gobble,
-            );
-            if prepared_hashpipe_lines > 0 {
-                builder.start_node(SyntaxKind::HASHPIPE_YAML_PREAMBLE.into());
-                builder.start_node(SyntaxKind::HASHPIPE_YAML_CONTENT.into());
+        let preamble_lines = hashpipe_prefix.map_or(0, |marker| {
+            emit_hashpipe_preamble(
+                builder,
+                content_lines,
+                body,
+                marker,
+                lines[0],
+                diags,
+                options,
+            )
+        });
 
-                let content: String = content_lines[..prepared_hashpipe_lines].concat();
-                let marker = hashpipe_composite_marker(
-                    content_lines[0],
-                    prefix,
-                    bq_depth,
-                    list_content_col,
-                    bq_outer,
-                    content_indent,
-                    lazy_gobble,
-                );
-
-                let yaml_ctx = YamlValidationContext::hashpipe(flavor);
-                if let Some((diag, start_off, end_off)) =
-                    locate_yaml_diagnostic_ctx(&content, marker, yaml_ctx)
-                {
-                    let host_start =
-                        content_lines[0].as_ptr() as usize - lines[0].as_ptr() as usize;
-                    diags.push(SyntaxError {
-                        range: TextRange::new(
-                            ((host_start + start_off) as u32).into(),
-                            ((host_start + end_off) as u32).into(),
-                        ),
-                        message: diag.message.to_string(),
-                        source: SyntaxErrorSource::Yaml,
-                    });
-                    while line_idx < prepared_hashpipe_lines {
-                        let after_indent = window.emit_prefix_at(builder, start_pos + 1 + line_idx);
-                        let (line_without_newline, newline_str) = strip_newline(after_indent);
-                        if !line_without_newline.is_empty() {
-                            builder.token(SyntaxKind::TEXT.into(), line_without_newline);
-                        }
-                        if !newline_str.is_empty() {
-                            builder.token(SyntaxKind::NEWLINE.into(), newline_str);
-                        }
-                        line_idx += 1;
-                    }
-                } else {
-                    let stream = parse_stream_with_prefix(&content, marker)
-                        .green()
-                        .to_owned();
-                    copy_green_children(builder, &stream);
-                }
-                line_idx = prepared_hashpipe_lines;
-
-                builder.finish_node(); // HASHPIPE_YAML_CONTENT
-                builder.finish_node(); // HASHPIPE_YAML_PREAMBLE
-            }
-        }
-
-        for k in line_idx..content_lines.len() {
-            let after_indent = window.emit_prefix_at(builder, start_pos + 1 + k);
+        for (index, raw) in content_lines.iter().enumerate().skip(preamble_lines) {
+            let after_indent =
+                body.prefix_at(index)
+                    .emit_code_indent(builder, raw, body.opening_indent);
             let (line_without_newline, newline_str) = strip_newline(after_indent);
 
             if !line_without_newline.is_empty() {
@@ -1232,63 +1295,171 @@ pub(crate) fn parse_fenced_code_block(
         builder.finish_node(); // CodeContent
     }
 
-    if found_closing {
-        let closing_stripped = window.emit_prefix_at(builder, current_pos - 1);
-        let (closing_without_newline, newline_str) = strip_newline(closing_stripped);
-        let closing_trimmed_start = strip_leading_spaces(closing_without_newline);
-        let leading_ws_len = closing_without_newline.len() - closing_trimmed_start.len();
-        let closing_count = closing_trimmed_start
-            .chars()
-            .take_while(|&c| c == fence.fence_char)
-            .count();
-        let trailing_after_marker = &closing_trimmed_start[closing_count..];
-
+    if body.closed() {
+        let raw = lines[lines.len() - 1];
+        let prefix = body.prefix_at(content_lines.len());
+        prefix.emit(builder, raw);
+        let tail = prefix.tail(raw);
+        let closing_stripped = emit_fence_quote_padding(builder, raw, tail, tab_quote_dialect);
         builder.start_node(SyntaxKind::CODE_FENCE_CLOSE.into());
-        if leading_ws_len > 0 {
-            builder.token(
-                SyntaxKind::WHITESPACE.into(),
-                &closing_without_newline[..leading_ws_len],
-            );
-        }
-        builder.token(
-            SyntaxKind::CODE_FENCE_MARKER.into(),
-            &closing_trimmed_start[..closing_count],
+        emit_fence_closer(
+            builder,
+            closing_stripped,
+            fence.fence_char,
+            SyntaxKind::CODE_FENCE_MARKER,
         );
-        if !trailing_after_marker.is_empty() {
-            builder.token(SyntaxKind::WHITESPACE.into(), trailing_after_marker);
-        }
-        if !newline_str.is_empty() {
-            builder.token(SyntaxKind::NEWLINE.into(), newline_str);
-        }
         builder.finish_node(); // CodeFenceClose
     }
 
     builder.finish_node(); // CodeBlock
-
-    current_pos
 }
 
-/// Parse a GFM math fence (``` math ... ```) as DISPLAY_MATH while preserving bytes.
-///
-/// Container geometry is derived from `window.prefix()`, mirroring
-/// [`parse_fenced_code_block`].
-pub(crate) fn parse_fenced_math_block(
+fn emit_fence_closer(
+    builder: &mut GreenNodeBuilder<'static>,
+    tail: &str,
+    fence_char: char,
+    marker_kind: SyntaxKind,
+) {
+    let (line, newline) = strip_newline(tail);
+    let marker_start = line.trim_start_matches([' ', '\t']);
+    let indent = &line[..line.len() - marker_start.len()];
+    let marker_len = marker_start
+        .chars()
+        .take_while(|&c| c == fence_char)
+        .count();
+    let (marker, trailing) = marker_start.split_at(marker_len);
+
+    if !indent.is_empty() {
+        builder.token(SyntaxKind::WHITESPACE.into(), indent);
+    }
+    builder.token(marker_kind.into(), marker);
+    if !trailing.is_empty() {
+        builder.token(SyntaxKind::WHITESPACE.into(), trailing);
+    }
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
+    }
+}
+
+fn emit_fence_quote_padding<'a>(
+    builder: &mut GreenNodeBuilder<'static>,
+    raw: &str,
+    tail: &'a str,
+    dialect: Option<Dialect>,
+) -> &'a str {
+    let trimmed = match dialect {
+        Some(Dialect::CommonMark) => commonmark_quote_fence_padding(raw, tail, true),
+        Some(Dialect::Pandoc) => pandoc_quote_tab_padding(raw, tail).unwrap_or(tail),
+        None => tail,
+    };
+    if trimmed.len() != tail.len() {
+        builder.token(SyntaxKind::LINE_PREFIX.into(), &tail[..1]);
+    }
+    trimmed
+}
+
+fn emit_hashpipe_preamble(
+    builder: &mut GreenNodeBuilder<'static>,
+    lines: &[&str],
+    body: &FenceBody,
+    marker: &str,
+    document_start: &str,
+    diags: &Diagnostics,
+    options: &ParserOptions,
+) -> usize {
+    let hashpipe_tail = |index| {
+        let raw = lines.get(index)?;
+        Some(trim_start_spaces_tabs(body.prefix_at(index).tail(raw)))
+    };
+    let count = compute_hashpipe_preamble_line_count(marker, hashpipe_tail);
+    if count == 0 {
+        return 0;
+    }
+
+    let tails: Vec<_> = (0..count)
+        .map(|index| hashpipe_tail(index).unwrap())
+        .collect();
+    let content = tails.concat();
+    let prefixes: Vec<_> = lines
+        .iter()
+        .zip(&tails)
+        .enumerate()
+        .map(|(index, (raw, tail))| {
+            body.prefix_at(index)
+                .hashpipe_prefix(raw, body.opening_indent, tail)
+        })
+        .collect();
+    let yaml_ctx = YamlValidationContext::hashpipe(options.flavor);
+    builder.start_node(SyntaxKind::HASHPIPE_YAML_PREAMBLE.into());
+    builder.start_node(SyntaxKind::HASHPIPE_YAML_CONTENT.into());
+    if let Some((diag, start, end)) = locate_yaml_diagnostic_ctx(&content, marker, yaml_ctx) {
+        let source_offset = |mut offset: usize| {
+            for tail in &tails {
+                if offset < tail.len() {
+                    return tail.as_ptr() as usize - document_start.as_ptr() as usize + offset;
+                }
+                offset -= tail.len();
+            }
+            let last = tails[count - 1];
+            last.as_ptr() as usize - document_start.as_ptr() as usize + last.len()
+        };
+        diags.push(SyntaxError {
+            range: TextRange::new(
+                (source_offset(start) as u32).into(),
+                (source_offset(end) as u32).into(),
+            ),
+            message: diag.message.to_string(),
+            source: SyntaxErrorSource::Yaml,
+        });
+        for (prefix, tail) in prefixes.iter().zip(tails) {
+            emit_container_prefix_tokens(builder, prefix);
+            let (line, newline) = strip_newline(tail);
+            builder.token(SyntaxKind::TEXT.into(), line);
+            if !newline.is_empty() {
+                builder.token(SyntaxKind::NEWLINE.into(), newline);
+            }
+        }
+    } else {
+        let mut state = ContainerPrefixState::new(prefixes);
+        let stream = parse_stream_with_prefix(&content, marker);
+        for element in stream.children_with_tokens() {
+            match element {
+                rowan::NodeOrToken::Node(node) => graft_node(builder, &node, &mut state),
+                rowan::NodeOrToken::Token(token) => {
+                    emit_grafted_token(builder, token.kind(), token.text(), &mut state);
+                }
+            }
+        }
+    }
+    builder.finish_node(); // HASHPIPE_YAML_CONTENT
+    builder.finish_node(); // HASHPIPE_YAML_PREAMBLE
+    count
+}
+
+/// Emit a math fence whose continuation and closing lines have been planned.
+pub(crate) fn emit_planned_fenced_math_block(
     builder: &mut GreenNodeBuilder<'static>,
     window: &StrippedLines<'_, '_>,
-    fence: FenceInfo,
+    fence: &FenceInfo,
     first_line_override: Option<&str>,
+    body: &FenceBody,
     dialect: Dialect,
-) -> usize {
-    let lines = window.raw();
-    let start_pos = window.pos();
-    let prefix = window.prefix();
-    let bq_depth = prefix.bq_depth();
-    let list_content_col = prefix.list_content_col();
-    let bq_outer = bq_outer_of_list(prefix);
-
+) {
     builder.start_node(SyntaxKind::DISPLAY_MATH.into());
 
-    let first_trimmed = prepare_fence_open_line(builder, window, first_line_override);
+    let first_trimmed = if first_line_override.is_some() {
+        prepare_fence_open_line(builder, window, first_line_override)
+    } else {
+        let tail = window.emit_or_dispatch_tail(builder, window.pos());
+        let trimmed = strip_leading_spaces(tail);
+        if tail.len() != trimmed.len() {
+            builder.token(
+                SyntaxKind::WHITESPACE.into(),
+                &tail[..tail.len() - trimmed.len()],
+            );
+        }
+        trimmed
+    };
     let (opening_without_newline, opening_newline) = strip_newline(first_trimmed);
     builder.token(
         SyntaxKind::DISPLAY_MATH_MARKER.into(),
@@ -1298,78 +1469,84 @@ pub(crate) fn parse_fenced_math_block(
         builder.token(SyntaxKind::NEWLINE.into(), opening_newline);
     }
 
-    let mut current_pos = start_pos + 1;
-    let mut content_lines: Vec<&str> = Vec::new();
-    let mut found_closing = false;
-
-    while current_pos < lines.len() {
-        let line = lines[current_pos];
-
-        let probe = if bq_outer {
-            line
-        } else {
-            strip_list_indent(line, list_content_col)
-        };
-        let (line_bq_depth, _) = count_blockquote_markers(probe);
-        let gobbled_lazily = dialect == Dialect::Pandoc && bq_depth > 0 && !line.trim().is_empty();
-        if line_bq_depth < bq_depth && !gobbled_lazily {
-            break;
+    let tab_quote_dialect = (window.prefix().bq_depth() > 0).then_some(dialect);
+    let lines = window.raw();
+    let content_lines = &lines[window.pos() + 1..lines.len() - usize::from(body.closed())];
+    if window.prefix().ops().is_empty() {
+        if !content_lines.is_empty() {
+            let tex = parse_math_content(&content_lines.concat(), MathParseOptions::default());
+            copy_green_node(builder, &tex);
         }
-
-        let inner_stripped = window.peek_prefix_at(current_pos);
-
-        if is_closing_fence(inner_stripped, &fence) {
-            found_closing = true;
-            current_pos += 1;
-            break;
-        }
-
-        content_lines.push(line);
-        current_pos += 1;
-    }
-
-    if !content_lines.is_empty() {
+    } else {
+        // Parse the TeX as one span so groups and environments can cross
+        // container lines. Restore the Markdown prefixes as host trivia.
         let mut content = String::new();
-        for k in 0..content_lines.len() {
-            let after_indent = window.emit_prefix_at(builder, start_pos + 1 + k);
-            let (line_without_newline, newline_str) = strip_newline(after_indent);
-            content.push_str(line_without_newline);
-            content.push_str(newline_str);
+        let mut prefixes = Vec::with_capacity(content_lines.len());
+        for (index, raw) in content_lines.iter().enumerate() {
+            let prefix = body.prefix_at(index);
+            let tail = prefix.tail(raw);
+            let tail = match tab_quote_dialect {
+                Some(Dialect::CommonMark) => commonmark_quote_fence_padding(raw, tail, false),
+                Some(Dialect::Pandoc) => pandoc_quote_tab_padding(raw, tail).unwrap_or(tail),
+                None => tail,
+            };
+            content.push_str(tail);
+            prefixes.push(prefix.math_prefix(raw, tail));
         }
-        builder.token(SyntaxKind::TEXT.into(), &content);
+        let mut prefix_state = ContainerPrefixState::new(prefixes);
+        if !content.is_empty() {
+            let tex =
+                SyntaxNode::new_root(parse_math_content(&content, MathParseOptions::default()));
+            graft_node(builder, &tex, &mut prefix_state);
+        }
+        if let Some(state) = prefix_state.as_mut() {
+            emit_grafted_prefix(builder, state);
+        }
     }
 
-    if found_closing {
-        let closing_stripped = window.emit_prefix_at(builder, current_pos - 1);
-        let (closing_without_newline, newline_str) = strip_newline(closing_stripped);
-        let closing_trimmed_start = strip_leading_spaces(closing_without_newline);
-        let leading_ws_len = closing_without_newline.len() - closing_trimmed_start.len();
-        let closing_count = closing_trimmed_start
-            .chars()
-            .take_while(|&c| c == fence.fence_char)
-            .count();
-        let trailing_after_marker = &closing_trimmed_start[closing_count..];
-
-        if leading_ws_len > 0 {
-            builder.token(
-                SyntaxKind::WHITESPACE.into(),
-                &closing_without_newline[..leading_ws_len],
-            );
-        }
-        builder.token(
-            SyntaxKind::DISPLAY_MATH_MARKER.into(),
-            &closing_trimmed_start[..closing_count],
+    if body.closed() {
+        let raw = lines[lines.len() - 1];
+        let prefix = body.prefix_at(content_lines.len());
+        prefix.emit(builder, raw);
+        let closing_stripped =
+            emit_fence_quote_padding(builder, raw, prefix.tail(raw), tab_quote_dialect);
+        emit_fence_closer(
+            builder,
+            closing_stripped,
+            fence.fence_char,
+            SyntaxKind::DISPLAY_MATH_MARKER,
         );
-        if !trailing_after_marker.is_empty() {
-            builder.token(SyntaxKind::WHITESPACE.into(), trailing_after_marker);
-        }
-        if !newline_str.is_empty() {
-            builder.token(SyntaxKind::NEWLINE.into(), newline_str);
-        }
     }
 
     builder.finish_node(); // DisplayMath
-    current_pos
+}
+
+pub(in crate::parser) fn fence_enabled(fence: &FenceInfo, options: &ParserOptions) -> bool {
+    let extensions = &options.extensions;
+    if (fence.fence_char == '`' && !extensions.backtick_code_blocks)
+        || (fence.fence_char == '~' && !extensions.fenced_code_blocks)
+    {
+        return false;
+    }
+    if options.dialect != crate::Dialect::Pandoc {
+        return true;
+    }
+    let info = fence.info_string.trim();
+    if info.starts_with('{') && info.ends_with('}') {
+        let enabled = if info.starts_with("{=") {
+            extensions.raw_attribute
+        } else {
+            extensions.fenced_code_attributes
+        };
+        if !enabled {
+            return false;
+        }
+    }
+    extensions.executable_code
+        || !matches!(
+            InfoString::parse(&fence.info_string).block_type,
+            CodeBlockType::Executable { .. }
+        )
 }
 
 #[cfg(test)]
@@ -1418,7 +1595,7 @@ mod tests {
             "plot(1)\n",
         ];
         assert_eq!(
-            compute_hashpipe_preamble_line_count(&lines, "#|", 0, 0, false, 0, false),
+            compute_hashpipe_preamble_line_count("#|", |index| lines.get(index).copied()),
             4
         );
     }
@@ -1929,30 +2106,30 @@ mod tests {
 
     #[test]
     fn test_compute_hashpipe_preamble_line_count_for_block_scalar() {
-        let content_lines = vec![
+        let content_lines = [
             "#| fig-cap: |\n",
             "#|   A caption\n",
             "#|   spanning lines\n",
             "a <- 1\n",
         ];
         let count =
-            compute_hashpipe_preamble_line_count(&content_lines, "#|", 0, 0, false, 0, false);
+            compute_hashpipe_preamble_line_count("#|", |index| content_lines.get(index).copied());
         assert_eq!(count, 3);
     }
 
     #[test]
     fn test_compute_hashpipe_preamble_line_count_stops_at_non_option() {
-        let content_lines = vec!["#| label: fig-plot\n", "plot(1:10)\n", "#| echo: false\n"];
+        let content_lines = ["#| label: fig-plot\n", "plot(1:10)\n", "#| echo: false\n"];
         let count =
-            compute_hashpipe_preamble_line_count(&content_lines, "#|", 0, 0, false, 0, false);
+            compute_hashpipe_preamble_line_count("#|", |index| content_lines.get(index).copied());
         assert_eq!(count, 1);
     }
 
     #[test]
     fn test_compute_hashpipe_preamble_line_count_stops_at_standalone_prefix() {
-        let content_lines = vec!["#| label: fig-plot\n", "#|\n", "plot(1:10)\n"];
+        let content_lines = ["#| label: fig-plot\n", "#|\n", "plot(1:10)\n"];
         let count =
-            compute_hashpipe_preamble_line_count(&content_lines, "#|", 0, 0, false, 0, false);
+            compute_hashpipe_preamble_line_count("#|", |index| content_lines.get(index).copied());
         assert_eq!(count, 1);
     }
 }

@@ -64,6 +64,11 @@ still be lowered safely; they do not automatically preserve the whole span. The
 host's preserved-body path removes ASCII spaces and tabs immediately before a
 line ending, except for the semantic ASCII space in the TeX control symbol `\ `.
 This line hygiene does not otherwise normalize or reflow the preserved content.
+GFM math fences keep the payload's indentation in this mode.
+
+Display math inside a list item or footnote keeps the indentation of its
+container, including math fences without a closing marker. Fence markers can
+grow to keep a literal delimiter line inside the math.
 
 ## Intentional Badness differences
 

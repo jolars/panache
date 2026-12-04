@@ -68,8 +68,6 @@ pub mod tests {
     pub mod footnote_marker_line;
     #[path = "fragment_context.rs"]
     pub mod fragment_context;
-    #[path = "frame_pinning.rs"]
-    pub mod frame_pinning;
     #[path = "headings.rs"]
     pub mod headings;
     #[path = "helpers.rs"]
@@ -83,5 +81,5 @@ pub mod tests {
     #[path = "tables.rs"]
     pub mod tables;
 }
-#[path = "blocks/latex_envs.rs"]
-pub mod latex_envs;
+
+pub(super) mod svelte;

@@ -2,13 +2,46 @@
 
 use std::collections::BTreeMap;
 
+use rowan::NodeOrToken;
+
 use super::{
     AstNode, ChunkInfoItem, ChunkLabel, ChunkLabelEntry, ChunkLabelSource, ChunkOption,
     ChunkOptionEntry, ChunkOptionSource, ChunkOptions, HashpipeYamlPreamble, PanacheLanguage,
-    SyntaxKind, SyntaxNode, TextRange, TextSize, YamlDocument, YamlNode, YamlScalarStyle,
+    SyntaxKind, SyntaxNode, SyntaxToken, TextRange, TextSize, YamlDocument, YamlNode,
+    YamlScalarStyle, source_column,
 };
 
 pub struct CodeBlock(SyntaxNode);
+
+fn append_code_token(output: &mut String, token: &SyntaxToken, expand_tabs: bool) {
+    match token.kind() {
+        SyntaxKind::LINE_PREFIX | SyntaxKind::CODE_FENCE_INDENT => {}
+        SyntaxKind::CODE_TAB_ONE_COLUMN => output.push(' '),
+        SyntaxKind::CODE_TAB_TWO_COLUMNS => output.push_str("  "),
+        SyntaxKind::CODE_TAB_THREE_COLUMNS => output.push_str("   "),
+        _ if expand_tabs && token.text().contains('\t') => {
+            let mut column = source_column(token);
+            for ch in token.text().chars() {
+                match ch {
+                    '\t' => {
+                        let width = 4 - column % 4;
+                        output.extend(std::iter::repeat_n(' ', width));
+                        column += width;
+                    }
+                    '\n' => {
+                        output.push(ch);
+                        column = 0;
+                    }
+                    _ => {
+                        output.push(ch);
+                        column += 1;
+                    }
+                }
+            }
+        }
+        _ => output.push_str(token.text()),
+    }
+}
 
 impl AstNode for CodeBlock {
     type Language = PanacheLanguage;
@@ -31,6 +64,66 @@ impl AstNode for CodeBlock {
 }
 
 impl CodeBlock {
+    pub fn opening_fence(&self) -> Option<SyntaxNode> {
+        self.0
+            .children()
+            .find(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN)
+    }
+
+    /// Whether moving the block to a different column requires rendering its
+    /// indentation instead of reusing the literal source bytes.
+    pub fn has_tabbed_fence_indent(&self) -> bool {
+        self.0
+            .children_with_tokens()
+            .take_while(|element| element.kind() != SyntaxKind::CODE_FENCE_OPEN)
+            .any(|element| {
+                element
+                    .as_token()
+                    .is_some_and(|token| token.text().contains('\t'))
+            })
+            || self.content_node().is_some_and(|content| {
+                let indented_opener = self.opening_fence_indent() > 0;
+                content
+                    .descendants_with_tokens()
+                    .any(|element| match element.kind() {
+                        SyntaxKind::CODE_TAB_ONE_COLUMN
+                        | SyntaxKind::CODE_TAB_TWO_COLUMNS
+                        | SyntaxKind::CODE_TAB_THREE_COLUMNS => true,
+                        SyntaxKind::CODE_FENCE_INDENT => element
+                            .as_token()
+                            .is_some_and(|token| token.text().contains('\t')),
+                        // A prefix tab can pass the content column and cover
+                        // the fence indent as well. A space prefix cannot.
+                        SyntaxKind::LINE_PREFIX if indented_opener => element
+                            .as_token()
+                            .is_some_and(|token| token.text().contains('\t')),
+                        _ => false,
+                    })
+            })
+    }
+
+    /// Whitespace before the opening fence, excluding container prefix tokens.
+    pub fn opening_fence_indent(&self) -> usize {
+        let mut elements = self.0.children_with_tokens();
+        let mut indent = 0;
+        for element in &mut elements {
+            if element.kind() == SyntaxKind::CODE_FENCE_OPEN {
+                return indent;
+            }
+            if let Some(token) = element
+                .into_token()
+                .filter(|token| token.kind() == SyntaxKind::WHITESPACE)
+            {
+                indent += crate::parser::utils::container_stack::leading_indent_from(
+                    token.text(),
+                    source_column(&token),
+                )
+                .0;
+            }
+        }
+        0
+    }
+
     pub fn info(&self) -> Option<CodeInfo> {
         self.0.descendants().find_map(CodeInfo::cast)
     }
@@ -42,42 +135,75 @@ impl CodeBlock {
     }
 
     pub fn content_text(&self) -> String {
-        self.0
-            .children()
-            .find(|child| child.kind() == SyntaxKind::CODE_CONTENT)
+        self.content_node()
             .map(|child| child.text().to_string())
             .unwrap_or_default()
     }
 
     pub fn content_range(&self) -> Option<rowan::TextRange> {
+        self.content_node().map(|child| child.text_range())
+    }
+
+    fn content_node(&self) -> Option<SyntaxNode> {
         self.0
             .children()
             .find(|child| child.kind() == SyntaxKind::CODE_CONTENT)
-            .map(|child| child.text_range())
+    }
+
+    /// The fenced body with its Markdown indentation removed, including any
+    /// hashpipe option lines. A tab split by the indentation contributes its
+    /// remaining columns as spaces.
+    pub fn fenced_content(&self) -> Option<String> {
+        self.opening_fence()?;
+        Some(self.render_fenced_content(true, false))
+    }
+
+    /// Like [`Self::fenced_content`], with tabs expanded at their source
+    /// columns, as Pandoc does before reading the Markdown.
+    pub fn fenced_content_with_expanded_tabs(&self) -> Option<String> {
+        self.opening_fence()?;
+        Some(self.render_fenced_content(true, true))
+    }
+
+    fn render_fenced_content(&self, include_options: bool, expand_tabs: bool) -> String {
+        let mut output = String::new();
+        if let Some(content) = self.content_node() {
+            for element in content.children_with_tokens() {
+                match element {
+                    NodeOrToken::Token(token) => {
+                        append_code_token(&mut output, &token, expand_tabs)
+                    }
+                    NodeOrToken::Node(node) if include_options => {
+                        for token in node
+                            .descendants_with_tokens()
+                            .filter_map(NodeOrToken::into_token)
+                        {
+                            append_code_token(&mut output, &token, expand_tabs);
+                        }
+                    }
+                    NodeOrToken::Node(_) => {}
+                }
+            }
+        }
+        output
     }
 
     /// Source segments belonging to code rather than container framing or a
-    /// hashpipe YAML preamble. Concatenating their text yields executable code;
-    /// each segment retains its exact host-document range.
+    /// hashpipe YAML preamble. Each segment retains its exact host-document
+    /// range and bytes. Use [`Self::code_source`] to render partial tabs.
     pub fn code_source_segments(&self) -> Vec<CodeSourceSegment> {
-        let Some(content) = self
-            .0
-            .children()
-            .find(|child| child.kind() == SyntaxKind::CODE_CONTENT)
-        else {
+        let Some(content) = self.content_node() else {
             return Vec::new();
         };
 
         content
-            .descendants_with_tokens()
-            .filter_map(|element| element.into_token())
-            .filter(|token| token.kind() != SyntaxKind::LINE_PREFIX)
+            .children_with_tokens()
+            .filter_map(NodeOrToken::into_token)
             .filter(|token| {
-                !token
-                    .parent()
-                    .into_iter()
-                    .flat_map(|parent| parent.ancestors())
-                    .any(|ancestor| ancestor.kind() == SyntaxKind::HASHPIPE_YAML_PREAMBLE)
+                !matches!(
+                    token.kind(),
+                    SyntaxKind::LINE_PREFIX | SyntaxKind::CODE_FENCE_INDENT
+                )
             })
             .map(|token| CodeSourceSegment {
                 text: token.text().to_string(),
@@ -87,6 +213,9 @@ impl CodeBlock {
     }
 
     pub fn code_source(&self) -> String {
+        if self.opening_fence().is_some() {
+            return self.render_fenced_content(false, false);
+        }
         self.code_source_segments()
             .into_iter()
             .map(|segment| segment.text)

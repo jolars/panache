@@ -1,7 +1,8 @@
 use crate::config::{Config, Flavor};
 use crate::syntax::{
     AstNode, CellOptionResolution, CodeBlock, MystDirective, Paragraph, SyntaxKind, SyntaxNode,
-    YamlMetadata, YamlNode, parse_yaml_document, text_without_line_prefixes,
+    YamlMetadata, YamlNode, parse_yaml_document, quote_tab_indent, source_column,
+    text_without_line_prefixes,
 };
 use panache_parser::parser::blocks::code_blocks::{CodeBlockType, InfoString};
 use rowan::NodeOrToken;
@@ -22,36 +23,30 @@ impl Formatter {
         }
         if let Some(directive) = node.parent().and_then(MystDirective::cast) {
             let directive_offset = self.myst_directive_fence_offset(directive.syntax());
+            let code = CodeBlock::cast(node.clone()).expect("code block");
             if is_unclosed_fenced_code_block(node) {
-                // Raw fenced blocks already carry container prefixes. Replace
-                // those prefixes once without changing the unfinished payload.
+                let (literal, offset) = if code.has_tabbed_fence_indent() {
+                    (
+                        self.format_code_block_to_string(node),
+                        directive_offset.saturating_sub(code.opening_fence_indent()),
+                    )
+                } else {
+                    (text_without_line_prefixes(node), directive_offset)
+                };
                 let indent_str = " ".repeat(indent);
-                for line in text_without_line_prefixes(node).split_inclusive('\n') {
+                for line in literal.split_inclusive('\n') {
                     self.output.push_str(&indent_str);
                     self.output
-                        .push_str(strip_leading_spaces_budget(line, directive_offset));
+                        .push_str(strip_leading_spaces_budget(line, offset));
                 }
                 return;
             }
-            let is_fenced = node
-                .children()
-                .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN);
             // Moving the directive fence removes MyST's body dedent. Fenced
             // code already spends part of that budget on its own opener.
-            let content_offset = self.container_content_offset(node) + directive_offset;
-            let strip_content_columns = if is_fenced {
-                let fence_indent: String = node
-                    .children_with_tokens()
-                    .take_while(|element| {
-                        matches!(element, NodeOrToken::Token(token)
-                            if matches!(token.kind(), SyntaxKind::WHITESPACE | SyntaxKind::LINE_PREFIX))
-                    })
-                    .filter_map(NodeOrToken::into_token)
-                    .map(|token| token.text().to_string())
-                    .collect();
-                content_offset.saturating_sub(indent_columns(&fence_indent))
+            let strip_content_columns = if code.opening_fence().is_some() {
+                directive_offset.saturating_sub(code.opening_fence_indent())
             } else {
-                content_offset
+                self.container_content_offset(node) + directive_offset
             };
             let strip_content_columns =
                 (strip_content_columns > 0).then_some(strip_content_columns);
@@ -63,6 +58,17 @@ impl Formatter {
                 strip_content_columns,
                 true,
             );
+        } else if node
+            .parent()
+            .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
+            && node
+                .prev_sibling()
+                .is_some_and(|previous| previous.kind() == SyntaxKind::LINE_BLOCK)
+            && node
+                .children()
+                .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN)
+        {
+            self.format_container_code_block(node, &" ".repeat(indent), indent, true, None, false);
         } else {
             self.format_code_block(node);
         }
@@ -93,16 +99,50 @@ pub(super) fn format_code_block(
     formatted_code: &FormattedCodeMap,
     output: &mut String,
 ) {
+    let block = CodeBlock::cast(node.clone()).expect("code block");
     if is_unclosed_fenced_code_block(node) {
-        if in_vitepress_container(node) {
-            output.push_str(&text_without_line_prefixes(node));
+        let literal = if block.has_tabbed_fence_indent() {
+            // Moving framing with a split tab changes the columns it owns.
+            // Use an unindented opener with the resolved payload.
+            let open = block.opening_fence().unwrap();
+            let marker = open.first_token().expect("fence marker");
+            let fence_char = marker.text().chars().next().unwrap();
+            let content = block.fenced_content().unwrap();
+            let length = marker
+                .text()
+                .len()
+                .max(determine_fence_length(&content, fence_char));
+            let mut text = fence_char.to_string().repeat(length);
+            for token in open
+                .descendants_with_tokens()
+                .filter_map(NodeOrToken::into_token)
+                .skip(1)
+            {
+                text.push_str(token.text());
+            }
+            text.push_str(&content);
+            text
         } else {
-            output.push_str(&node.text().to_string());
+            text_without_line_prefixes(node)
+        };
+        if config.dialect() == panache_parser::Dialect::CommonMark
+            && config.flavor != Flavor::VitePress
+            && list_item_content_column(node).is_some()
+            && config.tab_stops != crate::config::TabStopMode::Preserve
+        {
+            for line in literal.split_inclusive('\n') {
+                let body = line.trim_start_matches([' ', '\t']);
+                let indent = &line[..line.len() - body.len()];
+                output.push_str(&expand_tabs_with_width(indent, config.tab_width));
+                output.push_str(body);
+            }
+        } else {
+            output.push_str(&literal);
         }
         return;
     }
 
-    let (info_node, _, extracted_content) = extract_code_block_parts(node, config.flavor);
+    let (info_node, _, extracted_content) = extract_code_block_parts(node, config);
     let mut content = extracted_content;
     if let Some(formatted) = formatted_code.get(&usize::from(node.text_range().start())) {
         content = expand_tabs_with_width(formatted, config.tab_width);
@@ -120,6 +160,9 @@ pub(super) fn format_code_block(
             output.push_str(&fence_char.to_string().repeat(fence_length));
             output.push('\n');
             output.push_str(&final_content);
+            if !output.ends_with('\n') {
+                output.push('\n');
+            }
             output.push_str(&fence_char.to_string().repeat(fence_length));
             output.push('\n');
             return;
@@ -183,17 +226,7 @@ pub(super) fn format_code_block(
     output.push('\n');
 }
 
-// An outer colon fence can end a nested code block before its own closer.
-pub(super) fn preserve_vitepress_fence(node: &SyntaxNode) -> bool {
-    is_unclosed_fenced_code_block(node) && in_vitepress_container(node)
-}
-
-fn in_vitepress_container(node: &SyntaxNode) -> bool {
-    node.ancestors()
-        .any(|ancestor| ancestor.kind() == SyntaxKind::VITEPRESS_CONTAINER)
-}
-
-fn is_unclosed_fenced_code_block(node: &SyntaxNode) -> bool {
+pub(super) fn is_unclosed_fenced_code_block(node: &SyntaxNode) -> bool {
     let has_open = node
         .children()
         .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN);
@@ -202,6 +235,16 @@ fn is_unclosed_fenced_code_block(node: &SyntaxNode) -> bool {
         .any(|child| child.kind() == SyntaxKind::CODE_FENCE_CLOSE);
 
     has_open && !has_close
+}
+
+pub(super) fn list_ends_in_unclosed_fence(mut node: SyntaxNode) -> bool {
+    while matches!(node.kind(), SyntaxKind::LIST | SyntaxKind::LIST_ITEM) {
+        let Some(last) = node.last_child() else {
+            return false;
+        };
+        node = last;
+    }
+    is_unclosed_fenced_code_block(&node)
 }
 
 fn expand_tabs_with_width(text: &str, tab_width: usize) -> String {
@@ -227,17 +270,11 @@ fn expand_tabs_with_width(text: &str, tab_width: usize) -> String {
     out
 }
 
-fn strip_indent_columns(indent: &str, columns: usize) -> String {
-    strip_indent_columns_budget(indent, columns).0.to_string()
-}
-
 /// Peel up to `columns` columns of leading indentation off `indent`, returning
 /// the tail and the columns left unspent.
 ///
-/// The leftover matters because a code line's strippable indent can be split
-/// across two tokens: the emitter peels a container prefix into `WHITESPACE`
-/// but leaves the opening fence's own indent inside the line's `TEXT`, so a
-/// budget that outlives the `WHITESPACE` still has work to do.
+/// Indented code can carry its leading spaces in both whitespace and text
+/// tokens, so the caller can spend any leftover budget on the text.
 fn strip_indent_columns_budget(indent: &str, columns: usize) -> (&str, usize) {
     let mut remaining = columns;
     let mut idx = 0;
@@ -270,8 +307,8 @@ pub(super) fn strip_leading_spaces_budget(text: &str, columns: usize) -> &str {
     &text[n..]
 }
 
-fn indent_columns(indent: &str) -> usize {
-    let mut cols = 0usize;
+fn indent_columns_from(indent: &str, start: usize) -> usize {
+    let mut cols = start;
     for ch in indent.chars() {
         match ch {
             ' ' => cols += 1,
@@ -279,169 +316,172 @@ fn indent_columns(indent: &str) -> usize {
             _ => break,
         }
     }
-    cols
+    cols - start
 }
 
-/// A fenced code block whose immediate container is a blockquote — the one
-/// place a line-start `WHITESPACE` inside `CODE_CONTENT` can be dropped
-/// token-wise rather than by column.
-///
-/// The parser re-emits each continuation line's container prefix inside
-/// `CODE_CONTENT` for losslessness. Inside a blockquote that prefix is either a
-/// marker's padding or pandoc's lazy-line gobble, both of which the emitter
-/// reproduces exactly, so the whole token is container syntax. Everywhere else
-/// the token boundary is not column-exact once tabs are involved (a `:\t`
-/// definition marker at content column 4 peels `"\t\t"`, eight columns), so the
-/// indent has to come off by column via [`strip_indent_columns`] instead.
-///
-/// Mirrors `fenced_in_blockquote` in the pandoc-native projector
-/// (`panache_parser::to_pandoc_ast`); the two must agree on what a code block's
-/// payload is.
-fn fenced_in_blockquote(node: &SyntaxNode, has_fence: bool) -> bool {
-    has_fence && node.parent().map(|p| p.kind()) == Some(SyntaxKind::BLOCK_QUOTE)
+fn list_item_content_column(node: &SyntaxNode) -> Option<usize> {
+    let item = node.parent().and_then(crate::syntax::ListItem::cast)?;
+    let marker = item
+        .syntax()
+        .children_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .find(|token| token.kind() == SyntaxKind::LIST_MARKER)?;
+    let marker_end = source_column(&marker) + marker.text().len();
+    let padding = marker
+        .next_sibling_or_token()
+        .and_then(NodeOrToken::into_token)
+        .filter(|token| token.kind() == SyntaxKind::WHITESPACE)
+        .filter(|token| {
+            token
+                .next_token()
+                .is_some_and(|next| next.kind() != SyntaxKind::NEWLINE)
+        });
+    Some(marker_end + padding.map_or(1, |token| indent_columns_from(token.text(), marker_end)))
+}
+
+// A tab can span both the container padding and the code's own indent.
+fn strip_code_indent_from(
+    text: &str,
+    mut column: usize,
+    mut budget: usize,
+    quote_tab: bool,
+) -> (usize, &str) {
+    let mut consumed = 0;
+    let mut remainder = 0;
+    for byte in text.bytes() {
+        let padding = usize::from(consumed == 0 && quote_tab);
+        if budget == 0 && padding == 0 {
+            break;
+        }
+        let width = match byte {
+            b' ' => 1,
+            b'\t' => 4 - column % 4,
+            _ => break,
+        };
+        column += width;
+        consumed += 1;
+        let width = width - padding;
+        remainder = width.saturating_sub(budget);
+        budget = budget.saturating_sub(width);
+    }
+    (remainder, &text[consumed..])
 }
 
 fn extract_code_block_parts(
     node: &SyntaxNode,
-    flavor: Flavor,
+    config: &Config,
 ) -> (Option<SyntaxNode>, Option<String>, String) {
-    let mut info_node: Option<SyntaxNode> = None;
-    let mut language: Option<String> = None;
-    let mut content = String::new();
-    let mut has_fence = false;
-    let mut fence_indent = String::new();
-    let mut fence_indent_cols = 0usize;
-    // VitePress emits whole list and quote prefixes as LINE_PREFIX.
-    // Only the code block's own indentation can dedent its payload.
+    let block = CodeBlock::cast(node.clone()).expect("code block");
+    let info = block.info().map(|info| info.syntax().clone());
+    let language = block.language();
+    let content = fenced_content(&block, config)
+        .unwrap_or_else(|| extract_indented_code(node, config.flavor));
+    (info, language, content)
+}
+
+pub(super) fn fenced_content(block: &CodeBlock, config: &Config) -> Option<String> {
+    let content = if config.dialect() == panache_parser::Dialect::Pandoc
+        && config.tab_width == 4
+        && config.tab_stops != crate::config::TabStopMode::Preserve
+    {
+        block.fenced_content_with_expanded_tabs()
+    } else {
+        block.fenced_content()
+    }?;
+    Some(content.replace("\r\n", "\n"))
+}
+
+fn extract_indented_code(node: &SyntaxNode, flavor: Flavor) -> String {
+    let commonmark =
+        panache_parser::Dialect::for_flavor(flavor) == panache_parser::Dialect::CommonMark;
+    let quote = crate::syntax::BlockQuote::contains_node(node);
+    let quoted = commonmark
+        && node
+            .parent()
+            .is_some_and(|parent| parent.kind() == SyntaxKind::BLOCK_QUOTE);
     let vitepress = flavor == Flavor::VitePress;
-    let drop_container_indent = fenced_in_blockquote(
-        node,
-        node.children()
-            .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN),
-    );
-
-    for child in node.children_with_tokens() {
-        match child {
-            NodeOrToken::Token(t) => {
-                if (t.kind() == SyntaxKind::WHITESPACE
-                    || (t.kind() == SyntaxKind::LINE_PREFIX && !vitepress))
-                    && !has_fence
-                {
-                    fence_indent.push_str(t.text());
+    let list_code_column = if commonmark && !quoted && !vitepress {
+        list_item_content_column(node).map(|column| column + 4)
+    } else {
+        None
+    };
+    let base_indent = if list_code_column.is_some() || quoted {
+        0
+    } else {
+        4
+    };
+    let mut output = String::new();
+    let mut line_indent = String::new();
+    let mut at_line_start = true;
+    let mut saw_quote_marker = false;
+    for token in node
+        .children()
+        .filter(|child| child.kind() == SyntaxKind::CODE_CONTENT)
+        .flat_map(|child| child.children_with_tokens())
+        .filter_map(NodeOrToken::into_token)
+    {
+        match token.kind() {
+            SyntaxKind::LINE_PREFIX | SyntaxKind::WHITESPACE if at_line_start => {
+                let text = token.text();
+                if token.kind() == SyntaxKind::LINE_PREFIX {
+                    if vitepress {
+                        continue;
+                    }
+                    if !text.trim().is_empty() {
+                        line_indent.clear();
+                        saw_quote_marker = text.ends_with('>');
+                        continue;
+                    }
                 }
+                if let Some(column) = list_code_column {
+                    let start = source_column(&token);
+                    let (spaces, tail) =
+                        strip_code_indent_from(text, start, column.saturating_sub(start), false);
+                    line_indent.extend(std::iter::repeat_n(' ', spaces));
+                    line_indent.push_str(tail);
+                } else if quoted && token.kind() == SyntaxKind::WHITESPACE {
+                    let (spaces, tail) = strip_code_indent_from(
+                        text,
+                        source_column(&token),
+                        4,
+                        quote_tab_indent(&token).is_some(),
+                    );
+                    line_indent.extend(std::iter::repeat_n(' ', spaces));
+                    line_indent.push_str(tail);
+                } else if !commonmark && quote && text.contains('\t') {
+                    let columns = indent_columns_from(text, source_column(&token))
+                        .saturating_sub(usize::from(quote_tab_indent(&token).is_some()));
+                    line_indent.extend(std::iter::repeat_n(' ', columns));
+                } else if saw_quote_marker {
+                    line_indent.push_str(text.strip_prefix(' ').unwrap_or(text));
+                } else {
+                    line_indent.push_str(text);
+                }
+                saw_quote_marker = false;
             }
-            NodeOrToken::Node(n) => match n.kind() {
-                SyntaxKind::CODE_FENCE_OPEN => {
-                    has_fence = true;
-                    fence_indent_cols = indent_columns(&fence_indent);
-                    for child_token in n.children_with_tokens() {
-                        if let NodeOrToken::Node(node) = child_token
-                            && node.kind() == SyntaxKind::CODE_INFO
-                        {
-                            for info_token in node.children_with_tokens() {
-                                if let NodeOrToken::Token(t) = info_token
-                                    && t.kind() == SyntaxKind::CODE_LANGUAGE
-                                {
-                                    language = Some(t.text().to_string());
-                                }
-                            }
-                            info_node = Some(node);
-                        }
+            SyntaxKind::TEXT => {
+                let mut text = token.text();
+                if at_line_start {
+                    let (kept, budget) = strip_indent_columns_budget(&line_indent, base_indent);
+                    output.push_str(kept);
+                    if kept.is_empty() {
+                        text = strip_leading_spaces_budget(text, budget);
                     }
+                    line_indent.clear();
+                    at_line_start = false;
                 }
-                SyntaxKind::CODE_CONTENT => {
-                    let base_indent_cols = if has_fence { fence_indent_cols } else { 4 };
-                    let mut line_content = String::new();
-                    let mut line_indent = String::new();
-                    let mut at_line_start = true;
-                    let mut saw_blockquote_marker = false;
-
-                    for token in n.children_with_tokens() {
-                        match token {
-                            NodeOrToken::Token(t) => match t.kind() {
-                                SyntaxKind::LINE_PREFIX if vitepress => {}
-                                SyntaxKind::LINE_PREFIX
-                                    if at_line_start && !t.text().trim().is_empty() =>
-                                {
-                                    saw_blockquote_marker = true;
-                                }
-                                SyntaxKind::WHITESPACE | SyntaxKind::LINE_PREFIX
-                                    if at_line_start =>
-                                {
-                                    if drop_container_indent {
-                                        saw_blockquote_marker = false;
-                                    } else if saw_blockquote_marker {
-                                        let ws = t.text();
-                                        if let Some(stripped) = ws.strip_prefix(' ') {
-                                            line_indent.push_str(stripped);
-                                        } else {
-                                            line_indent.push_str(ws);
-                                        }
-                                        saw_blockquote_marker = false;
-                                    } else {
-                                        line_indent.push_str(t.text());
-                                    }
-                                }
-                                SyntaxKind::TEXT => {
-                                    saw_blockquote_marker = false;
-                                    if at_line_start && t.text().is_empty() {
-                                        continue;
-                                    }
-                                    let mut text = t.text();
-                                    if at_line_start {
-                                        let (kept, budget) = strip_indent_columns_budget(
-                                            &line_indent,
-                                            base_indent_cols,
-                                        );
-                                        if kept.is_empty() && budget > 0 {
-                                            text = strip_leading_spaces_budget(text, budget);
-                                        }
-                                        line_content.push_str(kept);
-                                        line_indent.clear();
-                                        at_line_start = false;
-                                    }
-                                    line_content.push_str(text);
-                                }
-                                SyntaxKind::NEWLINE => {
-                                    saw_blockquote_marker = false;
-                                    if !at_line_start {
-                                        content.push_str(&line_content);
-                                    }
-                                    content.push('\n');
-                                    line_content.clear();
-                                    line_indent.clear();
-                                    at_line_start = true;
-                                }
-                                _ => {}
-                            },
-                            NodeOrToken::Node(inner_node) => {
-                                let node_text = inner_node.text().to_string();
-                                if node_text.is_empty() {
-                                    continue;
-                                }
-                                if at_line_start {
-                                    line_content.push_str(&strip_indent_columns(
-                                        &line_indent,
-                                        base_indent_cols,
-                                    ));
-                                    line_indent.clear();
-                                    at_line_start = false;
-                                }
-                                line_content.push_str(&node_text);
-                            }
-                        }
-                    }
-
-                    if !at_line_start {
-                        content.push_str(&line_content);
-                    }
-                }
-                _ => {}
-            },
+                output.push_str(text);
+            }
+            SyntaxKind::NEWLINE => {
+                output.push('\n');
+                line_indent.clear();
+                at_line_start = true;
+                saw_quote_marker = false;
+            }
+            _ => {}
         }
     }
-
-    (info_node, language, content)
+    output
 }
 
 /// Split container-stripped code-block `content` into its leading hashpipe
@@ -879,7 +919,7 @@ pub fn collect_code_blocks(
             continue;
         }
 
-        let (info_node, language, content) = extract_code_block_parts(&node, config.flavor);
+        let (info_node, language, content) = extract_code_block_parts(&node, config);
         if content.is_empty() {
             continue;
         }

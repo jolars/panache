@@ -1,0 +1,7 @@
+[^n]: Note
+
+    ```
+    code
+    ```
+
+Outside.

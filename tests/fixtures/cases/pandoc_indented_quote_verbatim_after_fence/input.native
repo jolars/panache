@@ -1,0 +1,9 @@
+[ BulletList
+    [ [ BlockQuote
+          [ CodeBlock ( "" , [] , [] ) ""
+          , RawBlock
+              (Format "tex") "\\begin{verbatim} x \\end{verbatim}"
+          ]
+      ]
+    ]
+]

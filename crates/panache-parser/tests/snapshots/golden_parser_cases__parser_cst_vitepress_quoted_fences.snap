@@ -21,8 +21,9 @@ DOCUMENT@0..235
             BLANK_LINE@14..15 "\n"
           BLOCK_QUOTE_MARKER@15..16 ">"
           WHITESPACE@16..17 " "
-          PARAGRAPH@17..25
-            TEXT@17..24 "  Body."
+          WHITESPACE@17..19 "  "
+          PARAGRAPH@19..25
+            TEXT@19..24 "Body."
             NEWLINE@24..25 "\n"
           VITEPRESS_CONTAINER_CLOSE@25..33
             LINE_PREFIX@25..26 ">"

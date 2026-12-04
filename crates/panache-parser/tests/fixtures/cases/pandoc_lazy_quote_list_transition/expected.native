@@ -1,0 +1,10 @@
+[ BlockQuote
+    [ BulletList
+        [ [ BlockQuote [ BulletList [ [ Plain [ Str "First" ] ] ] ]
+          ]
+        ]
+    , OrderedList
+        ( 2 , Decimal , Period )
+        [ [ Plain [ Str "Next" ] ] , [ Plain [ Str "Sibling" ] ] ]
+    ]
+]

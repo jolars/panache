@@ -1,0 +1,21 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..22
+  LIST@0..22
+    LIST_ITEM@0..22
+      LIST_MARKER@0..1 "-"
+      WHITESPACE@1..2 " "
+      HTML_BLOCK_DIV@2..18
+        HTML_BLOCK_TAG@2..7
+          TEXT@2..6 "<div"
+          TEXT@6..7 ">"
+        PLAIN@7..11
+          TEXT@7..11 "Text"
+        HTML_BLOCK_TAG@11..18
+          TEXT@11..17 "</div>"
+          NEWLINE@17..18 "\n"
+      HORIZONTAL_RULE@18..22
+        HORIZONTAL_RULE@18..21 "---"
+        NEWLINE@21..22 "\n"

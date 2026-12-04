@@ -1,0 +1,3 @@
+flavor = "pandoc"
+[format]
+wrap = "preserve"

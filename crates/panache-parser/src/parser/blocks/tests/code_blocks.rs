@@ -173,6 +173,45 @@ fn bare_fence_with_closing_fence_can_interrupt_paragraph() {
     assert_eq!(get_code_content(&node).unwrap(), "c\n");
 }
 
+#[test]
+fn escaped_backtick_run_does_not_hide_bare_fence() {
+    assert_bare_fence_after_paragraph("a \\```");
+}
+
+#[test]
+fn escaped_backtick_run_in_list_item_does_not_hide_bare_fence() {
+    let input = "- a \\```\n  ```\n  c\n  ```\n";
+    let node = parse_blocks(input);
+
+    assert_eq!(node.text().to_string(), input);
+    let fence = find_first(&node, SyntaxKind::CODE_BLOCK).unwrap();
+    assert_eq!(fence.parent().unwrap().kind(), SyntaxKind::LIST_ITEM);
+}
+
+#[test]
+fn opaque_inline_backticks_do_not_hide_bare_fence() {
+    for paragraph in [
+        r#"a <span title="```">text</span>"#,
+        "a $x```$",
+        "a [text](/```)",
+    ] {
+        assert_bare_fence_after_paragraph(paragraph);
+    }
+}
+
+fn assert_bare_fence_after_paragraph(paragraph: &str) {
+    let input = format!("{paragraph}\n```\nc\n```\n");
+    let node = parse_blocks(&input);
+
+    assert_eq!(node.text().to_string(), input);
+    assert_block_kinds_for_node(
+        &node,
+        &[SyntaxKind::PARAGRAPH, SyntaxKind::CODE_BLOCK],
+        &input,
+    );
+    assert_eq!(get_code_content(&node).unwrap(), "c\n");
+}
+
 /// pandoc: `[ Para [ Str "b", Space, Code ("",[],[]) "r c" ] ]`.
 ///
 /// The counterweight to the case above: a bare fence that closes an inline
@@ -186,6 +225,10 @@ fn bare_fence_closing_an_open_code_span_stays_paragraph_text() {
 
     assert_eq!(node.text().to_string(), input, "parser must be lossless");
     assert_block_kinds_for_node(&node, &[SyntaxKind::PARAGRAPH], input);
+    assert!(
+        node.descendants()
+            .any(|n| n.kind() == SyntaxKind::INLINE_CODE)
+    );
 }
 
 #[test]
@@ -1059,6 +1102,77 @@ fn sibling_list_marker_interrupts_open_dollar_math_in_list_item() {
         2,
         "a sibling list marker must interrupt open `$$` math in the previous item"
     );
+}
+
+#[test]
+fn nested_list_marker_can_be_display_math_within_the_same_item() {
+    for (input, config) in [
+        ("- $$\n  - x\n$$\n- next\n", ParserOptions::default()),
+        (
+            "> - $$\n>   - x\n>   y$$\n- next\n",
+            ParserOptions::default(),
+        ),
+        (
+            "- \\[\n  - x\n  y\\]\n- next\n",
+            single_backslash_math_options(),
+        ),
+    ] {
+        let tree = parse_blocks_with_config(input, &config);
+        assert_eq!(tree.text().to_string(), input);
+        assert_eq!(find_all(&tree, SyntaxKind::DISPLAY_MATH).len(), 1);
+        assert_eq!(find_all(&tree, SyntaxKind::LIST_ITEM).len(), 2);
+    }
+}
+
+#[test]
+fn list_markers_inside_pandoc_display_math_stay_literal() {
+    let mut brackets = single_backslash_math_options();
+    brackets.extensions.tex_math_double_backslash = true;
+    for (input, config) in [
+        ("> - $$\n>   - x% comment\ny$$\n", ParserOptions::default()),
+        ("> - $$$$\n>   - x\n>   $$$$\n", ParserOptions::default()),
+        (concat!("- ", r"\\\[", "\n  - x\n  \\]\n"), brackets),
+    ] {
+        let tree = parse_blocks_with_config(input, &config);
+        assert_eq!(tree.text().to_string(), input);
+        assert_eq!(
+            find_all(&tree, SyntaxKind::DISPLAY_MATH).len(),
+            1,
+            "{input:?}"
+        );
+        assert_eq!(find_all(&tree, SyntaxKind::LIST_ITEM).len(), 1, "{input:?}");
+    }
+}
+
+#[test]
+fn unfinished_math_preserves_inline_html_comment() {
+    let input = "- $$\n  <!-- comment\n  - hidden\n  -->\n";
+    let tree = parse_blocks(input);
+    assert_eq!(tree.text().to_string(), input);
+    assert_eq!(find_all(&tree, SyntaxKind::LIST_ITEM).len(), 1);
+}
+
+#[test]
+fn display_math_lookahead_cannot_cross_the_next_item() {
+    for (input, options) in [
+        ("- $$\n  - child\n- $$\n", ParserOptions::default()),
+        ("> - $$\n>   - child\n- $$\n", ParserOptions::default()),
+        ("- \\[\n  - child\n- \\]\n", single_backslash_math_options()),
+    ] {
+        let tree = parse_blocks_with_config(input, &options);
+        assert_eq!(tree.text().to_string(), input);
+        assert!(find_first(&tree, SyntaxKind::DISPLAY_MATH).is_none());
+        assert_eq!(find_all(&tree, SyntaxKind::LIST_ITEM).len(), 3);
+    }
+}
+
+#[test]
+fn nested_list_follows_display_math_closed_on_a_content_line() {
+    let input = "- $$\n  x$$\n  - child\n  $$\n";
+    let tree = parse_blocks(input);
+    assert_eq!(tree.text().to_string(), input);
+    assert_eq!(find_all(&tree, SyntaxKind::DISPLAY_MATH).len(), 1);
+    assert_eq!(find_all(&tree, SyntaxKind::LIST_ITEM).len(), 2);
 }
 
 #[test]

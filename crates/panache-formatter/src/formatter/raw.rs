@@ -1,7 +1,8 @@
 use crate::directives::extract_directive_from_node;
 use crate::formatter::Formatter;
 use crate::syntax::{
-    AstNode, MystDirective, SyntaxKind, SyntaxNode, TomlMetadata, text_without_line_prefixes,
+    AstNode, MystDirective, SyntaxKind, SyntaxNode, TexBlock, TomlMetadata, quote_tab_indent,
+    text_without_line_prefixes,
 };
 use rowan::NodeOrToken;
 
@@ -9,6 +10,21 @@ use super::code_blocks::{determine_fence_length, strip_leading_spaces_budget};
 use super::math;
 
 impl Formatter {
+    pub(super) fn html_starts_on_marker_line(&self, node: &SyntaxNode) -> bool {
+        let mut previous = node.first_token().and_then(|token| token.prev_token());
+        // A continuation can have prefix tokens immediately before the
+        // opener. The preceding newline still starts a new line.
+        while let Some(prefix) = previous.as_ref().filter(|token| {
+            matches!(
+                token.kind(),
+                SyntaxKind::LINE_PREFIX | SyntaxKind::WHITESPACE
+            )
+        }) {
+            previous = prefix.prev_token();
+        }
+        previous.is_some_and(|token| !token.text().ends_with('\n'))
+    }
+
     /// Format an HTML block, optionally moving its container indentation.
     ///
     /// An HTML block that continues a list item or definition keeps its source
@@ -16,8 +32,8 @@ impl Formatter {
     /// column (normalizing `-   ` to `- `, say), `reindent = Some((from, to))`
     /// swaps the source column `from` for the formatted column `to` on body
     /// lines. The first line skips this adjustment when it follows the list
-    /// marker, whose indentation has already been emitted. Lines that don't
-    /// reach `from`, and ignored regions, keep the source text.
+    /// marker, whose indentation has already been emitted. A Pandoc HTML div
+    /// inside a fenced div can have lazy lines with less than `from` columns.
     pub(super) fn format_html_block_reindented(
         &mut self,
         node: &SyntaxNode,
@@ -25,8 +41,38 @@ impl Formatter {
     ) {
         self.process_format_directive(node);
 
+        let nested_div_reindent = node.kind() == SyntaxKind::HTML_BLOCK_DIV
+            && reindent.is_some_and(|(from, to)| {
+                from > self.container_content_offset(node)
+                    || (from > to
+                        && node
+                            .parent()
+                            .is_some_and(|parent| parent.kind() == SyntaxKind::FENCED_DIV))
+            })
+            && !self.directive_tracker.is_formatting_ignored();
+        let quoted_commonmark_indent = reindent.map(|(from, _)| from).filter(|_| {
+            self.config.dialect() == panache_parser::Dialect::CommonMark
+                && node
+                    .ancestors()
+                    .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE)
+        });
+        let directly_quoted_commonmark = self.config.dialect()
+            == panache_parser::Dialect::CommonMark
+            && node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::BLOCK_QUOTE);
+        let in_quote = node
+            .ancestors()
+            .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE);
+        let keep_lifted_quote_prefixes = in_quote
+            && node.kind() == SyntaxKind::HTML_BLOCK
+            && node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
+            && self.html_starts_on_marker_line(node);
         let mut text = String::new();
         let mut after_marker = false;
+        let mut prefix_start = 0;
         for element in node.descendants_with_tokens() {
             let NodeOrToken::Token(token) = element else {
                 continue;
@@ -36,10 +82,28 @@ impl Formatter {
                 // prefix belongs to the enclosing container, which emits it.
                 if node.kind() == SyntaxKind::HTML_BLOCK_RAW
                     || self.config.dialect() == panache_parser::Dialect::CommonMark
+                    || (nested_div_reindent
+                        && token
+                            .parent()
+                            .is_some_and(|parent| parent.kind() == SyntaxKind::BLANK_LINE))
                 {
                     continue;
                 }
-                if token.text().contains('>') {
+                if keep_lifted_quote_prefixes
+                    && token
+                        .parent_ancestors()
+                        .take_while(|ancestor| ancestor != node)
+                        .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE)
+                {
+                    // This lifted quote carries its outer markers in the
+                    // source. The list formatter can emit those lines as is.
+                    text.push_str(token.text());
+                    continue;
+                }
+                if in_quote && token.text().contains('>') {
+                    // The enclosing quote emits its own list indentation and
+                    // marker. Keep only indentation inside the quote.
+                    text.truncate(prefix_start);
                     after_marker = true;
                 } else if after_marker {
                     after_marker = false;
@@ -49,7 +113,47 @@ impl Formatter {
                 continue;
             }
             after_marker = false;
-            text.push_str(token.text());
+            let raw = token.text();
+            if directly_quoted_commonmark && let Some(columns) = quote_tab_indent(&token) {
+                // The quote consumed the first column of this tab. Once
+                // the formatter emits its own space after '>', only the
+                // tab's remaining source columns belong in the HTML.
+                text.extend(std::iter::repeat_n(' ', columns));
+                text.push_str(&raw[1..]);
+                prefix_start = text.len();
+                continue;
+            }
+            if let Some(from) = quoted_commonmark_indent
+                && (text.is_empty() || text.ends_with('\n'))
+            {
+                let after_spaces = raw.trim_start_matches(' ');
+                let spaces = raw.len() - after_spaces.len();
+                if spaces < from && after_spaces.starts_with('\t') {
+                    // Expand tabs that contribute to the container prefix.
+                    // Tabs after that prefix belong to the raw HTML payload.
+                    let start = crate::syntax::source_column(&token);
+                    let quote_padding = usize::from(quote_tab_indent(&token).is_some());
+                    let mut column = start + spaces;
+                    let mut bytes = spaces;
+                    for byte in after_spaces.bytes() {
+                        if column - start >= from + quote_padding {
+                            break;
+                        }
+                        match byte {
+                            b' ' => column += 1,
+                            b'\t' => column += 4 - column % 4,
+                            _ => break,
+                        }
+                        bytes += 1;
+                    }
+                    text.extend(std::iter::repeat_n(' ', column - start - quote_padding));
+                    text.push_str(&raw[bytes..]);
+                    prefix_start = text.len();
+                    continue;
+                }
+            }
+            text.push_str(raw);
+            prefix_start = text.len();
         }
         // A prefix-only final line still belongs to the raw block without a
         // source newline; the enclosing container must emit that blank line.
@@ -74,15 +178,88 @@ impl Formatter {
         let starts_on_marker_line = node
             .parent()
             .is_none_or(|parent| parent.kind() != SyntaxKind::VITEPRESS_CONTAINER)
-            && node
-                .first_token()
-                .and_then(|token| token.prev_token())
-                .is_some_and(|prev| !prev.text().ends_with('\n'));
-        if let Some((from, to)) = reindent
+            && self.html_starts_on_marker_line(node);
+        if let Some((from, mut to)) = reindent
             && !self.directive_tracker.is_formatting_ignored()
-            && let Some(moved) = reindent_lines(&text, from, to, starts_on_marker_line)
         {
-            text = moved;
+            // The paragraph can own a lazy raw HTML opener's indentation.
+            let from = if matches!(
+                node.kind(),
+                SyntaxKind::HTML_BLOCK_RAW | SyntaxKind::HTML_BLOCK_DIV
+            ) && !starts_on_marker_line
+                && node
+                    .parent()
+                    .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
+                && !node
+                    .ancestors()
+                    .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE)
+            {
+                if let Some(prefix) = node
+                    .first_token()
+                    .and_then(|token| token.prev_token())
+                    .filter(|token| {
+                        token.kind() == SyntaxKind::LINE_PREFIX
+                            && token
+                                .text()
+                                .bytes()
+                                .all(|byte| matches!(byte, b' ' | b'\t'))
+                            && token.parent() == node.prev_sibling()
+                    })
+                {
+                    text.insert_str(0, prefix.text());
+                    let column = Self::advance_col(0, prefix.text());
+                    if super::fenced_divs::is_open_html_div(node) {
+                        // Keep a lazy unclosed div at its opener's column.
+                        // Pushing its body deeper can turn prose into code.
+                        to = to.min(column);
+                    }
+                    column
+                } else if node.kind() == SyntaxKind::HTML_BLOCK_RAW
+                    || node
+                        .prev_sibling()
+                        .is_some_and(|prev| prev.kind() == SyntaxKind::PLAIN)
+                {
+                    // The opener can carry extra indentation beyond the
+                    // list column. Use the shared indent of the raw lines.
+                    let shared = text
+                        .lines()
+                        .filter(|line| !line.trim_matches([' ', '\t', '\r']).is_empty())
+                        .map(|line| {
+                            let bytes = line.len() - line.trim_start_matches([' ', '\t']).len();
+                            Self::advance_col(0, &line[..bytes])
+                        })
+                        .min()
+                        .unwrap_or(from);
+                    if shared == 0 && node.kind() == SyntaxKind::HTML_BLOCK_DIV {
+                        // Moving an outdented div would move its body into the list.
+                        to = 0;
+                    }
+                    shared
+                } else {
+                    from
+                }
+            } else {
+                from
+            };
+            let allow_outdent = nested_div_reindent
+                && self.config.dialect() == panache_parser::Dialect::Pandoc
+                && node
+                    .parent()
+                    .is_some_and(|parent| parent.kind() == SyntaxKind::FENCED_DIV);
+            if let Some(moved) =
+                reindent_container_lines(&text, from, to, starts_on_marker_line, allow_outdent)
+            {
+                text = moved;
+            } else if !node
+                .ancestors()
+                .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE)
+                && node
+                    .prev_sibling()
+                    .is_some_and(|prev| prev.kind() == SyntaxKind::LINE_BLOCK)
+                && let Some(moved) = reindent_lines(&text, 0, to, starts_on_marker_line)
+            {
+                text = moved;
+            }
         }
         self.output.push_str(&text);
         if !text.ends_with('\n') {
@@ -105,12 +282,21 @@ impl Formatter {
         self.output.push_str(&formatted);
     }
 
-    pub(super) fn format_tex_block(&mut self, node: &SyntaxNode) {
+    pub(super) fn format_tex_block(&mut self, node: &SyntaxNode, indent: usize) {
         log::trace!("Formatting TeX block");
-        for child in node.children_with_tokens() {
-            if let NodeOrToken::Token(token) = child {
-                self.output.push_str(token.text());
+        let block = TexBlock::cast(node.clone()).expect("TeX block");
+        let text = block.content(self.config.parser_extensions.four_space_rule);
+        if block.list_item().is_some() {
+            if node
+                .prev_sibling()
+                .is_some_and(|prev| prev.kind() == SyntaxKind::LINE_BLOCK)
+                && !self.output.ends_with("\n\n")
+            {
+                self.output.push('\n');
             }
+            self.append_indented_literal(&text, &" ".repeat(indent), indent);
+        } else {
+            self.output.push_str(&text);
         }
         if !self.output.ends_with('\n') {
             self.output.push('\n');
@@ -141,6 +327,16 @@ pub(super) fn reindent_lines(
     to: usize,
     skip_first_line: bool,
 ) -> Option<String> {
+    reindent_container_lines(text, from, to, skip_first_line, false)
+}
+
+fn reindent_container_lines(
+    text: &str,
+    from: usize,
+    to: usize,
+    skip_first_line: bool,
+    allow_outdent: bool,
+) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     for (i, line) in text.split_inclusive('\n').enumerate() {
         if i == 0 && skip_first_line {
@@ -167,7 +363,13 @@ pub(super) fn reindent_lines(
             bytes += 1;
         }
         if col < from {
-            return None;
+            if !allow_outdent {
+                return None;
+            }
+            // Pandoc retains a short line's leading space in the HTML body.
+            out.push_str(&" ".repeat(to));
+            out.push_str(line);
+            continue;
         }
         out.push_str(&" ".repeat(to + col - from));
         out.push_str(&body[bytes..]);
@@ -221,6 +423,13 @@ fn format_directive_fence(node: &SyntaxNode, minimum_length: usize) -> String {
 
 impl Formatter {
     pub(super) fn myst_directive_fence_offset(&self, node: &SyntaxNode) -> usize {
+        let quote_indent = node
+            .first_token()
+            .and_then(|token| token.prev_token())
+            .filter(|token| token.kind() == SyntaxKind::LINE_PREFIX)
+            .as_ref()
+            .and_then(quote_tab_indent)
+            .unwrap_or_default();
         node.children()
             .find(|child| child.kind() == SyntaxKind::MYST_DIRECTIVE_OPEN)
             .map_or(0, |open| {
@@ -232,6 +441,7 @@ impl Formatter {
                     .sum::<usize>()
                     .saturating_sub(self.container_content_offset(node))
             })
+            + quote_indent
     }
 
     pub(super) fn format_myst_directive(&mut self, node: &SyntaxNode, indent: usize) {

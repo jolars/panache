@@ -6,63 +6,58 @@ use crate::parser::utils::helpers::space_run;
 use crate::syntax::SyntaxKind;
 use rowan::GreenNodeBuilder;
 
-use crate::parser::utils::container_stack::{Container, ContainerStack};
-
 pub(crate) use crate::parser::utils::marker_utils::{
     count_blockquote_markers, try_parse_blockquote_marker,
 };
 
-/// Check if we need a blank line before starting a new blockquote.
-/// Returns true if a blockquote can start here.
-///
-/// `fenced_divs_enabled` lets the first child of a fenced div start a
-/// blockquote without a preceding blank line: Pandoc treats the line right
-/// after a `::: {...}` opener like the start of the document, so a flush
-/// blockquote there is still a blockquote (see issue #310).
-pub(in crate::parser) fn can_start_blockquote(
-    pos: usize,
-    lines: &[&str],
-    fenced_divs_enabled: bool,
-) -> bool {
-    if pos == 0 {
-        return true;
-    }
-    if crate::parser::utils::helpers::is_blank_line(lines[pos - 1]) {
-        return true;
-    }
-    if opens_fenced_div_at_depth(lines[pos - 1], 0, fenced_divs_enabled) {
-        return true;
-    }
-    false
+pub(in crate::parser) const GITHUB_ALERT_MARKERS: [&str; 5] = [
+    "[!TIP]",
+    "[!WARNING]",
+    "[!IMPORTANT]",
+    "[!CAUTION]",
+    "[!NOTE]",
+];
+
+pub(in crate::parser) fn github_alert_marker_len(content: &str) -> Option<usize> {
+    GITHUB_ALERT_MARKERS
+        .into_iter()
+        .find(|marker| *marker == content.trim_end())
+        .map(str::len)
 }
 
-/// Whether `line` opens a fenced div once `depth` enclosing blockquote
-/// markers are stripped from it.
-///
-/// The line after a `::: {...}` opener is quote-startable because Pandoc
-/// treats it like the start of the document. That holds at any nesting
-/// depth, so a div inside a quote (`> ::: note` / `> > quoted`) gets the
-/// same hatch.
-pub(in crate::parser) fn opens_fenced_div_at_depth(
+pub(in crate::parser) fn emit_alert_header(
+    builder: &mut GreenNodeBuilder<'static>,
     line: &str,
-    depth: usize,
-    fenced_divs_enabled: bool,
-) -> bool {
-    if !fenced_divs_enabled {
-        return false;
+    newline: &str,
+    indent: &str,
+    marker_len: usize,
+) {
+    builder.start_node(SyntaxKind::ALERT.into());
+    let header = line.trim_start();
+    let leading = &line[..line.len() - header.len()];
+    for whitespace in [indent, leading] {
+        if !whitespace.is_empty() {
+            builder.token(SyntaxKind::WHITESPACE.into(), whitespace);
+        }
     }
-    let (inner, consumed) = strip_blockquote_markers_counted(line, depth);
-    consumed == depth
-        && crate::parser::blocks::fenced_divs::try_parse_div_fence_open(inner).is_some()
-}
-
-/// Get the current blockquote depth from the container stack.
-pub(in crate::parser) fn current_blockquote_depth(containers: &ContainerStack) -> usize {
-    containers
-        .stack
-        .iter()
-        .filter(|c| matches!(c, Container::BlockQuote { .. }))
-        .count()
+    let (marker, remainder) = header.split_at(marker_len);
+    builder.token(SyntaxKind::ALERT_MARKER.into(), marker);
+    let title_and_padding = remainder.trim_start();
+    let gap = &remainder[..remainder.len() - title_and_padding.len()];
+    let title = title_and_padding.trim_end();
+    if !gap.is_empty() {
+        builder.token(SyntaxKind::WHITESPACE.into(), gap);
+    }
+    if !title.is_empty() {
+        builder.token(SyntaxKind::ALERT_TITLE.into(), title);
+    }
+    let trailing = &title_and_padding[title.len()..];
+    if !trailing.is_empty() {
+        builder.token(SyntaxKind::WHITESPACE.into(), trailing);
+    }
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
+    }
 }
 
 /// Strip exactly n blockquote markers from a line, returning the rest.

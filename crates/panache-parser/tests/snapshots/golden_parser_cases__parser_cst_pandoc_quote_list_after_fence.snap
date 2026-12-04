@@ -1,0 +1,75 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..112
+  BLOCK_QUOTE@0..37
+    BLOCK_QUOTE_MARKER@0..1 ">"
+    WHITESPACE@1..2 " "
+    CODE_BLOCK@2..25
+      CODE_FENCE_OPEN@2..10
+        CODE_FENCE_MARKER@2..5 "```"
+        CODE_INFO@5..9
+          CODE_LANGUAGE@5..9 "text"
+        NEWLINE@9..10 "\n"
+      CODE_CONTENT@10..19
+        LINE_PREFIX@10..11 ">"
+        LINE_PREFIX@11..12 " "
+        TEXT@12..18 "sample"
+        NEWLINE@18..19 "\n"
+      LINE_PREFIX@19..20 ">"
+      LINE_PREFIX@20..21 " "
+      CODE_FENCE_CLOSE@21..25
+        CODE_FENCE_MARKER@21..24 "```"
+        NEWLINE@24..25 "\n"
+    LIST@25..37
+      LIST_ITEM@25..37
+        LIST_MARKER@25..26 "-"
+        WHITESPACE@26..27 " "
+        PLAIN@27..37
+          TEXT@27..36 "Next step"
+          NEWLINE@36..37 "\n"
+  BLANK_LINE@37..38
+    BLANK_LINE@37..38 "\n"
+  LIST@38..58
+    LIST_ITEM@38..58
+      LIST_MARKER@38..39 "-"
+      WHITESPACE@39..40 " "
+      PLAIN@40..58
+        TEXT@40..57 "Outside the quote"
+        NEWLINE@57..58 "\n"
+  BLANK_LINE@58..59
+    BLANK_LINE@58..59 "\n"
+  BLOCK_QUOTE@59..112
+    BLOCK_QUOTE_MARKER@59..60 ">"
+    WHITESPACE@60..61 " "
+    BLOCK_QUOTE@61..112
+      BLOCK_QUOTE_MARKER@61..62 ">"
+      WHITESPACE@62..63 " "
+      CODE_BLOCK@63..90
+        CODE_FENCE_OPEN@63..71
+          CODE_FENCE_MARKER@63..66 "```"
+          CODE_INFO@66..70
+            CODE_LANGUAGE@66..70 "text"
+          NEWLINE@70..71 "\n"
+        CODE_CONTENT@71..82
+          LINE_PREFIX@71..72 ">"
+          LINE_PREFIX@72..73 " "
+          LINE_PREFIX@73..74 ">"
+          LINE_PREFIX@74..75 " "
+          TEXT@75..81 "nested"
+          NEWLINE@81..82 "\n"
+        LINE_PREFIX@82..83 ">"
+        LINE_PREFIX@83..84 " "
+        LINE_PREFIX@84..85 ">"
+        LINE_PREFIX@85..86 " "
+        CODE_FENCE_CLOSE@86..90
+          CODE_FENCE_MARKER@86..89 "```"
+          NEWLINE@89..90 "\n"
+      LIST@90..112
+        LIST_ITEM@90..112
+          LIST_MARKER@90..91 "-"
+          WHITESPACE@91..92 " "
+          PLAIN@92..112
+            TEXT@92..111 "In the nested quote"
+            NEWLINE@111..112 "\n"

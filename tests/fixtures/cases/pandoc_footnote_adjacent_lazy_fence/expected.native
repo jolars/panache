@@ -1,0 +1,11 @@
+[ Para
+    [ Str "See"
+    , Space
+    , Str "note."
+    , Note
+        [ Para [ Str "Note." ]
+        , CodeBlock
+            ( "" , [ "text" ] , [] ) "first value\n  second value"
+        ]
+    ]
+]

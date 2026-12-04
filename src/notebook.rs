@@ -67,10 +67,22 @@ pub fn notebook_without_markdown(input: &str) -> Result<String, NotebookError> {
     })
 }
 
-fn rewrite_sources(
+/// Visit decoded Markdown sources with their one-based notebook cell indices.
+#[doc(hidden)]
+pub fn visit_markdown_sources(
     input: &str,
-    mut replacement: impl FnMut(&str, Source) -> Option<String>,
-) -> Result<String, NotebookError> {
+    mut visit: impl FnMut(usize, &str),
+) -> Result<(), NotebookError> {
+    for_each_markdown_source(input, |index, _, source| match source {
+        Source::Text(text) => visit(index, &text),
+        Source::Lines(lines) => visit(index, &lines.concat()),
+    })
+}
+
+fn for_each_markdown_source(
+    input: &str,
+    mut visit: impl FnMut(usize, &str, Source),
+) -> Result<(), NotebookError> {
     let notebook: Notebook<'_> =
         serde_json::from_str(input).map_err(|e| NotebookError(format!("invalid notebook: {e}")))?;
     if notebook.nbformat != 4 {
@@ -80,7 +92,6 @@ fn rewrite_sources(
         )));
     }
     let _minor = notebook.nbformat_minor;
-    let mut edits = Vec::new();
     for (index, cell) in notebook.cells.iter().enumerate() {
         if cell.cell_type != "markdown" {
             continue;
@@ -96,13 +107,23 @@ fn rewrite_sources(
             .ok_or_else(|| invalid("missing source".into()))?
             .get();
         let source: Source = serde_json::from_str(raw).map_err(|e| invalid(e.to_string()))?;
-        let Some(replacement) = replacement(raw, source) else {
-            continue;
-        };
-        // RawValue borrows this precise slice from `input`; offsets remain UTF-8 boundaries.
-        let start = raw.as_ptr() as usize - input.as_ptr() as usize;
-        edits.push((start..start + raw.len(), replacement));
+        visit(index + 1, raw, source);
     }
+    Ok(())
+}
+
+fn rewrite_sources(
+    input: &str,
+    mut replacement: impl FnMut(&str, Source) -> Option<String>,
+) -> Result<String, NotebookError> {
+    let mut edits = Vec::new();
+    for_each_markdown_source(input, |_, raw, source| {
+        // RawValue borrows this precise slice from `input`; offsets remain UTF-8 boundaries.
+        if let Some(replacement) = replacement(raw, source) {
+            let start = raw.as_ptr() as usize - input.as_ptr() as usize;
+            edits.push((start..start + raw.len(), replacement));
+        }
+    })?;
     let mut output = input.to_owned();
     for (range, replacement) in edits.into_iter().rev() {
         output.replace_range(range, &replacement);

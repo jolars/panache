@@ -1,0 +1,6 @@
+[ BlockQuote
+    [ LineBlock [ [ Str "Verse" ] ]
+    , BulletList
+        [ [ Plain [ Str "One" ] ] , [ Plain [ Str "Two" ] ] ]
+    ]
+]

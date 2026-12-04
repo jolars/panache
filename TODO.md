@@ -242,9 +242,70 @@ analogue; do not re-audit them: call hierarchy, type hierarchy,
 
 ## Parser
 
+### Block parsing
+
+#### Consolidate container boundary decisions
+
+Frame matching, multiline lookahead, and CST emission can interpret the same
+container prefix differently. The formatter sometimes has to recover which
+columns belong to the payload. Resolve the owning frame and the split between
+prefix and payload together. Keep the frame stack, deferred emission, and
+lossless CST.
+
+- [x] **Share the closer scan.** Document and container dispatch use the same
+  scanner with their own continuation rules. For an indented lazy backtick
+  fence in nested Pandoc quotes, the closer can select the owning quote.
+  Quoted Pandoc fences get their own indentation from the typed CST.
+
+- [x] **Pin fenced code boundaries.** Use the parser and formatter golden suites
+  to cover ordinary fences at the document root, in lists, and in block
+  quotes. Vary which lines carry quote markers, how the fence ends, and how
+  tabs cross the container indent. Include a quoted list with hashpipe YAML.
+  Check block structure against Pandoc native output and cmark HTML. The
+  nested quote fixtures pin both an unmarked closer in the outer quote and a
+  marked closer in the inner quote. [Inner quote
+  fixture](tests/fixtures/cases/pandoc_nested_quote_lazy_fence_marked_closer/input.md)
+
+- [x] **Share planning for ordinary fences.** Document and simple list and quote
+  dispatch share the fence plan. CommonMark accepts an unclosed fence up to
+  the owning frame's boundary. Pandoc requires a closer and can accept lazy
+  lines. Emission reuses the continuation prefixes for these fences.
+
+- [x] **Extend the plan to other container stacks.** Reuse the resolved prefix
+  for alternating lists and quotes, body containers, and VitePress fences.
+  Carry the prefix selected by lazy Pandoc quote ownership into emission.
+
+- [x] **Carry the prefix split through to formatting.** Preserve source prefix
+  bytes in the CST and expose the payload through typed code block helpers.
+  Account for a tab's remaining payload columns when it crosses a prefix
+  boundary. Remove the superseded closer scans and formatter indentation
+  inference covered by this path.
+
+- [ ] **Verify each slice.** Check CST losslessness, Pandoc and CommonMark
+  conformance, formatter idempotency, and equivalence between incremental
+  and full parses. Measure release parse throughput and editor latency. The
+  change should retire the duplicate scans or formatter inferences that
+  handled the same decisions. [Performance guide](benches/PERFORMANCE.md)
+
+- [x] **Apply the same approach to list and quote interruptions.** Once the
+  fence slice passes, resolve whether a line continues the paragraph, opens
+  a sibling item, or starts a block in an enclosing frame before committing
+  the transition. Start with lazy quote lines that change list marker type
+  and list boundaries following unfinished display math.
+
+- [x] Reuse fence plans from Pandoc's parent-frame and lazy footnote and
+  definition-body lookahead. Both run their own closer scans before dispatch
+  plans the fence.
+
+- [x] Share closer and prefix planning for fenced math across body containers,
+  alternating lists and quotes, and simple list and quote stacks.
+
 ### Issues
 
 Note any known parser issues here.
+
+- [x] Honor `lists-without-preceding-blankline` when a list interrupts prose at
+  the document root or on a marked line in a block quote.
 
 - [ ] Stop letting `pandoc_ast.rs` drift into a second-stage parser. Load-
   bearing byte-walkers (`split_html_block_by_tags`, `parse_pandoc_blocks`
@@ -258,14 +319,6 @@ Note any known parser issues here.
   projector to recompute it. Each bucket below is its own bounded step,
   verified against pandoc-native + CommonMark (both must stay byte-identical
   or improve).
-
-- [ ] `prepare_yaml_content` is still worth a second look now that the indent
-  gate landed: the dispatcher reaches `detect_prepared` for the same line
-  2-3 times per parse (via `continuation.rs`'s re-detection), so the gate is
-  recomputed for content it has already seen. A per-parse memo would
-  collapse that, but it needs parse-scoped storage (a thread-local cache
-  would retain green trees across parses and would also flatter the
-  benchmark, which reuses one process).
 
 - [x] Fix the CST placement of a restricted ordered marker after an outdented
   mixed-style list. Reproducer (with `\n` denoting newlines):
@@ -300,23 +353,12 @@ no reason.
 
 #### Cost ceilings
 
-- [x] **Defer `refdef_set`'s whole-document scan until reparse fallback.** A
-  successful reparse proves its edit cannot change a reference definition,
-  so it retains the previous set; only a declined attempt scans before the
-  full parse.
+- [x] **Reuse reference labels across safe splices.** A full parse collects
+  labels from recognized definitions.
 
 - [x] **`diff_edit` re-derives an edit the LSP already knows.** Carry the
   coalesced edit through the reparse side channel instead of walking both
   whole texts before every attempt.
-
-- [x] **Share `BlockParserRegistry` across parses.** `Parser` now borrows one
-  lazily initialized process-wide registry instead of allocating and
-  populating a vector of 27 boxed parser trait objects on every parse. The
-  expected small-region exemption still does not pay: with a 4 KiB
-  always-try floor, `multi_change_utf16_4` measured 8.27 us against a 3.85
-  us full parse, and `multi_change_small_4` measured 97.38 us against 44.28
-  us. The fractional guard therefore remains in force for small documents
-  too.
 
 - [ ] **The write-phase medium row is only break-even.** `large_authoring.qmd`
   measures 1.05x end to end (`benches/lsp_write_phase.rs`) where
@@ -437,14 +479,8 @@ the spec files in `assets/pandoc-spec/`.
 - [x] Nested fenced divs
 - [x] Colon count normalization based on nesting
 - [x] Proper formatting with attribute preservation
-- [x] Top-level indented lone `:::` diverges from pandoc. Panache accepted up to
-  3 leading spaces on a closing fence, so `::: outer\ntext\n  :::` closed
-  the div; pandoc instead treats the indented `:::` as paragraph text and
-  leaves the div implicitly closed at EOF (`Str ":::"`). Fixed by tracking
-  the opener's indent on `Container::FencedDiv` and rejecting a closer more
-  indented than its opener in `FencedDivCloseParser` (scoped to the no-list
-  frame so the #439 in-list handling is untouched). Surfaced 2026-07-28
-  while fixing #439.
+- [x] Treat a top-level closing fence indented past its opener as literal text,
+  matching Pandoc.
 - [ ] Nested fenced divs inside a list item are mis-parsed: the outer div is
   left unclosed and its trailing `:::` becomes stray text, which surfaces as
   a `stray-fenced-div-markers` lint false positive (e.g.

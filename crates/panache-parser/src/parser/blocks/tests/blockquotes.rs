@@ -533,338 +533,6 @@ fn blockquote_with_code_block() {
 }
 
 #[test]
-fn dispatcher_blockquote_detection() {
-    use crate::options::ParserOptions;
-    use crate::parser::block_dispatcher::BlockContext;
-    use crate::parser::block_dispatcher::BlockParserRegistry;
-
-    let line = "> Quote";
-    let registry = BlockParserRegistry::new();
-    let ctx = BlockContext {
-        has_blank_before: true,
-        has_blank_before_strict: true,
-        at_document_start: true,
-        in_fenced_div: false,
-        fenced_div_open_indent: None,
-        fenced_div_wraps_list: false,
-        myst_directive_closer: None,
-        blockquote_depth: 0,
-        config: &ParserOptions::default(),
-        diags: crate::parser::diagnostics::Diagnostics::default(),
-        content_indent: 0,
-        indent_to_emit: None,
-        list_indent_info: None,
-        in_list: false,
-        in_definition_list: false,
-        in_marker_only_list_item: false,
-        list_item_unclosed_html_block_tag: None,
-        open_code_span_openers: Vec::new(),
-        paragraph_open: false,
-        list_item_content_open: false,
-        next_line: None,
-        open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
-        restricted_ordered_sublist: false,
-    };
-
-    let prefix = crate::parser::blocks::container_prefix::ContainerPrefix::default();
-    let raw = [line];
-    let stripped = crate::parser::blocks::container_prefix::StrippedLines::new(&raw, 0, &prefix);
-    let result = registry.detect_prepared(&ctx, &stripped);
-    assert!(result.is_some(), "Dispatcher should detect blockquote");
-    let result = result.unwrap();
-    assert_eq!(
-        result.effect,
-        crate::parser::block_dispatcher::BlockEffect::OpenBlockQuote
-    );
-}
-
-#[test]
-fn dispatcher_blockquote_requires_blank_before() {
-    use crate::options::ParserOptions;
-    use crate::parser::block_dispatcher::BlockContext;
-    use crate::parser::block_dispatcher::BlockParserRegistry;
-
-    let line = "> Quote";
-    let registry = BlockParserRegistry::new();
-    let ctx = BlockContext {
-        has_blank_before: false,
-        has_blank_before_strict: false,
-        at_document_start: false,
-        in_fenced_div: false,
-        fenced_div_open_indent: None,
-        fenced_div_wraps_list: false,
-        myst_directive_closer: None,
-        blockquote_depth: 0,
-        config: &ParserOptions::default(),
-        diags: crate::parser::diagnostics::Diagnostics::default(),
-        content_indent: 0,
-        indent_to_emit: None,
-        list_indent_info: None,
-        in_list: false,
-        in_definition_list: false,
-        in_marker_only_list_item: false,
-        list_item_unclosed_html_block_tag: None,
-        open_code_span_openers: Vec::new(),
-        paragraph_open: false,
-        list_item_content_open: false,
-        next_line: None,
-        open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
-        restricted_ordered_sublist: false,
-    };
-
-    let prefix = crate::parser::blocks::container_prefix::ContainerPrefix::default();
-    let raw = [line];
-    let stripped = crate::parser::blocks::container_prefix::StrippedLines::new(&raw, 0, &prefix);
-    let result = registry.detect_prepared(&ctx, &stripped);
-    assert!(
-        result.is_some(),
-        "Dispatcher should still detect blockquote"
-    );
-    let result = result.unwrap();
-    assert_eq!(
-        result.effect,
-        crate::parser::block_dispatcher::BlockEffect::OpenBlockQuote
-    );
-    assert_eq!(
-        result.detection,
-        crate::parser::block_dispatcher::BlockDetectionResult::YesCanInterrupt
-    );
-}
-
-#[test]
-fn dispatcher_blockquote_payload_basic() {
-    use crate::options::ParserOptions;
-    use crate::parser::block_dispatcher::{BlockContext, BlockParserRegistry, BlockQuotePrepared};
-
-    let line = "> Quote";
-    let registry = BlockParserRegistry::new();
-    let ctx = BlockContext {
-        has_blank_before: true,
-        has_blank_before_strict: true,
-        at_document_start: true,
-        in_fenced_div: false,
-        fenced_div_open_indent: None,
-        fenced_div_wraps_list: false,
-        myst_directive_closer: None,
-        blockquote_depth: 0,
-        config: &ParserOptions::default(),
-        diags: crate::parser::diagnostics::Diagnostics::default(),
-        content_indent: 0,
-        indent_to_emit: None,
-        list_indent_info: None,
-        in_list: false,
-        in_definition_list: false,
-        in_marker_only_list_item: false,
-        list_item_unclosed_html_block_tag: None,
-        open_code_span_openers: Vec::new(),
-        paragraph_open: false,
-        list_item_content_open: false,
-        next_line: None,
-        open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
-        restricted_ordered_sublist: false,
-    };
-
-    let prefix = crate::parser::blocks::container_prefix::ContainerPrefix::default();
-    let raw = [line];
-    let stripped = crate::parser::blocks::container_prefix::StrippedLines::new(&raw, 0, &prefix);
-    let result = registry.detect_prepared(&ctx, &stripped).unwrap();
-    let payload = result
-        .payload
-        .as_ref()
-        .and_then(|payload| payload.downcast_ref::<BlockQuotePrepared>())
-        .expect("Expected blockquote payload");
-
-    assert_eq!(payload.depth, 1);
-    assert_eq!(payload.inner_content, "Quote");
-    assert!(payload.can_start);
-    assert!(payload.can_nest);
-}
-
-#[test]
-fn dispatcher_blockquote_payload_nested_requires_blank() {
-    use crate::options::ParserOptions;
-    use crate::parser::block_dispatcher::{BlockContext, BlockParserRegistry, BlockQuotePrepared};
-
-    let lines = ["> Outer", ">> Inner"];
-    let registry = BlockParserRegistry::new();
-    let ctx = BlockContext {
-        has_blank_before: false,
-        has_blank_before_strict: false,
-        at_document_start: false,
-        in_fenced_div: false,
-        fenced_div_open_indent: None,
-        fenced_div_wraps_list: false,
-        myst_directive_closer: None,
-        blockquote_depth: 0,
-        config: &ParserOptions::default(),
-        diags: crate::parser::diagnostics::Diagnostics::default(),
-        content_indent: 0,
-        indent_to_emit: None,
-        list_indent_info: None,
-        in_list: false,
-        in_definition_list: false,
-        in_marker_only_list_item: false,
-        list_item_unclosed_html_block_tag: None,
-        open_code_span_openers: Vec::new(),
-        paragraph_open: false,
-        list_item_content_open: false,
-        next_line: None,
-        open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
-        restricted_ordered_sublist: false,
-    };
-
-    let prefix = crate::parser::blocks::container_prefix::ContainerPrefix::default();
-    let stripped = crate::parser::blocks::container_prefix::StrippedLines::new(&lines, 1, &prefix);
-    let result = registry.detect_prepared(&ctx, &stripped).unwrap();
-    let payload = result
-        .payload
-        .as_ref()
-        .and_then(|payload| payload.downcast_ref::<BlockQuotePrepared>())
-        .expect("Expected blockquote payload");
-
-    assert_eq!(payload.depth, 2);
-    assert_eq!(payload.inner_content, "Inner");
-    assert!(!payload.can_nest);
-}
-
-#[test]
-fn dispatcher_blockquote_ignored_inside_blockquote() {
-    use crate::options::ParserOptions;
-    use crate::parser::block_dispatcher::{BlockContext, BlockParserRegistry};
-
-    let line = "Lazy continuation";
-    let registry = BlockParserRegistry::new();
-    let ctx = BlockContext {
-        has_blank_before: false,
-        has_blank_before_strict: false,
-        at_document_start: false,
-        in_fenced_div: false,
-        fenced_div_open_indent: None,
-        fenced_div_wraps_list: false,
-        myst_directive_closer: None,
-        blockquote_depth: 1,
-        config: &ParserOptions::default(),
-        diags: crate::parser::diagnostics::Diagnostics::default(),
-        content_indent: 0,
-        indent_to_emit: None,
-        list_indent_info: None,
-        in_list: false,
-        in_definition_list: false,
-        in_marker_only_list_item: false,
-        list_item_unclosed_html_block_tag: None,
-        open_code_span_openers: Vec::new(),
-        paragraph_open: false,
-        list_item_content_open: false,
-        next_line: None,
-        open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
-        restricted_ordered_sublist: false,
-    };
-
-    let prefix = crate::parser::blocks::container_prefix::ContainerPrefix::default();
-    let raw = [line];
-    let stripped = crate::parser::blocks::container_prefix::StrippedLines::new(&raw, 0, &prefix);
-    let result = registry.detect_prepared(&ctx, &stripped);
-    assert!(
-        result.is_none(),
-        "Dispatcher should ignore nested blockquote lines"
-    );
-}
-
-#[test]
-fn dispatcher_blockquote_payload_nested_with_blank() {
-    use crate::options::ParserOptions;
-    use crate::parser::block_dispatcher::{BlockContext, BlockParserRegistry, BlockQuotePrepared};
-
-    let lines = ["> Outer", ">", ">> Inner"];
-    let registry = BlockParserRegistry::new();
-    let ctx = BlockContext {
-        has_blank_before: false,
-        has_blank_before_strict: false,
-        at_document_start: false,
-        in_fenced_div: false,
-        fenced_div_open_indent: None,
-        fenced_div_wraps_list: false,
-        myst_directive_closer: None,
-        blockquote_depth: 0,
-        config: &ParserOptions::default(),
-        diags: crate::parser::diagnostics::Diagnostics::default(),
-        content_indent: 0,
-        indent_to_emit: None,
-        list_indent_info: None,
-        in_list: false,
-        in_definition_list: false,
-        in_marker_only_list_item: false,
-        list_item_unclosed_html_block_tag: None,
-        open_code_span_openers: Vec::new(),
-        paragraph_open: false,
-        list_item_content_open: false,
-        next_line: None,
-        open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
-        restricted_ordered_sublist: false,
-    };
-
-    let prefix = crate::parser::blocks::container_prefix::ContainerPrefix::default();
-    let stripped = crate::parser::blocks::container_prefix::StrippedLines::new(&lines, 2, &prefix);
-    let result = registry.detect_prepared(&ctx, &stripped).unwrap();
-    let payload = result
-        .payload
-        .as_ref()
-        .and_then(|payload| payload.downcast_ref::<BlockQuotePrepared>())
-        .expect("Expected blockquote payload");
-
-    assert_eq!(payload.depth, 2);
-    assert_eq!(payload.inner_content, "Inner");
-    assert!(payload.can_nest);
-}
-
-#[test]
-fn dispatcher_blockquote_payload_nested_after_blank_line() {
-    use crate::options::ParserOptions;
-    use crate::parser::block_dispatcher::{BlockContext, BlockParserRegistry, BlockQuotePrepared};
-
-    let lines = ["> Outer", "", ">> Inner"];
-    let registry = BlockParserRegistry::new();
-    let ctx = BlockContext {
-        has_blank_before: true,
-        has_blank_before_strict: true,
-        at_document_start: false,
-        in_fenced_div: false,
-        fenced_div_open_indent: None,
-        fenced_div_wraps_list: false,
-        myst_directive_closer: None,
-        blockquote_depth: 0,
-        config: &ParserOptions::default(),
-        diags: crate::parser::diagnostics::Diagnostics::default(),
-        content_indent: 0,
-        indent_to_emit: None,
-        list_indent_info: None,
-        in_list: false,
-        in_definition_list: false,
-        in_marker_only_list_item: false,
-        list_item_unclosed_html_block_tag: None,
-        open_code_span_openers: Vec::new(),
-        paragraph_open: false,
-        list_item_content_open: false,
-        next_line: None,
-        open_alpha_hint: crate::parser::blocks::lists::OpenListHint::None,
-        restricted_ordered_sublist: false,
-    };
-
-    let prefix = crate::parser::blocks::container_prefix::ContainerPrefix::default();
-    let stripped = crate::parser::blocks::container_prefix::StrippedLines::new(&lines, 2, &prefix);
-    let result = registry.detect_prepared(&ctx, &stripped).unwrap();
-    let payload = result
-        .payload
-        .as_ref()
-        .and_then(|payload| payload.downcast_ref::<BlockQuotePrepared>())
-        .expect("Expected blockquote payload");
-
-    assert_eq!(payload.depth, 2);
-    assert_eq!(payload.inner_content, "Inner");
-    assert!(payload.can_nest);
-}
-
-#[test]
 fn blockquote_depth_change_regression() {
     let input = "# Test: Changing blockquote depth mid-list
 
@@ -1541,9 +1209,7 @@ fn quoted_band_marker_past_tolerance_is_lazy_continuation() {
 /// (`>`), the deeper `>` legitimately opens a `BlockQuote` nested in the
 /// quoted item (pandoc: `[Para "a", BlockQuote [Para "nested quote"]]`).
 /// The outer `> ` of the nested-quote line must be emitted in place,
-/// before the nested `BLOCK_QUOTE` node — buffering it into the item's
-/// `ListItemBuffer` flushed it (plus the next line's marker) as a stray
-/// trailing `PLAIN` after the quote, reordering the document.
+/// before the nested `BLOCK_QUOTE` node.
 #[test]
 fn quoted_item_nested_quote_after_blank_keeps_marker_order() {
     let input = "> - a\n>\n>   > nested quote\n> - b\n";
@@ -1608,4 +1274,22 @@ fn quoted_item_lazy_deeper_marker_stays_in_item_text() {
             "item text `a` must precede the lazy line, got:\n{tree:#?}"
         );
     }
+}
+
+#[test]
+fn lazy_bare_bullet_starts_list_beside_ordered_list() {
+    let input = "> 1. A\n2. B\n-\n";
+    let tree = parse_blocks(input);
+    assert_eq!(tree.text().to_string(), input);
+    let quote = tree
+        .children()
+        .find(|node| node.kind() == SyntaxKind::BLOCK_QUOTE)
+        .unwrap();
+    assert_eq!(
+        quote
+            .children()
+            .filter(|node| node.kind() == SyntaxKind::LIST)
+            .count(),
+        2
+    );
 }

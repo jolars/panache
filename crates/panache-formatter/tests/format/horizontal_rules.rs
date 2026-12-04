@@ -78,6 +78,22 @@ fn compact_rule_adjacent_to_text_in_blockquote_is_idempotent() {
 }
 
 #[test]
+fn pandoc_quoted_rules_keep_setext_candidates_separate() {
+    for (preceding, formatted) in [
+        ("<!-- note -->", "<!-- note -->"),
+        ("<?processing?>", "<?processing?>"),
+        (r"\newcommand{\test}{Hi}", r"\newcommand{\test}{Hi}"),
+        ("***", "---"),
+    ] {
+        let input = format!("- > {preceding}\n  > ***\n");
+        let expected = format!("- > {formatted}\n  >\n  > ---\n");
+        let output = format(&input, Some(compact_config()), None);
+        assert_eq!(output, expected);
+        assert_eq!(format(&output, Some(compact_config()), None), expected);
+    }
+}
+
+#[test]
 fn compact_rule_interrupting_paragraph_gains_blank_lines_under_gfm() {
     let input = "a\n***\nkey: value\n";
     let expected = "a\n\n---\n\nkey: value\n";

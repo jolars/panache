@@ -1,0 +1,6 @@
+[ BulletList
+    [ [ Div ( "" , [] , [] ) [ Plain [ Str "One." ] ]
+      , Div ( "" , [] , [] ) [ Plain [ Str "Two." ] ]
+      ]
+    ]
+]

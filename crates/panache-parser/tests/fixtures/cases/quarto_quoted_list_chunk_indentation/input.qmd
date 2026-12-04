@@ -1,0 +1,7 @@
+> - Example follows.
+>
+>   ```{python}
+>   #| echo: false
+>   if True:
+>       print(1)
+>   ```

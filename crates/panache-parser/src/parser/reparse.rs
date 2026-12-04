@@ -59,13 +59,20 @@
 //! `crate::parser::verify`; `docs/development/lsp.qmd` covers how the host
 //! stores and admits reparse bases.
 
-use std::ops::Range;
+use std::{borrow::Cow, collections::HashSet, ops::Range, sync::Arc};
 
+use rowan::Language;
+
+use super::core::{ParseOrigin, parse_with_origin};
+use super::inlines::refdef_map::definition_labels;
 use crate::options::{Dialect, ParserOptions};
+#[cfg(test)]
+use crate::parser::Parser;
+use crate::parser::SyntaxError;
 use crate::parser::verify::assert_matches_full_parse;
-use crate::parser::{Parser, SyntaxError, populate_refdef_labels};
 use crate::range_utils::find_incremental_restart_offset;
-use crate::syntax::{SyntaxKind, SyntaxNode};
+use crate::syntax::{PanacheLanguage, SyntaxKind, SyntaxNode};
+use rowan::GreenNode;
 
 /// A single contiguous text edit: replace `range` (a byte range in the *old*
 /// text) with `insert`.
@@ -255,6 +262,68 @@ pub enum CostGuards {
 ///
 /// See [`CostGuards`] for who wants the non-default and why.
 pub fn reparse_with_cost_guards(
+    previous: &rowan::GreenNode,
+    errors: &[SyntaxError],
+    edit: &Edit,
+    text: &str,
+    options: &ParserOptions,
+    cost_guards: CostGuards,
+) -> Option<Reparsed> {
+    let mut fragment_options = Cow::Borrowed(options);
+    if options.refdef_labels.is_none() {
+        let labels = if options.extensions.reference_links && text.contains("]:") {
+            definition_labels(SyntaxNode::new_root(previous.clone())).collect()
+        } else {
+            HashSet::new()
+        };
+        fragment_options.to_mut().refdef_labels = Some(Arc::new(labels));
+    }
+    let result = reparse_attempt(previous, errors, edit, text, &fragment_options, cost_guards)?;
+    // A distant edit can expose or hide a definition by changing its block
+    // (for example, closing a code fence). Compare recognized definitions on
+    // either side of the splice before retaining inlines with the old labels.
+    let (start, new_end) = result.reparse_range;
+    if options.extensions.reference_links
+        && !matches!(result.strategy, ReparseStrategy::Token)
+        && (text.get(start..new_end)?.contains("]:")
+            || fragment_options
+                .refdef_labels
+                .as_ref()
+                .is_some_and(|set| !set.is_empty()))
+    {
+        let old_end = new_end.checked_add_signed(-edit.delta())?;
+        if labels_in_range(previous, start..old_end)
+            != labels_in_range(&result.green, start..new_end)
+        {
+            return None;
+        }
+    }
+    assert_matches_full_parse(&result, text, options);
+    Some(result)
+}
+
+fn labels_in_range(green: &GreenNode, range: Range<usize>) -> HashSet<String> {
+    if range.is_empty() {
+        return HashSet::new();
+    }
+    let root = SyntaxNode::new_root(green.clone());
+    let start = rowan::TextSize::new(range.start as u32);
+    root.child_or_token_at_range(rowan::TextRange::at(start, 1.into()))
+        .into_iter()
+        .flat_map(|first| std::iter::successors(Some(first), |child| child.next_sibling_or_token()))
+        .take_while(|child| usize::from(child.text_range().start()) < range.end)
+        .filter_map(rowan::NodeOrToken::into_node)
+        .flat_map(definition_labels)
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+struct EditRanges {
+    old: (usize, usize),
+    new: (usize, usize),
+}
+
+fn reparse_attempt(
     prev_green: &rowan::GreenNode,
     prev_errors: &[SyntaxError],
     edit: &Edit,
@@ -262,18 +331,26 @@ pub fn reparse_with_cost_guards(
     options: &ParserOptions,
     cost_guards: CostGuards,
 ) -> Option<Reparsed> {
-    let mut options = options.clone();
-    populate_refdef_labels(new_text, &mut options);
     let prev_tree = SyntaxNode::new_root(prev_green.clone());
 
-    if let Some(result) = reparse_token(&prev_tree, prev_errors, edit, new_text, &options) {
-        assert_matches_full_parse(&result, new_text, &options);
+    if let Some(result) = reparse_token(&prev_tree, prev_errors, edit, new_text, options) {
         return Some(result);
     }
 
     let old_edit = (edit.range.start, edit.range.end);
 
     let new_edit = edit.new_range();
+    let old_len = usize::from(prev_tree.text_range().end());
+    if old_edit.0 > old_edit.1
+        || old_edit.1 > old_len
+        || !new_text.is_char_boundary(new_edit.0)
+        || !new_text.is_char_boundary(new_edit.1)
+    {
+        return None;
+    }
+    if old_edit == (0, old_len) && new_edit == (0, new_text.len()) {
+        return None;
+    }
     let window_hopeless = window_is_too_wide(cost_guards, new_edit.0, new_text.len());
     let region_hopeless = region_is_too_wide(
         cost_guards,
@@ -284,17 +361,33 @@ pub fn reparse_with_cost_guards(
         return None;
     }
 
+    let guard_html = options.dialect == Dialect::Pandoc && options.extensions.raw_html;
+    let guard_tables = options.extensions.multiline_tables;
+    if guard_html || guard_tables {
+        let removed = covering_text(
+            &prev_tree,
+            rowan::TextRange::new((old_edit.0 as u32).into(), (old_edit.1 as u32).into()),
+        );
+        if (guard_html && changes_pandoc_html_pairing(&prev_tree, edit, new_text, &removed))
+            || (guard_tables && changes_table_blank_lines(edit, new_text, &removed))
+        {
+            return None;
+        }
+    }
+
     if edit_may_touch_refdefs(&prev_tree, old_edit, new_text, new_edit) {
         return None;
     }
 
     if let Some(result) = reparse_region(
         new_text,
-        &options,
+        options,
         &prev_tree,
         prev_errors,
-        old_edit,
-        new_edit,
+        EditRanges {
+            old: old_edit,
+            new: new_edit,
+        },
         cost_guards,
     ) {
         return Some(result);
@@ -302,13 +395,307 @@ pub fn reparse_with_cost_guards(
 
     reparse_ranges(
         new_text,
-        &options,
+        options,
         &prev_tree,
         prev_errors,
-        old_edit,
-        new_edit,
+        EditRanges {
+            old: old_edit,
+            new: new_edit,
+        },
         cost_guards,
     )
+}
+
+/// A Pandoc HTML opener can look like prose until a distant edit completes
+/// its opening tag or balances a rejected native div. The seam probes only
+/// see adjacent blocks, so they cannot verify a splice after such an edit.
+fn changes_pandoc_html_pairing(
+    tree: &SyntaxNode,
+    edit: &Edit,
+    new_text: &str,
+    removed: &str,
+) -> bool {
+    let (start, end) = edit.new_range();
+    let line_start = new_text[..start].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = new_text[end..]
+        .find('\n')
+        .map_or(new_text.len(), |i| end + i);
+
+    new_text[line_start..line_end].contains('<')
+        || removed.contains('<')
+        || pandoc_html_open_tag_before(tree, &new_text[..start])
+}
+
+/// The unchanged prefix can contain a tag whose attribute region reaches
+/// the edit, even when the old CST represents it as prose. Only an opening
+/// tag without its terminating `>` can observe changes to later attributes
+/// or quotes. A complete tag is independent of subsequent prose edits.
+fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
+    use super::blocks::blockquotes::count_blockquote_markers;
+    use super::blocks::html_blocks::html_tag_has_unquoted_gt;
+    use memchr::{memrchr, memrchr2};
+
+    // Find a possible unfinished opener before walking the intervening
+    // text. A fence between candidates can end a code block full of tags.
+    // Use that byte-level hint to avoid looking up every complete HTML tag.
+    let bytes = prefix.as_bytes();
+    let mut search_end = prefix.len();
+    let mut fence_search_end = search_end;
+    let mut fence_hint = None;
+    loop {
+        let Some(offset) = memrchr(b'<', &bytes[..search_end]) else {
+            return false;
+        };
+        if bytes
+            .get(offset + 1..offset + 7)
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(b"/table"))
+            && let Some(start) = closed_html_table_start(tree, prefix, offset)
+        {
+            search_end = start;
+            continue;
+        }
+        let fence = fence_hint.get_or_insert_with(|| {
+            let mut end = fence_search_end;
+            while let Some(last) = memrchr2(b'`', b'~', &bytes[..end]) {
+                if last >= 2 && bytes[last - 2..last] == [bytes[last]; 2] {
+                    return Some(last);
+                }
+                end = last;
+            }
+            None
+        });
+        if fence.is_some_and(|marker| marker > offset) {
+            fence_search_end = offset;
+            fence_hint = None;
+            let range = rowan::TextRange::at((offset as u32).into(), 1.into());
+            if let Some(block) = tree.child_or_token_at_range(range)
+                && block.kind() == SyntaxKind::CODE_BLOCK
+            {
+                let range = block.text_range();
+                if usize::from(range.end()) <= prefix.len() {
+                    search_end = usize::from(range.start());
+                    fence_search_end = search_end;
+                    continue;
+                }
+            }
+        }
+        let before_next_tag = &prefix[offset + 1..search_end];
+        search_end = offset;
+        let tail = &prefix[offset..];
+        let mut lines = before_next_tag.split_inclusive('\n');
+        let first = lines.next().unwrap_or_default();
+        let continuations = lines.take_while(|line| {
+            let content = line.trim_start_matches([' ', '\t']);
+            !content.starts_with(['\r', '\n'])
+                && (!content.starts_with('>')
+                    || memrchr2(b'\n', b'>', &prefix.as_bytes()[..offset])
+                        .is_none_or(|i| prefix.as_bytes()[i] == b'\n'))
+        });
+        // A nearby unquoted terminator settles the guard without a CST
+        // lookup. When the opener followed a quote marker, leave any
+        // subsequent marker for the prefix-aware scan.
+        if html_tag_has_unquoted_gt(first.bytes().chain(continuations.flat_map(str::bytes))) {
+            continue;
+        }
+        if !pandoc_html_block_tag_at(tail) {
+            continue;
+        }
+        if let Some(start) = completed_tag_or_code_start(tree, prefix, offset) {
+            search_end = start;
+            continue;
+        }
+        // A quoted attribute can contain '<' before the terminator.
+        if html_tag_has_unquoted_gt(tail.bytes().take_while(|&byte| byte != b'\n')) {
+            continue;
+        }
+        break;
+    }
+
+    // For each suffix, record whether it closes a tag entered unquoted,
+    // single-quoted, or double-quoted. Prepending a quote swaps the
+    // corresponding entry states. This composes in one backwards pass,
+    // even when a listing contains thousands of apparent openers.
+    let mut raw = [false; 3];
+    let mut quoted = [false; 3];
+    let mut line_end = prefix.len();
+    for line in prefix.rsplit('\n') {
+        let line_start = line_end - line.len();
+        line_end = line_start.saturating_sub(1);
+        let first_marker = line.find('>');
+        let tail = count_blockquote_markers(line.trim_start_matches([' ', '\t'])).1;
+        let quote_prefix_len = line.len() - tail.len();
+        for (offset, byte) in line.bytes().enumerate().rev() {
+            if byte == b'<' {
+                let closes = if first_marker.is_some_and(|marker| marker < offset) {
+                    quoted[0]
+                } else {
+                    raw[0]
+                };
+                if !closes
+                    && pandoc_html_block_tag_at(&line[offset..])
+                    && completed_tag_or_code_start(tree, prefix, line_start + offset).is_none()
+                {
+                    return true;
+                }
+            }
+            update_html_close_state(&mut raw, byte);
+            if offset >= quote_prefix_len {
+                update_html_close_state(&mut quoted, byte);
+            }
+        }
+    }
+    false
+}
+
+// A paired table is bounded by its closing tag. Skip its nested tags in one
+// step, while still looking for an unfinished opener before the table.
+fn closed_html_table_start(tree: &SyntaxNode, prefix: &str, close: usize) -> Option<usize> {
+    let range = rowan::TextRange::at((close as u32).into(), 1.into());
+    let mut node = tree.child_or_token_at_range(range)?.into_node()?;
+    loop {
+        if node.kind() == SyntaxKind::HTML_BLOCK
+            && usize::from(node.text_range().end()) <= prefix.len()
+            && let Some(open) = node
+                .first_child()
+                .filter(|child| child.kind() == SyntaxKind::HTML_BLOCK_TAG)
+            && let Some(end) = node
+                .last_child()
+                .filter(|child| child.kind() == SyntaxKind::HTML_BLOCK_TAG)
+            && open.text_range().end() <= end.text_range().start()
+            && end
+                .children_with_tokens()
+                .filter_map(rowan::NodeOrToken::into_token)
+                .find(|token| {
+                    !matches!(
+                        token.kind(),
+                        SyntaxKind::LINE_PREFIX | SyntaxKind::WHITESPACE
+                    )
+                })
+                .is_some_and(|token| token.text_range().start() == range.start())
+            && open
+                .first_token()
+                .is_some_and(|token| token.text().eq_ignore_ascii_case("<table"))
+            && prefix
+                .as_bytes()
+                .get(close + 7)
+                .is_some_and(|byte| matches!(byte, b'>' | b' ' | b'\t'))
+        {
+            return Some(usize::from(node.text_range().start()));
+        }
+        node = node.child_or_token_at_range(range)?.into_node()?;
+    }
+}
+
+fn completed_tag_or_code_start(tree: &SyntaxNode, prefix: &str, offset: usize) -> Option<usize> {
+    use super::blocks::html_blocks::html_tag_has_unquoted_gt;
+
+    let range = rowan::TextRange::at((offset as u32).into(), 1.into());
+    let mut node = tree.clone();
+    loop {
+        let start = usize::from(node.text_range().start());
+        let end = usize::from(node.text_range().end());
+        if end <= prefix.len() {
+            if node.kind() == SyntaxKind::CODE_BLOCK
+                // A tag on a later line of a code span may start a block
+                // if the edit completes it. Keep guarding those candidates.
+                || (node.kind() == SyntaxKind::INLINE_CODE
+                    && !prefix[start..offset].contains('\n'))
+            {
+                return Some(start);
+            }
+            if node.kind() == SyntaxKind::HTML_BLOCK_TAG {
+                let tag_bytes = node
+                    .descendants_with_tokens()
+                    .filter_map(|element| element.into_token())
+                    .filter(|token| token.kind() != SyntaxKind::LINE_PREFIX)
+                    .flat_map(|token| {
+                        let range = token.text_range();
+                        let start = usize::from(range.start()).max(offset);
+                        prefix
+                            .get(start..usize::from(range.end()))
+                            .unwrap_or_default()
+                            .bytes()
+                    });
+                // A tag wrapper can also contain an incomplete or opaque
+                // tag. Check for its terminator within that wrapper only.
+                return html_tag_has_unquoted_gt(tag_bytes).then_some(offset);
+            }
+        }
+
+        // Stop at the code block itself, even when it has thousands of tokens.
+        node = node.child_or_token_at_range(range)?.into_node()?;
+    }
+}
+
+fn pandoc_html_block_tag_at(text: &str) -> bool {
+    use super::blocks::html_blocks::{HtmlBlockType, try_parse_html_block_start};
+    let after = &text[1..];
+    let name = after.strip_prefix('/').unwrap_or(after);
+    if !name.starts_with(|ch: char| ch.is_ascii_alphabetic()) {
+        return false;
+    }
+    let len = name.bytes().take_while(u8::is_ascii_alphanumeric).count();
+    name[len..]
+        .chars()
+        .next()
+        .is_none_or(|ch| ch.is_whitespace() || matches!(ch, '>' | '/'))
+        && matches!(
+            try_parse_html_block_start(&text[..text.len() - name.len() + len], false),
+            Some(HtmlBlockType::BlockTag { .. })
+        )
+}
+
+fn update_html_close_state(closes: &mut [bool; 3], byte: u8) {
+    match byte {
+        b'>' => closes[0] = true,
+        b'\'' => closes.swap(0, 1),
+        b'"' => closes.swap(0, 2),
+        _ => {}
+    }
+}
+
+/// Multiline borders can pair across regions when a row break is introduced
+/// or removed. Only inspect edits that can change the local line structure.
+fn changes_table_blank_lines(edit: &Edit, new_text: &str, removed: &str) -> bool {
+    fn is_blank_prefix(c: char) -> bool {
+        c.is_whitespace() || c == '>'
+    }
+
+    fn blank_positions(text: &str) -> impl Iterator<Item = usize> + '_ {
+        text.lines()
+            .enumerate()
+            .filter(|(_, line)| line.trim_matches(is_blank_prefix).is_empty())
+            .map(|(i, _)| i)
+    }
+
+    if !removed.trim_matches(is_blank_prefix).is_empty()
+        && !removed.contains(['\n', '\r'])
+        && !edit.insert.contains(['\n', '\r'])
+        && !edit.insert.trim_matches(is_blank_prefix).is_empty()
+    {
+        return false;
+    }
+    let (new_start, new_end) = edit.new_range();
+    let line_start = new_text[..new_start].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = new_text[new_end..]
+        .find('\n')
+        .map_or(new_text.len(), |i| new_end + i + 1);
+    let old_lines = format!(
+        "{}{removed}{}",
+        &new_text[line_start..new_start],
+        &new_text[new_end..line_end],
+    );
+    if blank_positions(&old_lines).eq(blank_positions(&new_text[line_start..line_end])) {
+        return false;
+    }
+    let has_border = |text: &str| {
+        text.lines().any(|line| {
+            let line = line.trim_start_matches([' ', '\t', '>']).trim_end();
+            line.bytes().filter(|&b| b == b'-').count() >= 2
+                && line.bytes().all(|b| matches!(b, b'-' | b' '))
+        })
+    };
+    has_border(new_text) || has_border(&old_lines)
 }
 
 /// The token tier: an edit confined to the interior of one plain-prose `TEXT`
@@ -421,6 +808,23 @@ fn reparse_token(
     }
 
     if !edit_is_past_line_marker_zone(new_text, old_edit.0) {
+        return None;
+    }
+
+    // Editing a prospective attribute can complete an earlier opener.
+    // An edit strictly inside an ASCII word preserves attribute boundaries,
+    // name validity, and quoting. Other edits need a later terminator.
+    if options.dialect == Dialect::Pandoc
+        && options.extensions.raw_html
+        && !(old_leaf.as_bytes()[lo - 1].is_ascii_alphabetic()
+            && old_leaf.as_bytes()[hi].is_ascii_alphabetic()
+            && old_leaf.as_bytes()[lo..hi]
+                .iter()
+                .all(u8::is_ascii_alphabetic)
+            && edit.insert.as_bytes().iter().all(u8::is_ascii_alphabetic))
+        && memchr::memchr(b'>', &new_text.as_bytes()[edit.new_range().1..]).is_some()
+        && pandoc_html_open_tag_before(old_tree, &new_text[..old_edit.0])
+    {
         return None;
     }
 
@@ -620,14 +1024,13 @@ fn reparse_ranges(
     config: &ParserOptions,
     old_tree: &SyntaxNode,
     old_errors: &[SyntaxError],
-    old_edit_range: (usize, usize),
-    new_edit_range: (usize, usize),
+    edit: EditRanges,
     cost_guards: CostGuards,
 ) -> Option<Reparsed> {
     let input_len = input.len();
 
-    let old_edit = normalize_range(old_edit_range)?;
-    let new_edit = normalize_range(new_edit_range)?;
+    let old_edit = normalize_range(edit.old)?;
+    let new_edit = normalize_range(edit.new)?;
     if new_edit.1 > input_len {
         return None;
     }
@@ -669,7 +1072,6 @@ fn reparse_ranges(
         && let Some(result) =
             reparse_section_window(input, config, old_tree, old_errors, section_window)
     {
-        assert_matches_full_parse(&result, input, config);
         return Some(result);
     }
 
@@ -707,9 +1109,8 @@ fn reparse_ranges(
     // to a prefix container. Forward-into-prefix: an indented suffix start
     // can be absorbed by a trailing prefix list, footnote definition, or
     // indented code block even across blank lines, so it also bails.
-    if !seam_is_decoupled(input, new_restart)
-        || !prefix_ends_structurally_decoupled(old_tree, old_restart)
-    {
+    let prefix = retained_prefix(old_tree.green(), old_restart);
+    if !seam_is_decoupled(input, new_restart) || !prefix.is_decoupled() {
         return None;
     }
 
@@ -732,9 +1133,7 @@ fn reparse_ranges(
     // the next non-blank line carries a compatible marker, so a suffix
     // whose first line looks like a list continuation must not be parsed
     // standalone after a retained trailing list.
-    if last_retained_block_can_absorb_marker(old_tree, old_restart)
-        && first_nonblank_line_is_container_marker(suffix_text)
-    {
+    if prefix.can_absorb_marker() && first_nonblank_line_is_container_marker(suffix_text) {
         return None;
     }
 
@@ -749,9 +1148,9 @@ fn reparse_ranges(
     // multiline-table border, so suffix content can turn the retained rule into
     // the top rule of a table that swallows the seam. `prefix_fence_state_is_stable`
     // cannot carry this one — dash runs are far too common for a parity count.
-    if last_retained_block_kind(old_tree, old_restart)
-        .is_some_and(last_retained_block_absorbs_colon_line)
-        && first_nonblank_line_is_definition_marker(suffix_text)
+    if prefix
+        .last_block
+        .is_some_and(|kind| accepts_backward_attachment(kind, suffix_text, config))
     {
         return None;
     }
@@ -764,8 +1163,7 @@ fn reparse_ranges(
     // are far too common for a parity count, so the guard reads the old tree
     // for a rule that actually parsed as one, and only bails when the window
     // has a partner to offer.
-    if retained_prefix_has_thematic_break(old_tree, old_restart) && has_dash_rule_line(suffix_text)
-    {
+    if prefix.has_thematic_break && has_dash_rule_line(suffix_text) {
         return None;
     }
 
@@ -773,13 +1171,13 @@ fn reparse_ranges(
     // pandoc pairs a term with any number of definitions and consecutive items
     // join into one list node, so a full parse has one `DEFINITION_LIST` where
     // the standalone splice has two adjacent ones.
-    if last_retained_block_kind(old_tree, old_restart) == Some(SyntaxKind::DEFINITION_LIST)
+    if prefix.last_block == Some(SyntaxKind::DEFINITION_LIST)
         && has_definition_marker_line(suffix_text)
     {
         return None;
     }
 
-    let (suffix_tree, suffix_errors) = Parser::new(suffix_text, config).parse_with_errors();
+    let (suffix_tree, suffix_errors) = parse_fragment(suffix_text, config, ParseOrigin::Document);
     let errors = merge_incremental_errors(old_errors, new_restart, suffix_errors)?;
 
     // Splice on the green tree directly: retain the prefix children verbatim
@@ -800,7 +1198,6 @@ fn reparse_ranges(
         reparse_range: (new_restart, len),
         strategy: ReparseStrategy::SuffixWindow,
     };
-    assert_matches_full_parse(&result, input, config);
     Some(result)
 }
 
@@ -897,15 +1294,14 @@ fn edit_may_touch_refdefs(
 }
 
 fn covering_text(tree: &SyntaxNode, range: rowan::TextRange) -> String {
+    if range.is_empty() {
+        return String::new();
+    }
     match tree.covering_element(range) {
         rowan::NodeOrToken::Node(node) => {
-            let base = node.text_range().start();
-            node.text()
-                .slice(rowan::TextRange::new(
-                    range.start() - base,
-                    range.end() - base,
-                ))
-                .to_string()
+            let mut text = String::with_capacity(range.len().into());
+            append_green_text(node.green(), range - node.text_range().start(), &mut text);
+            text
         }
         rowan::NodeOrToken::Token(token) => {
             let base = token.text_range().start();
@@ -913,6 +1309,27 @@ fn covering_text(tree: &SyntaxNode, range: rowan::TextRange) -> String {
             let end = usize::from(range.end() - base);
             token.text()[start..end].to_owned()
         }
+    }
+}
+
+/// Read a range without visiting tokens in disjoint subtrees or constructing
+/// red nodes for the matching tokens.
+fn append_green_text(green: &rowan::GreenNodeData, range: rowan::TextRange, text: &mut String) {
+    let mut start = rowan::TextSize::default();
+    for child in green.children() {
+        let end = start + child.text_len();
+        if start >= range.end() {
+            break;
+        }
+        if end > range.start() {
+            let overlap = rowan::TextRange::new(range.start().max(start), range.end().min(end));
+            let local = overlap - start;
+            match child {
+                rowan::NodeOrToken::Node(node) => append_green_text(node, local, text),
+                rowan::NodeOrToken::Token(token) => text.push_str(&token.text()[local]),
+            }
+        }
+        start = end;
     }
 }
 
@@ -1014,61 +1431,63 @@ fn prefix_fence_state_is_stable(prefix: &str, config: &ParserOptions) -> bool {
         && prefix.matches("<!--").count() == prefix.matches("-->").count()
 }
 
-/// Whether the retained prefix is *structurally* decoupled at `boundary`:
-/// the last retained top-level child must be a `BLANK_LINE` node (or
-/// nothing is retained). The textual blank-line check in
-/// [`seam_is_decoupled`] is blind to containment — an unterminated
-/// container (open `:::` div, fence, comment) can hold the seam's blank
-/// line *inside* itself and still absorb anything appended after it, which
-/// this check catches because the blank line is then not a top-level
-/// child.
-fn prefix_ends_structurally_decoupled(old_tree: &SyntaxNode, boundary: usize) -> bool {
-    old_tree
-        .children_with_tokens()
-        .take_while(|child| usize::from(child.text_range().end()) <= boundary)
-        .last()
-        .is_none_or(|child| child.kind() == SyntaxKind::BLANK_LINE)
+#[derive(Default)]
+struct RetainedPrefix {
+    last_child: Option<SyntaxKind>,
+    last_block: Option<SyntaxKind>,
+    has_thematic_break: bool,
 }
 
-fn last_retained_block_can_absorb_marker(old_tree: &SyntaxNode, boundary: usize) -> bool {
-    old_tree
-        .children()
-        .take_while(|child| usize::from(child.text_range().end()) <= boundary)
-        .filter(|child| child.kind() != SyntaxKind::BLANK_LINE)
-        .last()
-        .is_some_and(|child| {
-            matches!(
-                child.kind(),
-                SyntaxKind::LIST | SyntaxKind::DEFINITION_LIST | SyntaxKind::BLOCK_QUOTE
-            )
-        })
+impl RetainedPrefix {
+    /// A blank line inside an unterminated container cannot decouple a seam.
+    /// Check that the last retained child is itself a blank line.
+    fn is_decoupled(&self) -> bool {
+        self.last_child
+            .is_none_or(|kind| kind == SyntaxKind::BLANK_LINE)
+    }
+
+    fn can_absorb_marker(&self) -> bool {
+        matches!(
+            self.last_block,
+            Some(SyntaxKind::LIST | SyntaxKind::DEFINITION_LIST | SyntaxKind::BLOCK_QUOTE)
+        )
+    }
 }
 
-fn last_retained_block_kind(old_tree: &SyntaxNode, boundary: usize) -> Option<SyntaxKind> {
-    old_tree
-        .children()
-        .take_while(|child| usize::from(child.text_range().end()) <= boundary)
-        .filter(|child| child.kind() != SyntaxKind::BLANK_LINE)
-        .last()
-        .map(|child| child.kind())
+fn retained_prefix(green: &rowan::GreenNodeData, boundary: usize) -> RetainedPrefix {
+    let mut prefix = RetainedPrefix::default();
+    let mut end = 0;
+    for child in green.children() {
+        end += usize::from(child.text_len());
+        if end > boundary {
+            break;
+        }
+        let kind = PanacheLanguage::kind_from_raw(child.kind());
+        prefix.last_child = Some(kind);
+        if matches!(child, rowan::NodeOrToken::Node(_)) && kind != SyntaxKind::BLANK_LINE {
+            prefix.last_block = Some(kind);
+            prefix.has_thematic_break |= kind == SyntaxKind::HORIZONTAL_RULE;
+        }
+    }
+    prefix
 }
 
-fn last_retained_block_absorbs_colon_line(kind: SyntaxKind) -> bool {
-    matches!(
-        kind,
-        SyntaxKind::PARAGRAPH
-            | SyntaxKind::SIMPLE_TABLE
-            | SyntaxKind::MULTILINE_TABLE
-            | SyntaxKind::PIPE_TABLE
-            | SyntaxKind::GRID_TABLE
-    )
-}
-
-fn retained_prefix_has_thematic_break(old_tree: &SyntaxNode, boundary: usize) -> bool {
-    old_tree
-        .children()
-        .take_while(|child| usize::from(child.text_range().end()) <= boundary)
-        .any(|child| child.kind() == SyntaxKind::HORIZONTAL_RULE)
+fn accepts_backward_attachment(kind: SyntaxKind, text: &str, config: &ParserOptions) -> bool {
+    let Some(line) = text.lines().find(|line| !line.trim().is_empty()) else {
+        return false;
+    };
+    match kind {
+        SyntaxKind::PARAGRAPH => is_definition_marker_line(line),
+        SyntaxKind::SIMPLE_TABLE
+        | SyntaxKind::MULTILINE_TABLE
+        | SyntaxKind::PIPE_TABLE
+        | SyntaxKind::GRID_TABLE => {
+            is_definition_marker_line(line)
+                || (config.extensions.table_captions
+                    && super::blocks::tables::is_table_caption_start(line))
+        }
+        _ => false,
+    }
 }
 
 fn has_dash_rule_line(text: &str) -> bool {
@@ -1076,20 +1495,6 @@ fn has_dash_rule_line(text: &str) -> bool {
         let trimmed = line.trim();
         trimmed.len() >= 3 && trimmed.bytes().all(|b| b == b'-')
     })
-}
-
-/// Whether the first non-blank line of `text` is a definition-list marker
-/// line (`:` or `~` followed by space or end of line).
-///
-/// Distinct from [`first_nonblank_line_is_container_marker`] in what it
-/// couples to: a container marker continues an open *container*, while a
-/// definition marker reaches back and rewrites the preceding *paragraph*.
-/// `:::` and `~~~` are fence openers, not markers, so the rest of the run must
-/// not be another delimiter character.
-fn first_nonblank_line_is_definition_marker(text: &str) -> bool {
-    text.lines()
-        .find(|line| !line.trim().is_empty())
-        .is_some_and(is_definition_marker_line)
 }
 
 fn is_definition_marker_line(line: &str) -> bool {
@@ -1142,8 +1547,8 @@ fn first_nonblank_line_is_container_marker(text: &str) -> bool {
 /// `|| ctx.has_blank_before` escape, and each would therefore be manufactured
 /// where a full parse refuses:
 ///
-/// - a pandoc `%` title block (`PandocTitleBlockParser::detect_prepared`),
-/// - a MultiMarkdown title block (`MmdTitleBlockParser::detect_prepared`),
+/// - a pandoc `%` title block,
+/// - a MultiMarkdown title block,
 /// - under the CommonMark dialect, a YAML metadata block: those readers
 ///   recognize YAML only as frontmatter, and read a body `---` as a thematic
 ///   break. This one also manufactures *syntax errors*, malformed YAML being
@@ -1338,8 +1743,9 @@ fn reparse_section_window(
         return None;
     }
 
+    let prefix = retained_prefix(old_tree.green(), section_window.old_start);
     if !seam_is_decoupled(input, section_window.new_start)
-        || !prefix_ends_structurally_decoupled(old_tree, section_window.old_start)
+        || !prefix.is_decoupled()
         || !prefix_fence_state_is_stable(&input[..section_window.new_start], config)
     {
         return None;
@@ -1353,31 +1759,29 @@ fn reparse_section_window(
         return None;
     }
 
-    if last_retained_block_can_absorb_marker(old_tree, section_window.old_start)
-        && first_nonblank_line_is_container_marker(window_text)
+    if prefix.can_absorb_marker() && first_nonblank_line_is_container_marker(window_text) {
+        return None;
+    }
+    if prefix
+        .last_block
+        .is_some_and(|kind| accepts_backward_attachment(kind, window_text, config))
     {
         return None;
     }
-    if last_retained_block_kind(old_tree, section_window.old_start)
-        .is_some_and(last_retained_block_absorbs_colon_line)
-        && first_nonblank_line_is_definition_marker(window_text)
-    {
+    if prefix.has_thematic_break && has_dash_rule_line(window_text) {
         return None;
     }
-    if retained_prefix_has_thematic_break(old_tree, section_window.old_start)
-        && has_dash_rule_line(window_text)
-    {
-        return None;
-    }
-    if last_retained_block_kind(old_tree, section_window.old_start)
-        == Some(SyntaxKind::DEFINITION_LIST)
+    if prefix.last_block == Some(SyntaxKind::DEFINITION_LIST)
         && has_definition_marker_line(window_text)
     {
         return None;
     }
 
-    let (tail_tree, tail_errors) =
-        Parser::new(&input[section_window.new_start..], config).parse_with_errors();
+    let (tail_tree, tail_errors) = parse_fragment(
+        &input[section_window.new_start..],
+        config,
+        super::core::ParseOrigin::Document,
+    );
     let errors = merge_incremental_errors(old_errors, section_window.new_start, tail_errors)?;
     let tail_green = tail_tree.green();
     let window_len = section_window.new_end - section_window.new_start;
@@ -1565,16 +1969,35 @@ fn green_children(tree: &SyntaxNode) -> Vec<GreenChild> {
         .collect()
 }
 
+#[cfg(test)]
+thread_local! {
+    static PARSED_FRAGMENT_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn parse_fragment(
+    text: &str,
+    options: &ParserOptions,
+    origin: ParseOrigin,
+) -> (SyntaxNode, Vec<SyntaxError>) {
+    #[cfg(test)]
+    PARSED_FRAGMENT_BYTES.with(|bytes| bytes.set(bytes.get() + text.len()));
+    parse_with_origin(text, options, origin)
+}
+
 fn parse_fragment_at(
     text: &str,
     offset: usize,
     config: &ParserOptions,
 ) -> (SyntaxNode, Vec<SyntaxError>) {
-    if offset == 0 {
-        Parser::new(text, config).parse_with_errors()
-    } else {
-        Parser::new_fragment(text, config).parse_with_errors()
-    }
+    parse_fragment(
+        text,
+        config,
+        if offset == 0 {
+            ParseOrigin::Document
+        } else {
+            ParseOrigin::Fragment
+        },
+    )
 }
 
 /// Lines whose reading can pair with a partner *arbitrarily far away* in the
@@ -1747,14 +2170,17 @@ fn reparse_region(
     config: &ParserOptions,
     old_tree: &SyntaxNode,
     old_errors: &[SyntaxError],
-    old_edit: (usize, usize),
-    new_edit: (usize, usize),
+    EditRanges {
+        old: old_edit,
+        new: new_edit,
+    }: EditRanges,
     cost_guards: CostGuards,
 ) -> Option<Reparsed> {
     if old_tree.kind() != SyntaxKind::DOCUMENT {
         return None;
     }
-    if old_edit.1 > usize::from(old_tree.text_range().end()) {
+    let old_len = usize::from(old_tree.text_range().end());
+    if old_edit.1 > old_len {
         return None;
     }
 
@@ -1782,13 +2208,15 @@ fn reparse_region(
         return None;
     }
 
-    // TOML front matter can follow blank lines or a BOM. Include that prefix
-    // so the fragment retains the document origin needed to recognize it.
-    if config.extensions.toml_metadata_block
-        && region.start > 0
-        && input[..region.start]
-            .lines()
-            .all(|line| line.trim_start_matches('\u{feff}').trim().is_empty())
+    // The first nonblank region can depend on the document's leading blanks.
+    // In Pandoc, they allow a Setext heading that starts with a quote marker.
+    // TOML front matter can also follow a BOM.
+    if region.start > 0
+        && ((config.dialect == Dialect::Pandoc && region.prev.is_none())
+            || (config.extensions.toml_metadata_block
+                && input[..region.start]
+                    .lines()
+                    .all(|line| line.trim_start_matches('\u{feff}').trim().is_empty())))
     {
         region.start = 0;
         region.prev = None;
@@ -1803,22 +2231,23 @@ fn reparse_region(
         return None;
     }
 
-    let old_text = old_tree.text().to_string();
+    let old_region = covering_text(
+        old_tree,
+        rowan::TextRange::new((region.start as u32).into(), (region.end as u32).into()),
+    );
     let fragment = &input[region.start..new_region_end];
     // Markdown edits can expose a table or code block's tags to a distant
     // closer without changing the tags themselves. Bounded seam parses cannot
     // prove that pairing is stable, so leave these regions to the window tiers.
     if config.extensions.hugo_shortcodes
-        && [&old_text[region.start..region.end], fragment]
+        && [old_region.as_str(), fragment]
             .iter()
             .any(|text| text.contains("{{<") || text.contains("{{%"))
     {
         return None;
     }
-    if long_range_pairing_lines(
-        &old_text[region.start..region.end],
-        config.extensions.hugo_shortcodes,
-    ) != long_range_pairing_lines(fragment, config.extensions.hugo_shortcodes)
+    if long_range_pairing_lines(&old_region, config.extensions.hugo_shortcodes)
+        != long_range_pairing_lines(fragment, config.extensions.hugo_shortcodes)
     {
         return None;
     }
@@ -1828,9 +2257,10 @@ fn reparse_region(
     let old_children = green_children(old_tree);
 
     if let Some((prev_start, prev_end)) = region.prev {
-        let guard = format!("{}{}", &old_text[prev_start..region.start], fragment);
+        // These bytes precede the edit, so the old and new offsets agree.
+        let guard = input.get(prev_start..new_region_end)?;
         let seam = region.start - prev_start;
-        let (parsed, _) = parse_fragment_at(&guard, prev_start, config);
+        let (parsed, _) = parse_fragment_at(guard, prev_start, config);
         let (before, after) = split_children_at(&parsed, seam)?;
         if after != frag_children {
             return None;
@@ -1841,11 +2271,13 @@ fn reparse_region(
         debug_assert!(prev_end <= region.start);
     }
 
-    let tail_end = region.next.map_or(old_text.len(), |(_, end)| end);
+    let tail_end = region.next.map_or(old_len, |(_, end)| end);
     if tail_end > region.end {
-        let guard = format!("{}{}", fragment, &old_text[region.end..tail_end]);
+        // The unchanged suffix starts at new_region_end in the edited text.
+        let new_tail_end = new_region_end + (tail_end - region.end);
+        let guard = input.get(region.start..new_tail_end)?;
         let seam = fragment.len();
-        let (parsed, _) = parse_fragment_at(&guard, region.start, config);
+        let (parsed, _) = parse_fragment_at(guard, region.start, config);
         let (before, after) = split_children_at(&parsed, seam)?;
         if before != frag_children {
             return None;
@@ -1868,7 +2300,6 @@ fn reparse_region(
         reparse_range: (region.start, new_region_end),
         strategy: ReparseStrategy::Region,
     };
-    assert_matches_full_parse(&result, input, config);
     Some(result)
 }
 
@@ -1888,6 +2319,42 @@ fn children_covering(
 mod tests {
     use super::*;
     use crate::parser::{SyntaxErrorSource, parse, parse_with_errors};
+
+    #[test]
+    fn pandoc_multiline_html_guard_requires_an_unquoted_tag_end() {
+        let options = ParserOptions::default();
+        for prefix in ["<div\n id=\"Attr >\n\n", "> <div\n> id=attr\n> more\n"] {
+            let tree = super::super::Parser::new(prefix, &options).parse();
+            assert!(pandoc_html_open_tag_before(&tree, prefix), "{prefix:?}");
+        }
+
+        for prefix in [
+            "<div\n id=\"Attr >\"\n class=\"note\">\n\n</div>\n\n",
+            "<div\n id=\"Attr >\"\n>\n\n</div>\n\n",
+        ] {
+            let tree = super::super::Parser::new(prefix, &options).parse();
+            assert!(!pandoc_html_open_tag_before(&tree, prefix), "{prefix:?}");
+        }
+    }
+
+    #[test]
+    fn pandoc_multiline_html_guard_skips_a_closed_table() {
+        let options = ParserOptions::default();
+        let table = "<table>\n<tr><td>Cell</td></tr>\n</table>\n\n";
+        for preceding in ["# Intro\n\n", "<div\n id=\"Attr >\n\n"] {
+            let prefix = format!("{preceding}{table}");
+            let tree = super::super::Parser::new(&prefix, &options).parse();
+            let close = prefix.find("</table>").unwrap();
+            assert_eq!(
+                closed_html_table_start(&tree, &prefix, close),
+                Some(preceding.len())
+            );
+            assert_eq!(
+                pandoc_html_open_tag_before(&tree, &prefix),
+                preceding.starts_with("<div")
+            );
+        }
+    }
 
     fn edit(range: Range<usize>, insert: &str) -> Edit {
         Edit {
@@ -2029,8 +2496,10 @@ mod tests {
                 &options,
                 &old_tree,
                 &old_errors,
-                (at, at + 4),
-                (at, at + 4),
+                EditRanges {
+                    old: (at, at + 4),
+                    new: (at, at + 4),
+                },
                 CostGuards::Enforced,
             )
             .map(|reparsed| {
@@ -2107,7 +2576,9 @@ mod tests {
 
     fn full_parse(input: &str, options: &ParserOptions) -> Spliced {
         let mut options = options.clone();
-        populate_refdef_labels(input, &mut options);
+        options.refdef_labels = Some(crate::parser::core::collect_document_labels(
+            input, &options,
+        ));
         let (tree, errors) = Parser::new(input, &options).parse_with_errors();
         let len: usize = tree.text_range().end().into();
         Spliced {
@@ -2190,7 +2661,9 @@ mod tests {
         options: ParserOptions,
     ) -> Spliced {
         let mut options = options;
-        populate_refdef_labels(input, &mut options);
+        options.refdef_labels = Some(crate::parser::core::collect_document_labels(
+            input, &options,
+        ));
         let (old_tree, old_errors) = Parser::new(input, &options).parse_with_errors();
         let updated = apply_edit(input, (at, at), insert);
         match reparse_ranges(
@@ -2198,8 +2671,10 @@ mod tests {
             &options,
             &old_tree,
             &old_errors,
-            (at, at),
-            (at, at + insert.len()),
+            EditRanges {
+                old: (at, at),
+                new: (at, at + insert.len()),
+            },
             CostGuards::Enforced,
         ) {
             Some(reparsed) => Spliced {
@@ -3299,7 +3774,7 @@ mod tests {
     }
 
     #[test]
-    fn covering_text_agrees_with_a_whole_tree_slice() {
+    fn covering_text_matches_source_at_every_char_boundary() {
         let options = ParserOptions::default();
         for input in [
             "# Title\n\nAlpha para.\n\n- one\n- two\n\nGamma para.\n",
@@ -3314,16 +3789,13 @@ mod tests {
                     if !input.is_char_boundary(start) || !input.is_char_boundary(end) {
                         continue;
                     }
-                    if start == end {
-                        continue;
-                    }
                     let range = rowan::TextRange::new(
                         rowan::TextSize::new(start as u32),
                         rowan::TextSize::new(end as u32),
                     );
                     assert_eq!(
                         covering_text(&tree, range),
-                        tree.text().slice(range).to_string(),
+                        input[start..end],
                         "covering_text diverged at {start}..{end} in {input:?}"
                     );
                 }
@@ -3526,5 +3998,97 @@ mod tests {
             input.push_str(&format!("Filler paragraph number {index}.\n\n"));
         }
         input
+    }
+
+    fn reparse_and_measure_fragment_bytes(
+        previous: &rowan::GreenNode,
+        edit: &Edit,
+        text: &str,
+        options: &ParserOptions,
+    ) -> (Option<Reparsed>, usize) {
+        PARSED_FRAGMENT_BYTES.with(|bytes| bytes.set(0));
+        let result = reparse(previous, &[], edit, text, options);
+        (result, PARSED_FRAGMENT_BYTES.with(|bytes| bytes.get()))
+    }
+
+    #[test]
+    fn window_strategies_parse_less_than_a_full_document() {
+        let options = ParserOptions::for_flavor(crate::Flavor::Quarto);
+        for (text, needle, expected) in [
+            (
+                "para one\n\npara two\n\npara three\n\npara four\n\npara five\n",
+                "five",
+                ReparseStrategy::SuffixWindow,
+            ),
+            (
+                "# Intro\n\nalpha\n\n# Middle\n\nbeta section\n\n# End\n\nomega\n",
+                "section",
+                ReparseStrategy::SectionWindow,
+            ),
+        ] {
+            let base = Parser::new(text, &options).parse();
+            let offset = text.find(needle).unwrap();
+            let edit = Edit {
+                range: offset..offset + needle.len(),
+                insert: needle.to_ascii_uppercase(),
+            };
+            let updated = edit.apply(text);
+            let (parsed, scanned) = reparse_and_measure_fragment_bytes(
+                &base.green().to_owned(),
+                &edit,
+                &updated,
+                &options,
+            );
+            let parsed = parsed.unwrap();
+            assert_eq!(parsed.strategy, expected);
+            assert!((1..updated.len()).contains(&scanned));
+            assert_eq!(
+                &*parsed.green,
+                Parser::new(&updated, &options).parse().green()
+            );
+        }
+    }
+
+    #[test]
+    fn local_splices_bound_fragment_work_and_global_edits_decline_before_parsing() {
+        let options = ParserOptions::for_flavor(crate::Flavor::Quarto);
+        let text = format!(
+            "# Title\n\nOriginal local prose.\n\n{}[label]: /old\n",
+            "Unaffected prose.\n\n".repeat(100),
+        );
+        let base = Parser::new(&text, &options).parse();
+        let previous = base.green().to_owned();
+        for (needle, replacement, expected) in [
+            ("local", "nearby", Some(ReparseStrategy::Token)),
+            (
+                "Original local prose.",
+                "Revised *prose*.",
+                Some(ReparseStrategy::Region),
+            ),
+            ("/old", "/new", None),
+        ] {
+            let start = text.find(needle).unwrap();
+            let edit = Edit {
+                range: start..start + needle.len(),
+                insert: replacement.into(),
+            };
+            let updated = edit.apply(&text);
+            let (result, bytes) =
+                reparse_and_measure_fragment_bytes(&previous, &edit, &updated, &options);
+            assert_eq!(result.as_ref().map(|result| result.strategy), expected);
+            if let Some(result) = result {
+                assert_eq!(
+                    &*result.green,
+                    Parser::new(&updated, &options).parse().green()
+                );
+                match result.strategy {
+                    ReparseStrategy::Token => assert_eq!(bytes, 0),
+                    ReparseStrategy::Region => assert!((1..updated.len() / 4).contains(&bytes)),
+                    strategy => panic!("unexpected strategy {strategy:?}"),
+                }
+            } else {
+                assert_eq!(bytes, 0);
+            }
+        }
     }
 }

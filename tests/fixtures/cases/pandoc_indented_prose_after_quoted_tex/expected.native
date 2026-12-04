@@ -1,0 +1,5 @@
+[ BlockQuote
+    [ RawBlock (Format "tex") "\\newcommand{\\site}{Site}"
+    , Para [ Str "Example." ]
+    ]
+]

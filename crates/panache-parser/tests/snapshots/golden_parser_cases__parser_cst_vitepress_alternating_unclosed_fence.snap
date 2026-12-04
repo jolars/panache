@@ -1,0 +1,53 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..63
+  LIST@0..63
+    LIST_ITEM@0..63
+      LIST_MARKER@0..1 "-"
+      WHITESPACE@1..2 " "
+      BLOCK_QUOTE@2..63
+        BLOCK_QUOTE_MARKER@2..3 ">"
+        WHITESPACE@3..4 " "
+        VITEPRESS_CONTAINER@4..63
+          VITEPRESS_CONTAINER_OPEN@4..13
+            VITEPRESS_CONTAINER_FENCE@4..7 ":::"
+            WHITESPACE@7..8 " "
+            VITEPRESS_CONTAINER_TYPE@8..12 "info"
+            NEWLINE@12..13 "\n"
+          WHITESPACE@13..15 "  "
+          BLOCK_QUOTE_MARKER@15..16 ">"
+          WHITESPACE@16..17 " "
+          LIST@17..55
+            LIST_ITEM@17..41
+              LIST_MARKER@17..18 "-"
+              WHITESPACE@18..19 " "
+              CODE_BLOCK@19..41
+                CODE_FENCE_OPEN@19..27
+                  CODE_FENCE_MARKER@19..22 "```"
+                  CODE_INFO@22..26
+                    CODE_LANGUAGE@22..26 "text"
+                  NEWLINE@26..27 "\n"
+                CODE_CONTENT@27..41
+                  LINE_PREFIX@27..29 "  "
+                  LINE_PREFIX@29..30 ">"
+                  LINE_PREFIX@30..31 " "
+                  LINE_PREFIX@31..33 "  "
+                  TEXT@33..40 "payload"
+                  NEWLINE@40..41 "\n"
+            WHITESPACE@41..43 "  "
+            BLOCK_QUOTE_MARKER@43..44 ">"
+            WHITESPACE@44..45 " "
+            LIST_ITEM@45..55
+              LIST_MARKER@45..46 "-"
+              WHITESPACE@46..47 " "
+              PLAIN@47..55
+                TEXT@47..54 "sibling"
+                NEWLINE@54..55 "\n"
+          VITEPRESS_CONTAINER_CLOSE@55..63
+            LINE_PREFIX@55..57 "  "
+            LINE_PREFIX@57..58 ">"
+            LINE_PREFIX@58..59 " "
+            VITEPRESS_CONTAINER_FENCE@59..62 ":::"
+            NEWLINE@62..63 "\n"

@@ -1,0 +1,5 @@
+[ OrderedList
+    ( 1 , Decimal , Period )
+    [ [ Plain [ Str "one" ] ] , [ Plain [ Str "two" ] ] ]
+, BulletList [ [ Plain [ Str "code" ] ] ]
+]

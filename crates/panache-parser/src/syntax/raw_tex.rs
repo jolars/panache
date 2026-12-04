@@ -1,7 +1,13 @@
 //! Raw TeX AST node wrappers.
 
-use super::{AstNode, PanacheLanguage, SyntaxKind, SyntaxNode};
+use std::cell::LazyCell;
+
+use super::{
+    AstNode, ListItem, PanacheLanguage, SyntaxKind, SyntaxNode, quote_tab_indent, source_column,
+    text_without_line_prefixes,
+};
 use crate::parser::blocks::raw_blocks::{extract_environment_name, is_inline_math_environment};
+use crate::parser::utils::container_stack::leading_indent_from;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TexBlock(SyntaxNode);
@@ -25,6 +31,81 @@ impl AstNode for TexBlock {
 impl TexBlock {
     pub fn text(&self) -> String {
         self.0.text().to_string()
+    }
+
+    /// The list item that supplies the indentation of this block.
+    pub fn list_item(&self) -> Option<ListItem> {
+        self.0
+            .ancestors()
+            .skip(1)
+            .find(|node| node.kind() != SyntaxKind::FENCED_DIV)
+            .and_then(ListItem::cast)
+    }
+
+    /// Raw TeX payload, with the list's indent removed by column.
+    pub fn content(&self, four_space_rule: bool) -> String {
+        let Some(item) = self.list_item() else {
+            return text_without_line_prefixes(&self.0);
+        };
+        let columns = LazyCell::new(|| {
+            item.syntax()
+                .ancestors()
+                .take_while(|node| {
+                    !matches!(
+                        node.kind(),
+                        SyntaxKind::BLOCK_QUOTE
+                            | SyntaxKind::DEFINITION
+                            | SyntaxKind::FOOTNOTE_DEFINITION
+                    )
+                })
+                .filter_map(ListItem::cast)
+                .filter_map(|item| item.source_content_column(four_space_rule))
+                .collect::<Vec<_>>()
+        });
+        let mut tokens = self
+            .0
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .peekable();
+        let mut content = String::new();
+        while let Some(token) = tokens.next() {
+            let text = token.text();
+            if token.kind() == SyntaxKind::LINE_PREFIX {
+                if text.contains('\t')
+                    && text.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+                    && tokens
+                        .peek()
+                        .is_none_or(|next| next.kind() != SyntaxKind::LINE_PREFIX)
+                {
+                    // A straddling tab is a single source byte. Its
+                    // columns past the last reached item belong to TeX.
+                    let start = source_column(&token);
+                    let end = start + leading_indent_from(text, start).0;
+                    let quote_padding = usize::from(quote_tab_indent(&token).is_some());
+                    let consumed = columns
+                        .iter()
+                        .copied()
+                        .find(|&col| col <= end)
+                        .unwrap_or(start + quote_padding);
+                    content.push_str(&" ".repeat(end.saturating_sub(consumed)));
+                }
+            } else if text.contains('\t') {
+                let mut column = source_column(&token);
+                for ch in text.chars() {
+                    if ch == '\t' {
+                        let width = 4 - column % 4;
+                        content.push_str(&" ".repeat(width));
+                        column += width;
+                    } else {
+                        content.push(ch);
+                        column += 1;
+                    }
+                }
+            } else {
+                content.push_str(text);
+            }
+        }
+        content
     }
 }
 

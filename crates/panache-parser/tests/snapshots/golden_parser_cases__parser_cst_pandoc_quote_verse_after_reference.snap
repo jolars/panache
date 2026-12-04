@@ -1,0 +1,41 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..65
+  BLOCK_QUOTE@0..46
+    BLOCK_QUOTE_MARKER@0..1 ">"
+    WHITESPACE@1..2 " "
+    REFERENCE_DEFINITION@2..19
+      LINK@2..9
+        LINK_START@2..3
+          LINK_START@2..3 "["
+        LINK_TEXT@3..8
+          TEXT@3..8 "guide"
+        TEXT@8..9 "]"
+      TEXT@9..10 ":"
+      WHITESPACE@10..11 " "
+      REFERENCE_URL@11..18
+        TEXT@11..18 "/manual"
+      NEWLINE@18..19 "\n"
+    LINE_BLOCK@19..46
+      LINE_BLOCK_LINE@19..32
+        LINE_BLOCK_MARKER@19..21 "| "
+        TEXT@21..31 "First line"
+        NEWLINE@31..32 "\n"
+      LINE_BLOCK_LINE@32..46
+        LINE_BLOCK_MARKER@32..34 "| "
+        TEXT@34..45 "Second line"
+        NEWLINE@45..46 "\n"
+  BLANK_LINE@46..47
+    BLANK_LINE@46..47 "\n"
+  PARAGRAPH@47..65
+    TEXT@47..56 "Read the "
+    LINK@56..63
+      LINK_START@56..57
+        LINK_START@56..57 "["
+      LINK_TEXT@57..62
+        TEXT@57..62 "guide"
+      TEXT@62..63 "]"
+    TEXT@63..64 "."
+    NEWLINE@64..65 "\n"

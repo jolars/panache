@@ -1,0 +1,10 @@
+[ BulletList
+    [ [ BulletList
+          [ [ Plain [ Str "first" ]
+            , BulletList [ [ Plain [ Str "second" ] ] ]
+            , Plain [ Str "other" ]
+            ]
+          ]
+      ]
+    ]
+]

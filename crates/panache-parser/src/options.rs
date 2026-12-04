@@ -1129,6 +1129,8 @@ impl Dialect {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default, rename_all = "kebab-case"))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+/// Resolved parser settings. Callers can select a dialect independently of
+/// flavor and extension defaults.
 pub struct ParserOptions {
     pub flavor: Flavor,
     pub dialect: Dialect,
@@ -1150,13 +1152,10 @@ pub struct ParserOptions {
     /// those references misclassified as citations.
     #[cfg_attr(feature = "serde", serde(default, alias = "crossref_prefixes"))]
     pub crossref_prefixes: Vec<String>,
-    /// Document-level reference link label set, populated by the
-    /// top-level `parse()` function when running CommonMark dialect and
-    /// consulted by inline parsing's bracket resolution pass. `None`
-    /// means "not pre-computed"; the inline pipeline then treats every
-    /// reference-shaped bracket pair conservatively (current behavior),
-    /// which is correct for the Pandoc dialect and a graceful
-    /// degradation for embedded use cases that bypass `parse()`.
+    /// Document-level reference link labels for inline resolution. The
+    /// top-level `parse()` function collects labels when this is `None`.
+    /// For a fragment, callers can supply the enclosing document's labels.
+    /// An empty set records that there are no known labels.
     ///
     /// Skipped by serde so config files don't try to (de)serialize a
     /// runtime cache.

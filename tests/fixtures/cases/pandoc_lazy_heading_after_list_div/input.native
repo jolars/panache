@@ -1,0 +1,6 @@
+[ BulletList
+    [ [ Div ( "" , [ "x" ] , [] ) [ Para [ Str "Body" ] ]
+      , Header 1 ( "details" , [] , [] ) [ Str "Details" ]
+      ]
+    ]
+]

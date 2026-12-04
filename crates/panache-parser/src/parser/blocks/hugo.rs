@@ -1,10 +1,7 @@
 //! Hugo's opaque syntax must be claimed before Markdown block interruption.
 
-use std::any::Any;
-
 use rowan::GreenNodeBuilder;
 
-use crate::parser::block_dispatcher::{BlockContext, BlockDetectionResult, BlockParser};
 use crate::parser::inlines::hugo::{self, HugoIndex, HugoSpan};
 use crate::parser::inlines::sink::{InjectedMarker, MarkerInjectingSink};
 use crate::syntax::SyntaxKind;
@@ -73,6 +70,18 @@ pub(crate) struct PreparedShortcode {
 }
 
 impl PreparedShortcode {
+    pub(crate) fn is_standalone(&self) -> bool {
+        self.text[..self.start].trim().is_empty()
+            && self.text[self.start + self.span.end..].trim().is_empty()
+    }
+
+    pub(crate) fn join_dispatch_indent(&mut self) {
+        if self.markers.get(1).is_some_and(|(offset, _)| *offset == 0) {
+            let (_, second) = self.markers.remove(1);
+            self.markers[0].1.push_str(&second);
+        }
+    }
+
     fn injected_markers(&self) -> Vec<(usize, InjectedMarker<'_>)> {
         self.markers
             .iter()
@@ -236,51 +245,6 @@ fn prepare_from_lookahead(
     None
 }
 
-pub(crate) struct HugoShortcodeParser;
-
-impl BlockParser for HugoShortcodeParser {
-    fn detect_prepared(
-        &self,
-        ctx: &BlockContext,
-        lines: &StrippedLines<'_, '_>,
-    ) -> Option<(BlockDetectionResult, Option<Box<dyn Any>>)> {
-        if !ctx.config.extensions.hugo_shortcodes {
-            return None;
-        }
-        let prepared = prepare(lines, false, None)?;
-        if prepared.start > 3
-            || !prepared.text[..prepared.start].trim().is_empty()
-            || !prepared.text[prepared.start + prepared.span.end..]
-                .trim()
-                .is_empty()
-        {
-            return None;
-        }
-        Some((
-            BlockDetectionResult::YesCanInterrupt,
-            Some(Box::new(prepared)),
-        ))
-    }
-
-    fn parse_prepared(
-        &self,
-        _ctx: &BlockContext,
-        builder: &mut GreenNodeBuilder<'static>,
-        _lines: &StrippedLines<'_, '_>,
-        payload: Option<&dyn Any>,
-    ) -> usize {
-        let prepared = payload
-            .and_then(|p| p.downcast_ref::<PreparedShortcode>())
-            .expect("Hugo detection carries its prepared span");
-        emit_prepared(builder, prepared);
-        prepared.line_count
-    }
-
-    fn name(&self) -> &'static str {
-        "hugo_shortcode"
-    }
-}
-
 pub(crate) fn emit_prepared(builder: &mut GreenNodeBuilder<'static>, prepared: &PreparedShortcode) {
     emit_prepared_block(builder, prepared, false);
 }
@@ -322,67 +286,42 @@ fn emit_prepared_block(
     builder.finish_node();
 }
 
-pub(crate) struct TomlMetadataParser;
-
-impl BlockParser for TomlMetadataParser {
-    fn detect_prepared(
-        &self,
-        ctx: &BlockContext,
-        lines: &StrippedLines<'_, '_>,
-    ) -> Option<(BlockDetectionResult, Option<Box<dyn Any>>)> {
-        if !ctx.config.extensions.toml_metadata_block
-            || !ctx.at_document_start
-            || ctx.in_list
-            || ctx.blockquote_depth > 0
-            || lines
-                .first_unconditional()
-                .trim_start_matches('\u{feff}')
-                .trim()
-                != "+++"
-        {
-            return None;
-        }
-        let count = (1..lines.remaining())
-            .find(|&i| lines.raw_at(i).trim_end() == "+++")
-            .map_or(lines.remaining(), |i| i + 1);
-        Some((BlockDetectionResult::Yes, Some(Box::new(count))))
+pub(crate) fn prepare_toml_metadata(lines: &StrippedLines<'_, '_>) -> Option<usize> {
+    if lines
+        .first_unconditional()
+        .trim_start_matches('\u{feff}')
+        .trim()
+        != "+++"
+    {
+        return None;
     }
+    Some(
+        (1..lines.remaining())
+            .find(|&i| lines.raw_at(i).trim_end() == "+++")
+            .map_or(lines.remaining(), |i| i + 1),
+    )
+}
 
-    fn parse_prepared(
-        &self,
-        _ctx: &BlockContext,
-        builder: &mut GreenNodeBuilder<'static>,
-        lines: &StrippedLines<'_, '_>,
-        payload: Option<&dyn Any>,
-    ) -> usize {
-        let count = *payload
-            .and_then(|p| p.downcast_ref::<usize>())
-            .expect("TOML detection carries its closing position");
-        builder.start_node(SyntaxKind::TOML_METADATA.into());
-        let (opening, newline) = crate::parser::utils::helpers::strip_newline(lines.raw_at(0));
-        builder.token(SyntaxKind::TOML_METADATA_DELIM.into(), opening);
+pub(crate) fn emit_toml_metadata(builder: &mut GreenNodeBuilder<'static>, lines: &[&str]) {
+    builder.start_node(SyntaxKind::TOML_METADATA.into());
+    let (opening, newline) = crate::parser::utils::helpers::strip_newline(lines[0]);
+    builder.token(SyntaxKind::TOML_METADATA_DELIM.into(), opening);
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
+    }
+    let closed = lines.len() > 1 && lines[lines.len() - 1].trim_end() == "+++";
+    builder.start_node(SyntaxKind::TOML_METADATA_CONTENT.into());
+    for line in &lines[1..lines.len() - usize::from(closed)] {
+        builder.token(SyntaxKind::TOML_METADATA_TEXT.into(), line);
+    }
+    builder.finish_node();
+    if closed {
+        let (closing, newline) =
+            crate::parser::utils::helpers::strip_newline(lines[lines.len() - 1]);
+        builder.token(SyntaxKind::TOML_METADATA_DELIM.into(), closing);
         if !newline.is_empty() {
             builder.token(SyntaxKind::NEWLINE.into(), newline);
         }
-        let closed = count > 1 && lines.raw_at(count - 1).trim_end() == "+++";
-        builder.start_node(SyntaxKind::TOML_METADATA_CONTENT.into());
-        for i in 1..count - usize::from(closed) {
-            builder.token(SyntaxKind::TOML_METADATA_TEXT.into(), lines.raw_at(i));
-        }
-        builder.finish_node();
-        if closed {
-            let (closing, newline) =
-                crate::parser::utils::helpers::strip_newline(lines.raw_at(count - 1));
-            builder.token(SyntaxKind::TOML_METADATA_DELIM.into(), closing);
-            if !newline.is_empty() {
-                builder.token(SyntaxKind::NEWLINE.into(), newline);
-            }
-        }
-        builder.finish_node();
-        count
     }
-
-    fn name(&self) -> &'static str {
-        "toml_metadata"
-    }
+    builder.finish_node();
 }

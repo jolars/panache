@@ -15,6 +15,8 @@
 //!     as long as they're indented.
 //! ```
 
+use rowan::GreenNodeBuilder;
+
 /// Try to parse a reference definition starting at the current position.
 /// Returns Some((bytes_consumed, label, url, title)) on success.
 ///
@@ -51,18 +53,6 @@ pub fn try_parse_reference_definition_lax(
     dialect: crate::options::Dialect,
 ) -> Option<(usize, String, String, Option<String>)> {
     try_parse_reference_definition_with_mode(text, false, dialect, false)
-}
-
-pub(crate) fn try_parse_reference_definition_with_options(
-    text: &str,
-    config: &crate::options::ParserOptions,
-) -> Option<(usize, String, String, Option<String>)> {
-    try_parse_reference_definition_with_mode(
-        text,
-        !config.extensions.mmd_link_attributes,
-        config.dialect,
-        config.extensions.hugo_shortcodes,
-    )
 }
 
 fn try_parse_reference_definition_with_mode(
@@ -123,19 +113,48 @@ pub(crate) fn reference_definition_spans(
     dialect: crate::options::Dialect,
     hugo_shortcodes: bool,
 ) -> Option<ReferenceSpans> {
+    probe_reference_definition(text, strict_eol, dialect, hugo_shortcodes).0
+}
+
+/// Report when an unclosed title starts on the destination line and prevents
+/// the definition from being complete.
+pub(in crate::parser) fn probe_reference_definition(
+    text: &str,
+    strict_eol: bool,
+    dialect: crate::options::Dialect,
+    hugo_shortcodes: bool,
+) -> (Option<ReferenceSpans>, bool) {
+    let mut unclosed_inline_title = false;
+    let spans = scan_reference_definition(
+        text,
+        strict_eol,
+        dialect,
+        hugo_shortcodes,
+        &mut unclosed_inline_title,
+    );
+    (spans, unclosed_inline_title)
+}
+
+enum LabelPrefix {
+    Complete { leading_spaces: usize, close: usize },
+    Incomplete,
+    Invalid,
+}
+
+fn scan_label_prefix(text: &str) -> LabelPrefix {
     let leading_spaces = text.chars().take_while(|&c| c == ' ').count();
     if leading_spaces > 3 {
-        return None;
+        return LabelPrefix::Invalid;
     }
     let inner = &text[leading_spaces..];
     let bytes = inner.as_bytes();
 
     if bytes.is_empty() || bytes[0] != b'[' {
-        return None;
+        return LabelPrefix::Invalid;
     }
 
     if bytes.len() >= 2 && bytes[1] == b'^' {
-        return None;
+        return LabelPrefix::Invalid;
     }
 
     let mut pos = 1;
@@ -157,7 +176,7 @@ pub(crate) fn reference_definition_spans(
                 break;
             }
             b'[' => {
-                return None;
+                return LabelPrefix::Invalid;
             }
             b'\n' | b'\r' => {
                 let nl_end =
@@ -170,8 +189,11 @@ pub(crate) fn reference_definition_spans(
                 while probe < bytes.len() && matches!(bytes[probe], b' ' | b'\t') {
                     probe += 1;
                 }
-                if probe >= bytes.len() || bytes[probe] == b'\n' || bytes[probe] == b'\r' {
-                    return None;
+                if probe >= bytes.len() {
+                    return LabelPrefix::Incomplete;
+                }
+                if bytes[probe] == b'\n' || bytes[probe] == b'\r' {
+                    return LabelPrefix::Invalid;
                 }
                 pos = nl_end;
             }
@@ -181,23 +203,46 @@ pub(crate) fn reference_definition_spans(
         }
     }
 
-    if pos >= bytes.len() || bytes[pos] != b']' {
-        return None;
+    if pos >= bytes.len() {
+        return LabelPrefix::Incomplete;
     }
 
     let label = &inner[1..pos];
     if label.trim().is_empty() {
-        return None;
+        return LabelPrefix::Invalid;
     }
-    let label_close = leading_spaces + pos;
-
-    pos += 1; // Skip ]
-
-    if pos >= bytes.len() || bytes[pos] != b':' {
-        return None;
+    if bytes.get(pos + 1) != Some(&b':') {
+        return LabelPrefix::Invalid;
     }
-    let colon = leading_spaces + pos;
-    pos += 1;
+    LabelPrefix::Complete {
+        leading_spaces,
+        close: pos,
+    }
+}
+
+pub(in crate::parser) fn can_start_reference_definition(text: &str) -> bool {
+    !matches!(scan_label_prefix(text), LabelPrefix::Invalid)
+}
+
+fn scan_reference_definition(
+    text: &str,
+    strict_eol: bool,
+    dialect: crate::options::Dialect,
+    hugo_shortcodes: bool,
+    unclosed_inline_title: &mut bool,
+) -> Option<ReferenceSpans> {
+    let LabelPrefix::Complete {
+        leading_spaces,
+        close,
+    } = scan_label_prefix(text)
+    else {
+        return None;
+    };
+    let inner = &text[leading_spaces..];
+    let bytes = inner.as_bytes();
+    let label_close = leading_spaces + close;
+    let colon = label_close + 1;
+    let mut pos = close + 2;
 
     pos = skip_ws_one_newline(bytes, pos)?;
 
@@ -286,6 +331,7 @@ pub(crate) fn reference_definition_spans(
             }
             None => {
                 if !crossed_newline {
+                    *unclosed_inline_title = true;
                     return None;
                 }
             }
@@ -528,8 +574,167 @@ pub fn try_parse_footnote_marker(line: &str) -> Option<(String, usize)> {
     Some((id.to_string(), pos))
 }
 
+/// Emit the original whitespace and label of an opened footnote definition.
+pub(crate) fn emit_footnote_marker(
+    builder: &mut rowan::GreenNodeBuilder<'static>,
+    indent: &str,
+    id: &str,
+    padding: &str,
+) {
+    use crate::syntax::SyntaxKind as K;
+    if !indent.is_empty() {
+        builder.token(K::WHITESPACE.into(), indent);
+    }
+    builder.token(K::FOOTNOTE_LABEL_START.into(), "[^");
+    builder.token(K::FOOTNOTE_LABEL_ID.into(), id);
+    builder.token(K::FOOTNOTE_LABEL_END.into(), "]");
+    builder.token(K::FOOTNOTE_LABEL_COLON.into(), ":");
+    if !padding.is_empty() {
+        builder.token(K::WHITESPACE.into(), padding);
+    }
+}
+
+pub(in crate::parser) fn emit_reference_definition_lines(
+    builder: &mut GreenNodeBuilder<'static>,
+    lines: &[&str],
+    spans: Option<ReferenceSpans>,
+) {
+    use crate::parser::utils::helpers::emit_line_tokens;
+
+    if lines.is_empty() {
+        return;
+    }
+
+    let Some(spans) = spans else {
+        for line in lines {
+            emit_line_tokens(builder, line);
+        }
+        return;
+    };
+
+    emit_reference_definition_spans(builder, &lines.concat(), spans);
+}
+
+pub(in crate::parser) fn emit_reference_definition_spans(
+    builder: &mut impl crate::parser::inlines::sink::InlineSink,
+    s: &str,
+    spans: ReferenceSpans,
+) {
+    use crate::syntax::SyntaxKind;
+
+    fn emit_separator(builder: &mut impl crate::parser::inlines::sink::InlineSink, seg: &str) {
+        let bytes = seg.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' => {
+                    builder.token(SyntaxKind::NEWLINE.into(), "\n");
+                    i += 1;
+                }
+                b'\r' => {
+                    let n = if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                        2
+                    } else {
+                        1
+                    };
+                    builder.token(SyntaxKind::NEWLINE.into(), &seg[i..i + n]);
+                    i += n;
+                }
+                _ => {
+                    let start = i;
+                    while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                        i += 1;
+                    }
+                    builder.token(SyntaxKind::WHITESPACE.into(), &seg[start..i]);
+                }
+            }
+        }
+    }
+
+    fn emit_text_lines(builder: &mut impl crate::parser::inlines::sink::InlineSink, seg: &str) {
+        let bytes = seg.as_bytes();
+        let mut i = 0;
+        let mut start = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' => {
+                    if i > start {
+                        builder.token(SyntaxKind::TEXT.into(), &seg[start..i]);
+                    }
+                    builder.token(SyntaxKind::NEWLINE.into(), "\n");
+                    i += 1;
+                    start = i;
+                }
+                b'\r' => {
+                    if i > start {
+                        builder.token(SyntaxKind::TEXT.into(), &seg[start..i]);
+                    }
+                    let n = if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                        2
+                    } else {
+                        1
+                    };
+                    builder.token(SyntaxKind::NEWLINE.into(), &seg[i..i + n]);
+                    i += n;
+                    start = i;
+                }
+                _ => i += 1,
+            }
+        }
+        if start < bytes.len() {
+            builder.token(SyntaxKind::TEXT.into(), &seg[start..]);
+        }
+    }
+
+    if spans.indent > 0 {
+        builder.token(SyntaxKind::WHITESPACE.into(), &s[..spans.indent]);
+    }
+
+    builder.start_node(SyntaxKind::LINK.into());
+
+    builder.start_node(SyntaxKind::LINK_START.into());
+    builder.token(SyntaxKind::LINK_START.into(), "[");
+    builder.finish_node();
+
+    builder.start_node(SyntaxKind::LINK_TEXT.into());
+    emit_text_lines(builder, &s[spans.indent + 1..spans.label_close]);
+    builder.finish_node();
+
+    builder.token(SyntaxKind::TEXT.into(), "]");
+    builder.finish_node(); // LINK
+
+    builder.token(SyntaxKind::TEXT.into(), ":");
+    emit_separator(builder, &s[spans.colon + 1..spans.url.start]);
+
+    builder.start_node(SyntaxKind::REFERENCE_URL.into());
+    if spans.url_is_angle {
+        builder.token(SyntaxKind::LINK_DEST_START.into(), "<");
+        let inner = &s[spans.url.start + 1..spans.url.end - 1];
+        if !inner.is_empty() {
+            builder.token(SyntaxKind::TEXT.into(), inner);
+        }
+        builder.token(SyntaxKind::LINK_DEST_END.into(), ">");
+    } else {
+        builder.token(SyntaxKind::TEXT.into(), &s[spans.url.clone()]);
+    }
+    builder.finish_node(); // REFERENCE_URL
+
+    let last_end = if let Some(title) = spans.title.clone() {
+        emit_separator(builder, &s[spans.url.end..title.start]);
+        builder.start_node(SyntaxKind::REFERENCE_TITLE.into());
+        builder.token(SyntaxKind::TEXT.into(), &s[title.clone()]);
+        builder.finish_node(); // REFERENCE_TITLE
+        title.end
+    } else {
+        spans.url.end
+    };
+
+    emit_text_lines(builder, &s[last_end..]);
+}
+
 #[cfg(test)]
 mod tests {
+
     use super::{line_is_mmd_link_attribute_continuation, try_parse_reference_definition};
     use crate::syntax::SyntaxKind;
 

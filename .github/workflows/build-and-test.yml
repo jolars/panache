@@ -71,6 +71,12 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --verbose
 
+      - name: Run extended incremental parser fuzz tests
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          PANACHE_FUZZ_ITERS: "10"
+        run: cargo test -p panache-parser --test incremental_fuzz
+
       - name: Test smoke-test scanner
         if: matrix.os == 'ubuntu-latest'
         run: python3 -m unittest discover -s .github/smoke-test

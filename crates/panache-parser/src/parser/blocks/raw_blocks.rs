@@ -15,9 +15,16 @@
 //! - Only enabled when `raw_tex` extension is active
 
 use crate::options::ParserOptions;
-use crate::parser::utils::helpers::emit_line_tokens;
+use crate::parser::utils::helpers::{is_blank_line, strip_newline};
 use crate::syntax::SyntaxKind;
 use rowan::GreenNodeBuilder;
+
+use super::container_prefix::{
+    ContainerPrefix, PrefixCursor, StripOp, StrippedLines, emit_blockquote_prefix_tokens,
+    emit_container_prefix_tokens,
+};
+use super::tables::LineView;
+use super::vitepress_containers::frame_indent;
 
 /// Inline math environments from Pandoc (parsed as RawInline in Para).
 /// These should NOT be parsed as block-level environments.
@@ -79,114 +86,208 @@ pub fn extract_environment_name(line: &str) -> Option<&str> {
     Some(env_name)
 }
 
-/// Check if content could start a raw TeX block.
-///
-/// Requirements:
-/// - `raw_tex` extension must be enabled
-/// - Line must start with backslash followed by a letter
-/// - If it's a `\begin{env}`, the environment must NOT be an inline math env
+/// Check whether a line can start a raw TeX block with these options.
 pub fn can_start_raw_block(content: &str, config: &ParserOptions) -> bool {
-    if !config.extensions.raw_tex {
-        return false;
-    }
-
-    if let Some(env_name) = extract_environment_name(content) {
-        if is_inline_math_environment(env_name) {
-            return false;
+    config.extensions.raw_tex
+        && match extract_environment_name(content) {
+            Some(name) => !is_inline_math_environment(name),
+            None => can_start_raw_command(content),
         }
-        return true;
-    }
+}
 
-    is_latex_command_line(content)
+/// Check whether a command can start a raw TeX block. Environment openers
+/// have their own dispatch rule.
+pub(crate) fn can_start_raw_command(content: &str) -> bool {
+    is_latex_command_line(content) && extract_environment_name(content).is_none()
+}
+
+/// Non-math environments can interrupt a paragraph.
+pub(crate) fn raw_tex_environment(content: &str) -> Option<&str> {
+    extract_environment_name(content).filter(|name| !is_inline_math_environment(name))
 }
 
 fn is_latex_command_line(line: &str) -> bool {
-    let trimmed = line.trim_start();
-
-    if !trimmed.starts_with('\\') {
+    let Some(command) = line.trim_start().strip_prefix('\\') else {
         return false;
-    }
-
-    let after_backslash = &trimmed[1..];
-
-    if after_backslash.starts_with('[') || after_backslash.starts_with(']') {
-        return false;
-    }
-
-    after_backslash
-        .chars()
+    };
+    let name = command
+        .split(|ch: char| !ch.is_ascii_alphabetic())
         .next()
-        .map(|c| c.is_ascii_alphabetic())
-        .unwrap_or(false)
+        .unwrap_or_default();
+    // Pandoc treats this command as raw inline even at the start of a line.
+    !name.is_empty() && name != "noindent"
 }
 
-/// Parse a raw TeX block from lines array.
-///
-/// Collects one or more consecutive lines of LaTeX commands into a single
-/// TEX_BLOCK node, stopping at blank lines or non-LaTeX content.
-///
-/// Returns the number of lines consumed.
+/// End of the command run, including lines inside a braced argument.
+pub(crate) fn raw_tex_commands_end(window: &StrippedLines<'_, '_>) -> usize {
+    let start = window.pos();
+    let quoted = window.prefix().bq_depth() > 0;
+    let mut brace_depth = 0;
+
+    for (pos, &line) in window.raw().iter().enumerate().skip(start) {
+        if pos > start && raw_tex_ends_at_boundary(window, pos) {
+            return pos;
+        }
+        let tail = if pos == start {
+            raw_tex_first(window)
+        } else {
+            window.prefix().strip_available_quote_prefix(line)
+        };
+        if pos > start && brace_depth == 0 && (quoted || !is_latex_command_line(tail)) {
+            return pos;
+        }
+        brace_depth = (brace_depth + brace_delta(tail)).max(0);
+    }
+    window.raw().len()
+}
+
+fn raw_tex_ends_at_boundary(window: &StrippedLines<'_, '_>, pos: usize) -> bool {
+    window.ends_container_lines(pos)
+        || (window.prefix().bq_depth() > 0 && is_blank_line(window.raw()[pos]))
+        || (is_blank_line(window.raw()[pos - 1]) && !window.starts_in_frame(pos))
+}
+
+pub(crate) fn raw_tex_environment_end(window: &StrippedLines<'_, '_>, name: &str) -> usize {
+    let end_marker = format!(r"\end{{{name}}}");
+    let first = raw_tex_first(window).trim_start();
+    if first
+        .strip_prefix(r"\begin{")
+        .and_then(|rest| rest.get(name.len() + 1..))
+        .is_some_and(|body| tex_line_has_closer(body, &end_marker))
+    {
+        return window.pos() + 1;
+    }
+
+    for (pos, &line) in window.raw().iter().enumerate().skip(window.pos() + 1) {
+        if raw_tex_ends_at_boundary(window, pos) {
+            return pos;
+        }
+        if tex_line_has_closer(
+            window.prefix().strip_available_quote_prefix(line),
+            &end_marker,
+        ) {
+            return pos + 1;
+        }
+    }
+    window.raw().len()
+}
+
+pub(super) fn tex_line_has_closer(mut line: &str, closer: &str) -> bool {
+    while let Some(index) = line.find(['\\', '%']) {
+        let command = &line[index..];
+        if command.starts_with('%') {
+            return false;
+        }
+        if command.starts_with(closer) {
+            return true;
+        }
+        if let Some(rest) = command.strip_prefix(r"\verb")
+            && !rest.starts_with(|ch: char| ch.is_ascii_alphabetic())
+        {
+            let rest = rest.strip_prefix('*').unwrap_or(rest);
+            let Some(delimiter) = rest.chars().next().filter(|ch| !ch.is_whitespace()) else {
+                return false;
+            };
+            let Some((_, tail)) = rest[delimiter.len_utf8()..].split_once(delimiter) else {
+                return false;
+            };
+            line = tail;
+        } else {
+            let rest = &command[1..];
+            let command_end = rest.chars().next().map_or(0, char::len_utf8);
+            line = &rest[command_end..];
+        }
+    }
+    false
+}
+
+pub(in crate::parser) fn raw_tex_first<'a>(window: &StrippedLines<'a, '_>) -> &'a str {
+    if let Some((tail, _)) = window.dispatch_override() {
+        return tail;
+    }
+    let raw = window.raw_at(0);
+    window
+        .prefix()
+        .strip_through_last_quote(raw)
+        .unwrap_or_else(|| window.first())
+}
+
+pub(crate) fn emit_raw_tex_block(
+    builder: &mut GreenNodeBuilder<'static>,
+    window: &StrippedLines<'_, '_>,
+    end: usize,
+) {
+    builder.start_node(SyntaxKind::TEX_BLOCK.into());
+    let prefix = window.prefix();
+    let outside_list = matches!(prefix.ops().last(), Some(StripOp::ListAdvance(_)))
+        .then(|| prefix.without_innermost_list_advance());
+    for (pos, &line) in window.raw().iter().enumerate().take(end).skip(window.pos()) {
+        let tail = if pos == window.pos() {
+            if let Some((_, indent)) = window.dispatch_override()
+                && !indent.is_empty()
+            {
+                builder.token(SyntaxKind::LINE_PREFIX.into(), indent);
+            }
+            raw_tex_first(window)
+        } else if let Some(outside_list) = &outside_list {
+            let (outer, text) = outside_list.split_pieces(line);
+            emit_container_prefix_tokens(builder, &outer);
+            let mut cursor = PrefixCursor::after_prefix(line, text);
+            // Pandoc only gobbles a list item's indent if the line reaches
+            // that column. Lazy lines keep the remaining spaces as TeX.
+            cursor.advance(prefix.list_start_band_start(cursor.indent()));
+            let indent = &text[..text.len() - cursor.tail.len()];
+            if !indent.is_empty() {
+                builder.token(SyntaxKind::LINE_PREFIX.into(), indent);
+            }
+            cursor.tail
+        } else if window.required_continuation_ops().is_some() {
+            window.emit_prefix_at(builder, pos)
+        } else {
+            let tail = window.prefix().strip_available_quote_prefix(line);
+            let quote = &line[..line.len() - tail.len()];
+            // A tab can be exactly the quote's one padding column.
+            let tail = if let Some(rest) = tail.strip_prefix('\t')
+                && quote.ends_with('>')
+                && frame_indent("\t", quote).0 == 0
+            {
+                rest
+            } else {
+                tail
+            };
+            emit_blockquote_prefix_tokens(builder, &line[..line.len() - tail.len()]);
+            tail
+        };
+        let (content, newline) = strip_newline(tail);
+        if !content.is_empty() {
+            builder.token(SyntaxKind::TEXT.into(), content);
+        }
+        if !newline.is_empty() {
+            builder.token(SyntaxKind::NEWLINE.into(), newline);
+        }
+    }
+    builder.finish_node();
+}
+
+/// Parse a raw TeX block and return the number of source lines consumed.
 pub fn parse_raw_tex_block(
     builder: &mut GreenNodeBuilder<'static>,
     lines: &[&str],
     start_pos: usize,
     blockquote_depth: usize,
 ) -> usize {
-    log::trace!("Starting raw TeX block at line {}", start_pos);
-
-    builder.start_node(SyntaxKind::TEX_BLOCK.into());
-
-    let first_line = lines[start_pos];
-    let first_line_inner = crate::parser::blocks::blockquotes::strip_n_blockquote_markers(
-        first_line,
-        blockquote_depth,
-    );
-    if !is_latex_command_line(first_line_inner)
-        && extract_environment_name(first_line_inner).is_none()
-    {
-        builder.finish_node();
-        log::trace!("Finished raw TeX block, consumed 0 lines");
-        return 0;
-    }
-
-    let lines_consumed = if let Some(env_name) = extract_environment_name(first_line_inner) {
-        parse_tex_environment_lines(builder, lines, start_pos, env_name, blockquote_depth)
+    let prefix = ContainerPrefix::bq_only(blockquote_depth);
+    let window = StrippedLines::new(lines, start_pos, &prefix);
+    let first = window.first();
+    let end = if let Some(name) = extract_environment_name(first) {
+        raw_tex_environment_end(&window, name)
+    } else if is_latex_command_line(first) {
+        raw_tex_commands_end(&window)
     } else {
-        parse_tex_command_lines(builder, lines, start_pos, blockquote_depth)
+        start_pos
     };
-
-    builder.finish_node(); // TEX_BLOCK
-
-    log::trace!("Finished raw TeX block, consumed {} lines", lines_consumed);
-    lines_consumed
-}
-
-fn parse_tex_command_lines(
-    builder: &mut GreenNodeBuilder<'static>,
-    lines: &[&str],
-    start_pos: usize,
-    blockquote_depth: usize,
-) -> usize {
-    let mut lines_consumed = 0;
-    let mut brace_depth: i32 = 0;
-
-    for line in &lines[start_pos..] {
-        let inner =
-            crate::parser::blocks::blockquotes::strip_n_blockquote_markers(line, blockquote_depth);
-        if lines_consumed > 0
-            && brace_depth == 0
-            && (blockquote_depth > 0 || !is_latex_command_line(inner))
-        {
-            break;
-        }
-
-        log::trace!("  Raw block line: {:?}", inner);
-        emit_line_tokens(builder, inner);
-        lines_consumed += 1;
-        brace_depth = (brace_depth + brace_delta(inner)).max(0);
-    }
-
-    lines_consumed
+    emit_raw_tex_block(builder, &window, end);
+    end - start_pos
 }
 
 fn brace_delta(text: &str) -> i32 {
@@ -214,31 +315,6 @@ fn brace_delta(text: &str) -> i32 {
     }
 
     delta
-}
-
-fn parse_tex_environment_lines(
-    builder: &mut GreenNodeBuilder<'static>,
-    lines: &[&str],
-    start_pos: usize,
-    env_name: &str,
-    blockquote_depth: usize,
-) -> usize {
-    let mut lines_consumed = 0;
-    let end_marker = format!("\\end{{{}}}", env_name);
-
-    for line in &lines[start_pos..] {
-        let inner =
-            crate::parser::blocks::blockquotes::strip_n_blockquote_markers(line, blockquote_depth);
-        log::trace!("  Environment line: {:?}", inner);
-        emit_line_tokens(builder, inner);
-        lines_consumed += 1;
-
-        if inner.trim_start().starts_with(&end_marker) {
-            break;
-        }
-    }
-
-    lines_consumed
 }
 
 #[cfg(test)]

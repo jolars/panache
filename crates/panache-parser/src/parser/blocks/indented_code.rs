@@ -12,16 +12,29 @@ use rowan::GreenNodeBuilder;
 use super::{container_prefix::StrippedLines, vitepress_containers::frame_indent};
 use crate::parser::utils::helpers::{is_blank_line, strip_newline};
 
-pub(crate) fn vitepress_indented_code_start(lines: &StrippedLines<'_, '_>) -> bool {
-    let tail = lines.first_unconditional();
-    let raw = lines.raw_at(0);
-    !is_blank_line(tail) && frame_indent(tail, &raw[..raw.len() - tail.len()]).0 >= 4
+/// Keep the final quote's padding in the code indent while peeling tabs
+/// between quote markers the same way the Pandoc planner does.
+pub(crate) fn indented_code_quote_tail(
+    line: &str,
+    count: usize,
+    dialect: crate::Dialect,
+) -> Option<&str> {
+    let mut tail = line;
+    for index in 0..count {
+        let (_, start) = crate::parser::utils::marker_utils::try_parse_blockquote_marker(tail)?;
+        tail = &tail[start..];
+        if index + 1 < count {
+            if dialect == crate::Dialect::Pandoc {
+                tail = super::code_blocks::pandoc_quote_tab_padding(line, tail).unwrap_or(tail);
+            } else {
+                tail = &tail[super::container_prefix::tabbed_quote_indent(line, tail)..];
+            }
+        }
+    }
+    Some(tail)
 }
 
-pub(crate) fn parse_vitepress_indented_code(
-    builder: &mut GreenNodeBuilder<'static>,
-    lines: &StrippedLines<'_, '_>,
-) -> usize {
+pub(crate) fn vitepress_indented_code_end(lines: &StrippedLines<'_, '_>) -> usize {
     let start = lines.pos();
     let prefix = lines.prefix();
     let mut end = start + 1;
@@ -41,9 +54,17 @@ pub(crate) fn parse_vitepress_indented_code(
         end = index + 1;
     }
 
+    end
+}
+
+pub(crate) fn emit_vitepress_indented_code(
+    builder: &mut GreenNodeBuilder<'static>,
+    lines: &StrippedLines<'_, '_>,
+    end: usize,
+) {
     builder.start_node(SyntaxKind::CODE_BLOCK.into());
     builder.start_node(SyntaxKind::CODE_CONTENT.into());
-    for index in start..end {
+    for index in lines.pos()..end {
         let line = lines.emit_or_dispatch_tail(builder, index);
         let (content, newline) = strip_newline(line);
         let text = content.trim_start_matches([' ', '\t']);
@@ -62,207 +83,65 @@ pub(crate) fn parse_vitepress_indented_code(
     }
     builder.finish_node();
     builder.finish_node();
-    end - start
 }
 
-/// Check if a line is indented enough to be part of an indented code block.
-/// Returns true if the leading whitespace expands to at least 4 columns
-/// (tabs count toward the next column-4 stop, so `  \t` is 4 cols).
-pub(crate) fn is_indented_code_line(content: &str) -> bool {
-    if content.is_empty() {
-        return false;
-    }
-    let (cols, _) = leading_indent(content);
-    cols >= 4
-}
-
-/// Parse an indented code block, consuming lines from the parser.
-/// Returns the new position after the code block.
-///
-/// An indented code block consists of consecutive lines that are either:
-/// - Indented by 4+ spaces or 1+ tab
-/// - Blank lines (which don't need indentation)
-///
-/// The block ends when we hit a non-blank line that isn't indented enough.
-/// Parse an indented code block, consuming lines from the parser.
-/// Returns the new position after the code block.
-///
-/// An indented code block consists of consecutive lines that are either:
-/// - Indented by 4+ spaces or 1+ tab (beyond base_indent)
-/// - Blank lines (which don't need indentation)
-///
-/// The block ends when we hit a non-blank line that isn't indented enough.
-pub(crate) fn parse_indented_code_block(
+pub(crate) fn emit_planned_indented_code_block(
     builder: &mut GreenNodeBuilder<'static>,
     lines: &[&str],
-    start_pos: usize,
     bq_depth: usize,
-    base_indent: usize,
-) -> usize {
-    use super::blockquotes::{
-        count_blockquote_markers, emit_one_line_prefix_marker, strip_n_blockquote_markers,
-    };
-    use crate::parser::utils::marker_utils::parse_blockquote_marker_info;
-
+    first: Option<&str>,
+    dialect: crate::Dialect,
+) {
     builder.start_node(SyntaxKind::CODE_BLOCK.into());
     builder.start_node(SyntaxKind::CODE_CONTENT.into());
-
-    let mut current_pos = start_pos;
-    let code_indent = base_indent + 4;
-
-    while current_pos < lines.len() {
-        let line = lines[current_pos];
-
-        let (line_bq_depth, _) = count_blockquote_markers(line);
-        let inner = if bq_depth > 0 {
-            strip_n_blockquote_markers(line, bq_depth)
-        } else {
-            line
-        };
-
-        if line_bq_depth < bq_depth {
-            break;
-        }
-
-        if inner.trim().is_empty() {
-            let mut look_pos = current_pos + 1;
-            let mut continues = false;
-            while look_pos < lines.len() {
-                let (look_bq_depth, look_inner) = count_blockquote_markers(lines[look_pos]);
-                if look_bq_depth < bq_depth {
-                    break;
-                }
-                if look_inner.trim_end_matches('\n').trim().is_empty() {
-                    look_pos += 1;
-                    continue;
-                }
-                let (look_indent, _) = leading_indent(look_inner);
-                if look_indent >= code_indent {
-                    continues = true;
-                }
-                break;
-            }
-            if !continues {
-                break;
-            }
-            if bq_depth > 0 && current_pos > start_pos {
-                let marker_info = parse_blockquote_marker_info(line);
-                for i in 0..bq_depth {
-                    if let Some(info) = marker_info.get(i) {
-                        emit_one_line_prefix_marker(
-                            builder,
-                            info.leading_spaces,
-                            info.has_trailing_space,
-                        );
-                    }
-                }
-            }
-            let (blank_content, newline_str) = strip_newline(inner);
-            if !blank_content.is_empty() {
-                builder.token(SyntaxKind::WHITESPACE.into(), blank_content);
-            }
-            builder.token(SyntaxKind::TEXT.into(), "");
-            builder.token(
-                SyntaxKind::NEWLINE.into(),
-                if newline_str.is_empty() {
-                    "\n"
-                } else {
-                    newline_str
-                },
-            );
-            current_pos += 1;
-            continue;
-        }
-
-        let (indent_cols, indent_bytes) = leading_indent(inner);
-        if indent_cols < code_indent {
-            break;
-        }
-
-        if bq_depth > 0 && current_pos > start_pos {
-            let marker_info = parse_blockquote_marker_info(line);
-            for i in 0..bq_depth {
-                if let Some(info) = marker_info.get(i) {
-                    emit_one_line_prefix_marker(
-                        builder,
-                        info.leading_spaces,
-                        info.has_trailing_space,
-                    );
-                }
-            }
-        }
-
-        if indent_bytes > 0 {
-            let indent_str = &inner[..indent_bytes];
-            builder.token(SyntaxKind::WHITESPACE.into(), indent_str);
-        }
-
-        let content = &inner[indent_bytes..];
-
-        let (content_without_newline, newline_str) = strip_newline(content);
-
-        if !content_without_newline.is_empty() {
-            builder.token(SyntaxKind::TEXT.into(), content_without_newline);
-        }
-
-        if !newline_str.is_empty() {
-            builder.token(SyntaxKind::NEWLINE.into(), newline_str);
-        }
-
-        current_pos += 1;
+    for (index, &line) in lines.iter().enumerate() {
+        let inner = first
+            .filter(|_| index == 0)
+            .unwrap_or_else(|| indented_code_quote_tail(line, bq_depth, dialect).unwrap_or(line));
+        emit_indented_code_line_with_prefix(builder, line, inner, bq_depth, index == 0);
     }
+    builder.finish_node();
+    builder.finish_node();
+}
 
-    builder.finish_node(); // CodeContent
-    builder.finish_node(); // CodeBlock
+fn emit_indented_code_line_with_prefix(
+    builder: &mut GreenNodeBuilder<'static>,
+    line: &str,
+    inner: &str,
+    bq_depth: usize,
+    first_line: bool,
+) {
+    if bq_depth > 0 && !first_line {
+        use super::blockquotes::emit_one_line_prefix_marker;
+        use crate::parser::utils::marker_utils::parse_blockquote_marker_info;
 
-    current_pos
+        let prefix = &line[..line.len() - inner.len()];
+        if prefix.contains('\t') {
+            builder.token(SyntaxKind::LINE_PREFIX.into(), prefix);
+        } else {
+            for info in parse_blockquote_marker_info(prefix) {
+                emit_one_line_prefix_marker(builder, info.leading_spaces, info.has_trailing_space);
+            }
+        }
+    }
+    emit_indented_code_line(builder, inner);
+}
+
+pub(crate) fn emit_indented_code_line(builder: &mut GreenNodeBuilder<'static>, line: &str) {
+    let (content, newline) = strip_newline(line);
+    let indent = leading_indent(content).1;
+    if indent > 0 {
+        builder.token(SyntaxKind::WHITESPACE.into(), &content[..indent]);
+    }
+    if indent < content.len() || is_blank_line(content) {
+        builder.token(SyntaxKind::TEXT.into(), &content[indent..]);
+    }
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
+    }
 }
 
 use crate::parser::utils::container_stack::leading_indent;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_is_indented_code_line() {
-        assert!(is_indented_code_line("    code"));
-        assert!(is_indented_code_line("        code"));
-        assert!(is_indented_code_line("\tcode"));
-        assert!(!is_indented_code_line("   not enough"));
-        assert!(!is_indented_code_line(""));
-        assert!(!is_indented_code_line("no indent"));
-    }
-
-    #[test]
-    fn test_parse_simple_code_block() {
-        let input = vec!["    code line 1", "    code line 2"];
-        let mut builder = GreenNodeBuilder::new();
-        let new_pos = parse_indented_code_block(&mut builder, &input, 0, 0, 0);
-        assert_eq!(new_pos, 2);
-    }
-
-    #[test]
-    fn test_parse_code_block_with_blank_line() {
-        let input = vec!["    code line 1", "", "    code line 2"];
-        let mut builder = GreenNodeBuilder::new();
-        let new_pos = parse_indented_code_block(&mut builder, &input, 0, 0, 0);
-        assert_eq!(new_pos, 3);
-    }
-
-    #[test]
-    fn test_parse_code_block_stops_at_unindented() {
-        let input = vec!["    code line 1", "    code line 2", "not code"];
-        let mut builder = GreenNodeBuilder::new();
-        let new_pos = parse_indented_code_block(&mut builder, &input, 0, 0, 0);
-        assert_eq!(new_pos, 2);
-    }
-
-    #[test]
-    fn test_parse_code_block_with_tab() {
-        let input = vec!["\tcode with tab", "\tanother line"];
-        let mut builder = GreenNodeBuilder::new();
-        let new_pos = parse_indented_code_block(&mut builder, &input, 0, 0, 0);
-        assert_eq!(new_pos, 2);
-    }
-}
+mod tests {}

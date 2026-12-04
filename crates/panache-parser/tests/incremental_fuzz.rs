@@ -6,7 +6,7 @@
 //!
 //! 1. **Losslessness** — the incrementally reparsed tree round-trips to the
 //!    edited text.
-//! 2. **Structural identity** — its [`fingerprint`] equals a from-scratch
+//! 2. **Structural identity** — its green tree equals a from-scratch
 //!    parse of the edited text (in debug builds the in-crate oracle in
 //!    `parser/verify.rs` checks the same invariant before we ever see the
 //!    result; the comparison here also covers release runs).
@@ -25,11 +25,6 @@
 //! `PANACHE_FUZZ_ITERS` environment variable (a multiplier; the default is
 //! sized for `cargo test`).
 //!
-//! A failure here is an incremental-parser bug: minimize it into an
-//! `#[ignore]`d red test (see the roadmap in `TODO.md`, "Incremental
-//! Parsing") and fix it by adding a bail-to-full-parse condition — never by
-//! relaxing these asserts.
-//!
 //! The hazard snippets are fuzzed with the window-size cutoff *off*
 //! ([`CostGuards::Ignored`]). That cutoff declines any window covering more
 //! than 85% of the document, which on snippets tens of bytes long is almost
@@ -46,12 +41,18 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use panache_parser::parser::{CostGuards, SyntaxError, fingerprint, parse_with_errors};
+use panache_parser::parser::{
+    CostGuards, Edit, Parser, ReparseStrategy, SyntaxError, reparse_with_cost_guards,
+};
 use panache_parser::syntax::SyntaxKind;
 use panache_parser::{Dialect, Extensions, Flavor, ParserOptions};
 
-mod common;
-use common::reparse_or_full_with_cost_guards;
+fn full_parse(
+    text: &str,
+    options: &ParserOptions,
+) -> (panache_parser::SyntaxNode, Vec<SyntaxError>) {
+    Parser::new(text, options).parse_with_errors()
+}
 
 struct Tier {
     name: &'static str,
@@ -282,9 +283,6 @@ fn clamp_to_char_boundary(text: &str, mut pos: usize) -> usize {
 
 #[derive(Default)]
 struct FuzzStats {
-    /// Edits whose *full* parse was lossy or panicked, so the splice could not
-    /// be judged against it.
-    skipped_lossy: usize,
     /// Edits the guard cascade accepted and spliced.
     spliced: usize,
     /// Edits it declined, which cost a full parse and prove nothing.
@@ -323,12 +321,11 @@ impl FuzzStats {
 
     fn assert_exercised_the_splice(&self, what: &str) {
         eprintln!(
-            "{what}: {} spliced, {} declined ({:.1}% spliced), {} skipped with a lossy full \
-             parse, {} corpus documents absent",
+            "{what}: {} spliced, {} declined ({:.1}% spliced), \
+             {} corpus documents absent",
             self.spliced,
             self.declined,
             self.splice_rate() * 100.0,
-            self.skipped_lossy,
             self.skipped_absent
         );
         eprintln!(
@@ -554,14 +551,7 @@ fn fuzz_region_edits(
     };
     for batch in 0..batches {
         let mut current = text.to_string();
-        let Some(mut base) = Base::parse(&current, run.options) else {
-            eprintln!(
-                "base parse is lossy (known-bug class, skipped): snippet {name}, tier {}",
-                tier.name
-            );
-            run.stats.skipped_lossy += 1;
-            break;
-        };
+        let mut base = Base::parse(&current, run.options);
         let chain_len = 3 + rng.below(6);
         for step in 0..chain_len {
             let Some((old_edit, insert)) = region_edit(&mut rng, &base) else {
@@ -589,24 +579,15 @@ struct Base {
 }
 
 impl Base {
-    fn parse(text: &str, options: &ParserOptions) -> Option<Self> {
-        let (tree, errors) = catch_unwind(AssertUnwindSafe(|| {
-            parse_with_errors(text, Some(options.clone()))
-        }))
-        .ok()?;
-        (tree.text() == text).then_some(Self { tree, errors })
+    fn parse(text: &str, options: &ParserOptions) -> Self {
+        let (tree, errors) = full_parse(text, options);
+        assert_eq!(tree.text(), text, "{text:?}");
+        Self { tree, errors }
     }
 }
 
 /// Apply one edit incrementally against `base` and check the invariants.
-/// Returns the spliced tree and its errors so chains can build on them, or
-/// `None` when the case must be skipped because the *full parser* is lossy on
-/// the edited text: with a broken oracle the splice cannot be judged. Every
-/// skip prints its reproducing input, because a skip is a *full-parser* bug
-/// worth minimizing into a red test in `incremental_regressions.rs` (that is
-/// where the refdef-in-list-item reorder, the `---`-after-blockquote marker
-/// duplication, and the line-block panic came from); when a block-parser fix
-/// lands, the skip counter drops.
+/// Returns the tree and diagnostics for the next edit in the chain.
 fn check_edit(
     context: &str,
     before: &str,
@@ -617,92 +598,79 @@ fn check_edit(
 ) -> Option<Base> {
     let (old_tree, old_errors) = (&base.tree, &base.errors[..]);
     let updated = apply_edit(before, old_edit, insert);
-    let new_edit = (old_edit.0, old_edit.0 + insert.len());
 
-    let (full, full_errors) = match catch_unwind(AssertUnwindSafe(|| {
-        parse_with_errors(&updated, Some(run.options.clone()))
-    })) {
-        Ok(full) => full,
-        Err(_) => {
-            eprintln!(
-                "full parser panicked (known-bug class, skipped): {context}\n  \
-                 before: {before:?}\n  edit {old_edit:?} insert {insert:?}"
-            );
-            run.stats.skipped_lossy += 1;
-            return None;
-        }
+    let (full, full_errors) = full_parse(&updated, run.options);
+    assert_eq!(full.text(), updated.as_str(), "{context}\n{updated:?}");
+
+    let edit = Edit {
+        range: old_edit.0..old_edit.1,
+        insert: insert.into(),
     };
-    let round_tripped = full.text().to_string();
-    if round_tripped != updated {
-        eprintln!(
-            "full parse is lossy (known-bug class, skipped): {context}\n  \
-             input:  {updated:?}\n  output: {round_tripped:?}"
-        );
-        run.stats.skipped_lossy += 1;
-        return None;
-    }
-
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        reparse_or_full_with_cost_guards(
-            &updated,
-            Some(run.options.clone()),
-            old_tree,
+        match reparse_with_cost_guards(
+            &old_tree.green().to_owned(),
             old_errors,
-            old_edit,
-            new_edit,
+            &edit,
+            &updated,
+            run.options,
             run.cost_guards,
-        )
+        ) {
+            Some(result) => (
+                panache_parser::SyntaxNode::new_root(result.green),
+                result.errors,
+                Some(result.strategy),
+            ),
+            None => {
+                let (tree, errors) = full_parse(&updated, run.options);
+                (tree, errors, None)
+            }
+        }
     }));
-    let inc = match outcome {
-        Ok(inc) => inc,
-        Err(_) => panic!(
-            "in-crate oracle diverged: {context}\n  before: {before:?}\n  \
+    let (tree, errors, strategy) = outcome.unwrap_or_else(|_| {
+        panic!(
+            "reparse failed: {context}\n  before: {before:?}\n  \
              edit {old_edit:?} insert {insert:?}\n  after: {updated:?}"
-        ),
-    };
+        )
+    });
 
-    if inc.strategy == "full_reparse" {
-        run.stats.declined += 1;
-    } else {
+    if let Some(strategy) = strategy {
         run.stats.spliced += 1;
-        if inc.strategy == "token" {
-            run.stats.token_tier += 1;
+        match strategy {
+            ReparseStrategy::Token => run.stats.token_tier += 1,
+            ReparseStrategy::Region => run.stats.region_tier += 1,
+            ReparseStrategy::SectionWindow => run.stats.section_window += 1,
+            ReparseStrategy::SuffixWindow => run.stats.suffix_window += 1,
         }
-        match inc.strategy {
-            "region" => run.stats.region_tier += 1,
-            "section_window" => run.stats.section_window += 1,
-            "suffix_window" => run.stats.suffix_window += 1,
-            _ => {}
-        }
+    } else {
+        run.stats.declined += 1;
     }
+    let strategy = strategy.map_or("full_reparse", ReparseStrategy::as_str);
 
     assert_eq!(
-        inc.tree.text().to_string(),
+        tree.text().to_string(),
         updated,
         "losslessness violated ({}): {context}\n  before: {before:?}\n  \
          edit {old_edit:?} insert {insert:?}",
-        inc.strategy
+        strategy
     );
 
     assert_eq!(
-        fingerprint(&inc.tree),
-        fingerprint(&full),
+        tree.green(),
+        full.green(),
         "structural divergence ({}): {context}\n  before: {before:?}\n  \
-         edit {old_edit:?} insert {insert:?}\n  after: {updated:?}",
-        inc.strategy
+         edit {old_edit:?} insert {insert:?}\n  after: {updated:?}\n  \
+         actual: {tree:#?}\n  expected: {full:#?}",
+        strategy
     );
 
     assert_eq!(
-        inc.errors, full_errors,
+        errors, full_errors,
         "syntax-error divergence ({}): {context}\n  before: {before:?}\n  \
          edit {old_edit:?} insert {insert:?}\n  after: {updated:?}",
-        inc.strategy
+        strategy
     );
 
-    Some(Base {
-        tree: inc.tree,
-        errors: inc.errors,
-    })
+    Some(Base { tree, errors })
 }
 
 fn fuzz_single_edits(
@@ -716,14 +684,7 @@ fn fuzz_single_edits(
 ) {
     let mut rng = Lcg(seed);
     let options = tier.options();
-    let Some(base) = Base::parse(text, &options) else {
-        eprintln!(
-            "base parse is lossy (known-bug class, skipped): snippet {name}, tier {}",
-            tier.name
-        );
-        stats.skipped_lossy += 1;
-        return;
-    };
+    let base = Base::parse(text, &options);
     let mut run = Run {
         options: &options,
         cost_guards,
@@ -757,14 +718,7 @@ fn fuzz_chained_edits(
     };
     for batch in 0..batches {
         let mut current = text.to_string();
-        let Some(mut base) = Base::parse(&current, run.options) else {
-            eprintln!(
-                "base parse is lossy (known-bug class, skipped): snippet {name}, tier {}",
-                tier.name
-            );
-            run.stats.skipped_lossy += 1;
-            break;
-        };
+        let mut base = Base::parse(&current, run.options);
         let chain_len = 2 + rng.below(3);
         for step in 0..chain_len {
             let (old_edit, insert) = random_edit(&mut rng, &current);
@@ -800,14 +754,7 @@ fn fuzz_prose_edits(
     };
     for batch in 0..batches {
         let mut current = text.to_string();
-        let Some(mut base) = Base::parse(&current, run.options) else {
-            eprintln!(
-                "base parse is lossy (known-bug class, skipped): snippet {name}, tier {}",
-                tier.name
-            );
-            run.stats.skipped_lossy += 1;
-            break;
-        };
+        let mut base = Base::parse(&current, run.options);
         let chain_len = 3 + rng.below(6);
         for step in 0..chain_len {
             let Some((old_edit, insert)) = prose_edit(&mut rng, &base) else {
@@ -871,6 +818,7 @@ fn hazard_snippets_chained_edits() {
         }
     }
     stats.assert_exercised_the_splice("chained edits");
+    assert!(stats.declined > 0, "chained edits never exercised fallback");
 }
 
 /// Real documents from `benches/documents/`: a second corpus tier with

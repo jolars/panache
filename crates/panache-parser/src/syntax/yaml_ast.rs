@@ -537,7 +537,7 @@ impl YamlScalar {
         self.0
             .children_with_tokens()
             .filter_map(|el| el.into_token())
-            .filter(|t| t.kind() != SyntaxKind::YAML_LINE_PREFIX)
+            .filter(|t| !t.kind().is_yaml_line_prefix())
             .map(|t| t.text().to_string())
             .collect()
     }

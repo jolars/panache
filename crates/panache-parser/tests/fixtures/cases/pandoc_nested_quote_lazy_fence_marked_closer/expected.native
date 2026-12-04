@@ -1,0 +1,7 @@
+[ BlockQuote
+    [ BlockQuote
+        [ Para [ Str "Intro" ]
+        , CodeBlock ( "" , [ "text" ] , [] ) "result"
+        ]
+    ]
+]

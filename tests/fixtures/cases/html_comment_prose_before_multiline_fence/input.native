@@ -1,0 +1,4 @@
+[ RawBlock (Format "html") "<!-- Note -->"
+, Para [ Str "description" ]
+, CodeBlock ( "" , [ "python" ] , [] ) "a\n\nb"
+]

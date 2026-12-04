@@ -1,0 +1,2 @@
+> \newcommand{\site}{Site}
+> Example.

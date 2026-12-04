@@ -9,7 +9,7 @@
 
 use panache::{
     Config,
-    config::{Extensions, Flavor, FormatterExtensions},
+    config::{Extensions, Flavor, FormatterExtensions, WrapMode},
     format,
 };
 use std::{
@@ -120,6 +120,20 @@ fn run_golden_case(case_name: &str) {
     let output_twice = format(&output, config.clone(), None);
     similar_asserts::assert_eq!(output, output_twice, "idempotency: {}", case_name);
 
+    for (source, native_name) in [(&input, "input.native"), (&output, "expected.native")] {
+        if let Ok(expected) = fs::read_to_string(dir.join(native_name)) {
+            use panache_parser::{pandoc_ast::normalize_native, to_pandoc_ast_with_options};
+            let options = config.as_ref().unwrap().parser_options();
+            let tree = panache_parser::parser::Parser::new(source, &options).parse();
+            let actual = to_pandoc_ast_with_options(&tree, &options);
+            assert_eq!(
+                normalize_native(&actual),
+                normalize_native(&expected),
+                "{case_name}"
+            );
+        }
+    }
+
     if update_expected {
         fs::write(&expected_path, &output).unwrap();
         return;
@@ -128,6 +142,25 @@ fn run_golden_case(case_name: &str) {
     let expected = fs::read_to_string(&expected_path).unwrap_or_else(|_| input.clone());
 
     similar_asserts::assert_eq!(expected, output, "case: {}", case_name);
+}
+
+#[test]
+fn formatter_preserves_html_closers_at_list_item_table_and_quote_boundaries() {
+    use panache::format_with_tree;
+    use panache_parser::parser::Parser;
+
+    let config = Config::default();
+    for input in [
+        "- <div>\n\n  col1  col2\n  ----- -----\n  a     b\n  </div>\n",
+        "- <div>\n\n  col1  col2\n  ----- -----\n  a     b\n  </div>\n  after\n",
+        "- <div>\n\n  col1  col2\n  ----- -----\n  a     b\n  </div>\n- next\n",
+        "- <div>\n\n  - sub\n\n    A    B\n    --- ---\n    x    y\n  </div>\n",
+        "- <div>\n\n  > a\n   </div>\n",
+    ] {
+        let (tree, errors) = Parser::new(input, &config.parser_options()).parse_with_errors();
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(format_with_tree(input, &tree, &config, None), input);
+    }
 }
 
 #[test]
@@ -143,6 +176,19 @@ fn raw_html_preserves_prefix_only_final_lines() {
         assert_eq!(output, format!("{input}\n"));
         assert_eq!(format(&output, Some(config.clone()), None), output);
     }
+}
+
+#[test]
+fn pandoc_preserve_wrap_keeps_indented_div_after_bare_item_as_prose() {
+    let input =
+        include_str!("fixtures/cases/pandoc_indented_div_after_bare_item_is_prose/input.md");
+    let config = Config {
+        wrap: Some(WrapMode::Preserve),
+        ..Config::default()
+    };
+    let output = format(input, Some(config.clone()), None);
+    assert!(output.contains("\\::: {.note}"));
+    assert_eq!(format(&output, Some(config), None), output);
 }
 
 #[test]
@@ -181,6 +227,112 @@ fn html_block_on_list_marker_line_preserves_commonmark_html() {
             flavor,
         );
     }
+}
+
+#[test]
+fn commonmark_fenced_code_preserves_payload_and_sibling_html() {
+    for input in [
+        include_str!("fixtures/cases/commonmark_alternating_fence_tab/input.md"),
+        include_str!("fixtures/cases/commonmark_quoted_list_fence_straddling_tab/input.md"),
+        include_str!("fixtures/cases/commonmark_unclosed_fence_before_quoted_sibling/input.md"),
+    ] {
+        assert_commonmark_html_preserved(input, Flavor::CommonMark);
+    }
+}
+
+#[test]
+fn commonmark_fence_payload_survives_tab_dedent_and_hashpipe_detection() {
+    let fence = "```";
+    for input in [
+        format!(" {fence}text\n\t{fence}\ncode\n"),
+        format!("{fence}{{python}}\n  #| echo: true\n{fence}\n"),
+    ] {
+        assert_commonmark_html_preserved(&input, Flavor::CommonMark);
+        let config = Config {
+            flavor: Flavor::CommonMark,
+            extensions: Extensions::for_flavor(Flavor::CommonMark),
+            formatter_extensions: FormatterExtensions::for_flavor(Flavor::CommonMark),
+            ..Config::default()
+        };
+        let output = format(&input, Some(config.clone()), None);
+        assert_eq!(format(&output, Some(config), None), output);
+    }
+}
+
+#[test]
+fn pandoc_fenced_code_preserves_reviewed_boundaries_and_payloads() {
+    use panache_parser::{pandoc_ast::normalize_native, to_pandoc_ast_with_options};
+
+    let config = Config::default();
+    let options = config.parser_options();
+    let fence = "```";
+    for (input, payload) in [
+        (format!("- - {fence}text\n  x\n    {fence}\n"), Some("x")),
+        (
+            format!("Term\n:    {fence}text\n    x\n    {fence}\n"),
+            None,
+        ),
+        (
+            format!("> [^n]:  {fence}text\n>   \tx\n>     {fence}\n\nSee note[^n].\n"),
+            Some("x"),
+        ),
+        (
+            format!("[^n]:\n\n     {fence}text\n     x\n     \n     {fence}\n\nSee note[^n].\n"),
+            Some("x\\n"),
+        ),
+        (format!(" {fence}text\nx\n \n{fence}\n"), Some("x\\n")),
+    ] {
+        let output = format(&input, Some(config.clone()), None);
+        for source in [&input, &output] {
+            let tree = panache_parser::parser::Parser::new(source, &options).parse();
+            assert_eq!(tree.text(), source.as_str());
+            let native = normalize_native(&to_pandoc_ast_with_options(&tree, &options));
+            if let Some(payload) = payload {
+                assert!(
+                    native.contains(&format!(
+                        "CodeBlock ( \"\" , [ \"text\" ] , [ ] ) \"{payload}\""
+                    )),
+                    "{source:?}: {native}"
+                );
+            } else {
+                assert!(!native.contains("CodeBlock"), "{source:?}: {native}");
+                assert!(native.contains("Code ("), "{source:?}: {native}");
+            }
+        }
+        assert_eq!(format(&output, Some(config.clone()), None), output);
+    }
+}
+
+#[test]
+fn pandoc_fenced_code_keeps_payload_indentation_in_lists_and_quotes() {
+    for (input, expected) in [
+        (
+            "- ```text\n  \tpayload\n  ```\n\n> ```text\n> \tpayload\n> ```\n",
+            "- ```text\n    payload\n  ```\n\n> ```text\n>   payload\n> ```\n",
+        ),
+        (
+            "> - > 1.  ```text\n>   >    payload\n>   >    ```\n",
+            "> - > 1. ```text\n>   >       payload\n>   >    ```\n",
+        ),
+    ] {
+        let formatted = format(input, Some(Config::default()), None);
+        assert_eq!(formatted, expected);
+        assert_eq!(format(&formatted, Some(Config::default()), None), formatted);
+    }
+}
+
+#[test]
+fn myst_unclosed_fence_keeps_the_remainder_of_quote_padding_tabs() {
+    let config = Config {
+        flavor: Flavor::Myst,
+        extensions: Extensions::for_flavor(Flavor::Myst),
+        formatter_extensions: FormatterExtensions::for_flavor(Flavor::Myst),
+        ..Config::default()
+    };
+    let input = "> ~~~{note}\n> ```text\n>\tpayload\n> ~~~\n";
+    let output = format(input, Some(config.clone()), None);
+    assert_eq!(output, "> ~~~{note}\n> ```text\n>   payload\n> ~~~\n");
+    assert_eq!(format(&output, Some(config), None), output);
 }
 
 fn assert_commonmark_html_preserved(input: &str, flavor: Flavor) {
@@ -232,6 +384,69 @@ macro_rules! golden_test_cases {
 // 1. Create a new directory under tests/fixtures/cases/
 // 2. Add the directory name to this list
 golden_test_cases!(
+    container_regression_list_fenced_hashpipe_commonmark,
+    container_regression_quoted_empty_footnote_ordered_list,
+    container_regression_quoted_empty_footnote_rule,
+    container_regression_quoted_tab_padded_nested_list,
+    container_regression_list_lazy_prose_after_indented_code,
+    container_regression_list_lazy_rule_after_html,
+    container_regression_quote_lazy_rule_after_pipe_table,
+    container_regression_bare_list_marker_then_quote,
+    container_regression_bare_list_marker_then_raw_html,
+    container_regression_fenced_div_closer_after_nested_quote_html,
+    container_regression_nested_quote_tab_padded_tex,
+    container_regression_bare_list_marker_unclosed_div_indent,
+    container_regression_quote_tab_padded_literal_pipe,
+    container_regression_list_div_lazy_setext_after_pipe,
+    pandoc_raw_html_in_list_div,
+    pandoc_verbatim_in_list_div,
+    pandoc_verbatim_after_nested_list_prose,
+    pandoc_unmarked_quote_heading_after_reference,
+    pandoc_unmarked_quote_verbatim_after_fence,
+    pandoc_nested_list_tab_after_marked_blank,
+    pandoc_quoted_list_blank_respects_source_tab_stop,
+    pandoc_indented_quote_verbatim_after_fence,
+    pandoc_tabbed_bullet_sibling_after_blank,
+    pandoc_tabbed_ordered_sibling_after_blank,
+    pandoc_quoted_tab_code,
+    pandoc_indented_code_in_quoted_div,
+    commonmark_empty_nested_list_at_eof,
+    commonmark_fence_after_list_reference,
+    html_comment_prose_before_multiline_fence,
+    pandoc_bare_bullet_after_ordered_list,
+    pandoc_outdented_list_after_definition,
+    pandoc_footnote_definition_before_rule,
+    commonmark_quoted_list_reference_before_dashes,
+    commonmark_quote_in_list_fence_tab_boundary,
+    commonmark_unclosed_fence_tab_after_list_quote,
+    commonmark_list_lazy_reference_destination,
+    pandoc_list_setext_reference_heading,
+    pandoc_quote_list_after_fence,
+    pandoc_quote_verse_after_reference,
+    commonmark_quote_fence_hashpipe_indent,
+    commonmark_unclosed_list_fence_preserve_tabs,
+    commonmark_indented_setext_underline_in_list,
+    commonmark_inline_html_after_quoted_reference,
+    pandoc_bare_nested_bullet_lazy_prose,
+    pandoc_quotes_separated_in_definition,
+    pandoc_setext_after_atx,
+    pandoc_indented_pipe_after_list_html,
+    commonmark_unclosed_fence_after_list_quote,
+    commonmark_unclosed_fence_on_list_marker,
+    commonmark_html_comment_after_list_tab,
+    commonmark_list_item_reference_definition,
+    commonmark_quoted_reference_definition,
+    commonmark_reference_definitions_in_quoted_list,
+    pandoc_footnote_lazy_setext,
+    quoted_indented_code_at_eof,
+    definition_div_on_marker_line,
+    list_rule_after_html,
+    quoted_definition_with_blockquote,
+    commonmark_setext_in_list_blockquote,
+    commonmark_fence_in_quoted_nested_list,
+    commonmark_tab_straddling_fence_in_list,
+    commonmark_rule_after_quoted_list_prose,
+    pandoc_empty_unclosed_div_in_list,
     jupyter_markdown,
     jupyter_bare_uri_footnote_boundary,
     jupyter_math_block_precedence,
@@ -295,6 +510,7 @@ golden_test_cases!(
     vitepress_container_boundaries,
     vitepress_alerts,
     vitepress_quoted_fences,
+    vitepress_alternating_unclosed_fence,
     vitepress_container_regressions,
     vitepress_heading_regressions,
     vitepress_snippets,
@@ -559,6 +775,11 @@ golden_test_cases!(
     html_block_void_strict_block_tags,
     html_block_open_trailing,
     html_block_blockquote_open_trailing,
+    html_block_comment_before_multiline_blocks,
+    html_block_comment_before_fenced_code,
+    html_block_before_sibling_fenced_div,
+    html_block_comment_in_list_blockquote,
+    html_block_consecutive_comments_in_quoted_list,
     html_block_comment_trailing_softbreak,
     html_block_comment_trailing_split,
     html_block_details_blockquote_child,
@@ -692,6 +913,52 @@ golden_test_cases!(
     line_block_on_list_marker_line,
     line_block_in_blockquote,
     line_blocks,
+    line_block_after_html_in_list,
+    line_block_in_list_fenced_div,
+    bare_line_block_before_list_sibling,
+    bare_line_block_before_rule_in_quote,
+    bare_line_block_before_heading_in_list_div,
+    raw_tex_after_grafted_line_block,
+    pandoc_nested_empty_markers,
+    vitepress_straddling_fence_prefix,
+    vitepress_fence_in_quoted_list,
+    pandoc_nested_quote_tab_code,
+    pandoc_quoted_ordered_item_pipe_table,
+    pandoc_quote_tab_with_space,
+    pandoc_html_in_quoted_list_fenced_div,
+    pandoc_html_in_inline_nested_list,
+    gfm_thematic_break_after_footnote_text,
+    gfm_list_footnote_body_indent,
+    gfm_unclosed_alert_fence_literal_quote,
+    commonmark_quoted_list_marked_blanks,
+    commonmark_quote_tab_before_heading,
+    pandoc_nested_lazy_verbatim,
+    pandoc_list_item_div_nested_list,
+    pandoc_list_item_div_ordinary_html,
+    pandoc_list_item_div_unclosed_html,
+    pandoc_footnote_line_block,
+    pandoc_quoted_reference_title,
+    pandoc_raw_tex_quote_tab,
+    pandoc_list_setext_lazy_continuation,
+    pandoc_quote_heading_lazy_list,
+    pandoc_tabbed_list_setext,
+    pandoc_setext_after_rule,
+    commonmark_incomplete_reference_before_fence,
+    commonmark_lazy_prose_after_quoted_reference,
+    commonmark_indented_nonbreaking_space,
+    commonmark_nested_list_html,
+    commonmark_leading_list_item_rule,
+    quoted_tex_inline_closer_before_div_fence,
+    html_div_after_grafted_line_block,
+    html_div_after_grafted_line_block_with_blank,
+    definition_term_bare_pipe,
+    bare_verse_before_indented_code,
+    bare_verse_before_list_fence,
+    bare_verse_before_list_div_rule,
+    quoted_list_verse_before_html_div,
+    raw_tex_ignores_apparent_closers,
+    quoted_tex_with_partial_quote_prefix,
+    setext_after_raw_tex_in_quoted_list,
     list_alpha_nested_idempotency_143,
     list_deep_roman_idempotency_137,
     list_nested_roman_idempotency_136,
@@ -765,6 +1032,7 @@ golden_test_cases!(
     quoted_para_in_list_item_stops_at_html_closer,
     raw_blocks,
     raw_tex_commands,
+    raw_tex_in_blockquote,
     reference_definition_attached_title_commonmark,
     reflow_list_continuation_example_marker,
     reflow_wrap_block_markers,
@@ -942,4 +1210,1402 @@ golden_test_cases!(
     smart_punctuation_gfm,
     smart_punctuation_line_block,
     smart_punctuation_preserve,
+    container_footnote_comment,
+    container_footnote_rule_prose,
+    container_quote_tab_fence,
+    container_list_tab_fence,
+    container_footnote_list,
+    container_shallower_quote,
+    container_footnote_fence,
+    container_empty_item_tab,
+    container_quoted_div,
+    container_definition_colons,
+    container_quoted_rule,
+    container_div_reference,
+    container_div_html_blank,
+    container_div_comment,
+    container_table_pipe,
+    container_definition_table,
+    container_lazy_quote_tab_fence,
+    container_myst_list_closer,
+    container_gfm_table_bullet,
+    container_list_lazy_metadata,
+    container_gfm_tabbed_math,
+    container_gfm_quote_footnote_boundary,
+    container_gfm_dedented_footnote,
+    container_list_lazy_fence,
+    container_quoted_footnote_setext,
+    container_gfm_unclosed_footnote_code,
+    container_quoted_comment_before_rule,
+    container_footnote_raw_div_indent,
+    container_gfm_malformed_fenced_math,
+    container_gfm_unclosed_fenced_math,
+    container_list_captioned_simple_table,
+    container_quoted_nested_list_separator,
+    container_quoted_empty_list_before_code,
+    container_quoted_nested_list_tab_html,
+    container_quoted_lazy_reference_title,
+    container_definition_lazy_fence,
+    container_list_lazy_div,
+    container_bare_list_lazy_pipe_table,
+    container_quote_bare_list_lazy_indent,
+    container_quote_rule_lazy_list,
+    container_footnote_rule_lazy_list,
+    gfm_pipe_table_after_bare_item,
+    pandoc_quoted_fence_after_bare_item,
+    pandoc_list_div_lazy_html,
+    pandoc_quoted_list_caption_boundary,
+    quoted_tab_simple_table_header,
+    nested_pipe_caption_before_reference,
+    tab_list_code_before_rule,
+    quoted_tab_list_pipe_header,
+    quoted_tab_footnote_reference,
+    nested_quotes_list_lazy_heading,
+    quoted_list_code_lazy_heading,
+    quoted_footnote_reference_lazy_heading,
+    list_raw_tex_blank_boundary,
+    definition_comment_then_setext,
+    commonmark_reference_then_indented_prose,
+    commonmark_quoted_tab_loose_list,
+    gfm_quoted_tab_pipe_table,
+    pandoc_preserve_lazy_setext_underline,
+    vitepress_quoted_tab_list_container,
+    pandoc_inline_tex_then_bare_pipe,
+    vitepress_quoted_tab_list_fence_continuation,
+    commonmark_quoted_reference_before_rule,
+    commonmark_quoted_tab_indented_code_boundary,
+    commonmark_nested_quote_space_then_tab_fence,
+    vitepress_task_item_container,
+    pandoc_quoted_setext_after_atx,
+    pandoc_quoted_list_open_html_before_blank,
+    pandoc_ordered_list_marker_metadata,
+    pandoc_lazy_verse_after_list_rule,
+    pandoc_list_pipe_table_bracket_header,
+    commonmark_quoted_tab_reference_definition,
+    commonmark_unclosed_list_fence_payload_tab,
+    commonmark_quoted_lazy_reference_destination,
+    commonmark_tab_padded_quote_reference,
+    pandoc_list_html_with_inner_quote,
+    pandoc_tabbed_list_html_before_definition_marker,
+    pandoc_lazy_div_after_quoted_bare_item,
+    pandoc_lazy_indented_nested_quote_setext,
+    vitepress_quoted_lazy_setext_is_prose,
+    crlf_vitepress_unclosed_fence_before_bullet,
+    commonmark_quoted_reference_then_indented_prose,
+    commonmark_unfinished_list_fence_preserve_payload_tab,
+    commonmark_quoted_tab_setext_hard_break,
+    pandoc_quoted_div_closer_preserve,
+    pandoc_footnote_marker_yaml,
+    pandoc_lazy_fence_after_doubly_quoted_list,
+    gfm_empty_footnote_stops_at_quoted_prose,
+    pandoc_empty_quoted_footnote_lazy_verse,
+    gfm_indented_pipe_separator_with_dashes,
+    pandoc_list_grid_table_lazy_border,
+    pandoc_quoted_list_pipe_table_lazy_row,
+    pandoc_list_simple_table_after_html,
+    pandoc_list_definition_after_lazy_marked_blank,
+    pandoc_literal_div_closer_after_list_quote_heading,
+    pandoc_bracketed_list_prose_partial_underline,
+    pandoc_reference_before_space_tab_underline,
+    pandoc_list_quote_rule_after_empty_footnote,
+    pandoc_footnote_reference_title_indent,
+    pandoc_list_heading_after_dashed_rule,
+    commonmark_list_fence_closer_after_tab,
+    commonmark_bare_list_tabbed_prose,
+    commonmark_quoted_multiline_reference_title,
+    commonmark_nested_list_quote_after_tab,
+    pandoc_nested_tab_after_heading,
+    pandoc_nested_bare_item_lazy_prose,
+    pandoc_definition_nested_lazy_pipe_table,
+    quarto_chunk_list_hashpipe_body,
+    quarto_chunk_list_malformed_hashpipe,
+    quarto_quoted_list_chunk_indentation,
+    commonmark_code_after_tabbed_list_marker,
+    commonmark_list_code_payload_tab,
+    gfm_setext_after_math_with_content_on_opener,
+    vitepress_list_rule_after_table,
+    mdsvex_control_block_in_list,
+    pandoc_indented_div_after_bare_item_is_prose,
+    pandoc_quoted_div_list_markers_in_prose,
+    pandoc_indented_prose_after_quoted_tex,
+    pandoc_footnote_adjacent_lazy_fence,
+    pandoc_footnote_lazy_colon_prose,
+    pandoc_footnote_code_after_comment,
+    pandoc_footnote_comment_after_heading,
+    pandoc_footnote_tex_before_rule,
+    pandoc_list_div_setext_after_verse,
+    pandoc_list_div_table_after_verse,
+    pandoc_bare_item_two_html_divs,
+    hugo_rule_after_shortcode_in_quote,
+    mdsvex_rule_after_control_in_quote,
+    pandoc_empty_footnote_marker_trivia,
+    pandoc_footnote_lazy_tex_environment,
+    commonmark_quoted_list_fence_payload_tab,
+    commonmark_alternating_fence_tab,
+    commonmark_quoted_list_fence_straddling_tab,
+    commonmark_unclosed_fence_before_quoted_sibling,
+    pandoc_quoted_definition_fence_tab,
+    pandoc_footnote_lazy_pre_payload,
+    pandoc_quoted_list_indented_setext_is_prose,
+    pandoc_quote_tabbed_setext_is_prose,
+    pandoc_list_div_multiline_reference,
+    pandoc_list_div_indented_literal_fence,
+    pandoc_footnote_partially_indented_inline_code,
+    pandoc_list_div_indented_code_then_prose,
+    commonmark_bare_item_space_then_tab,
+    pandoc_quoted_list_indented_inline_comment,
+    pandoc_quoted_footnote_before_rule,
+    commonmark_list_setext_hard_break,
+    pandoc_quoted_verse_before_lazy_list,
+    pandoc_quoted_tex_before_lazy_list,
+    pandoc_quoted_div_lazy_list_siblings,
+    pandoc_lazy_heading_after_list_div,
+    pandoc_list_div_preserve_prose,
+    pandoc_list_outdented_html_div,
+    vitepress_tabbed_list_setext,
+    pandoc_tight_sublist_after_empty_item,
+    pandoc_setext_bare_ordered_marker_in_list,
+    pandoc_colon_run_reflow_in_ordered_item,
+    commonmark_quoted_code_payload_tab,
+    pandoc_quoted_tabbed_nested_list_siblings,
+    pandoc_div_after_bare_item,
+    pandoc_lazy_pipe_table_in_list_div,
+    pandoc_list_html_payload_after_marker_move,
+    pandoc_tex_command_in_quoted_nested_list,
+    commonmark_html_after_tabbed_nested_quotes,
+    gfm_setext_after_display_math,
+    pandoc_list_div_lazy_quote,
+    pandoc_footnote_quoted_definition_list,
+    pandoc_bare_item_unclosed_html,
+    quoted_rule_then_lazy_heading,
+    quoted_fence_then_lazy_heading,
+    list_fence_then_lazy_heading,
+    setext_quote_marker_after_heading,
+    definition_html_then_lazy_rule,
+    quoted_lazy_tabbed_list_sibling,
+    empty_list_marker_extra_padding,
+    quoted_empty_item_then_lazy_heading,
+    quoted_lazy_indented_reference,
+    nested_list_tabbed_atx_prose,
+    nested_list_tabbed_rule_prose,
+    quoted_multiline_destination_lazy_title,
+    quoted_list_raw_html_payload_tab,
+    list_separator_after_unclosed_fence,
+    quoted_list_python_tab_padding,
+    list_reference_lazy_title_close,
+    bare_list_reference_indent,
+    quoted_multiline_setext_hard_break,
+    quoted_literal_indented_reference,
+    list_lazy_rule_after_setext,
+    quoted_list_lazy_atx_after_heading,
+    nested_quote_lazy_prose_after_rule,
+    quoted_pipe_table_lazy_atx,
+    quoted_nested_list_lazy_marker_change,
+    list_lazy_html_div_after_rule,
+    list_literal_dash_after_reference,
+    pandoc_nested_quote_lazy_fence,
+    pandoc_nested_quote_lazy_fence_marked_closer,
+    pandoc_list_marker_after_pending_math,
+    pandoc_quoted_lazy_list_type_change,
+    pandoc_lazy_quote_list_transition,
+    pandoc_list_without_preceding_blankline,
+    pandoc_unfinished_math_list_boundary,
+    pandoc_display_math_list_markers,
+    pandoc_quote_rule_after_lazy_html,
+    pandoc_rule_after_bare_item,
+    pandoc_lazy_quote_in_nested_list_div,
+    pandoc_lazy_list_setext_equals,
+    commonmark_tabbed_list_reference_after_heading,
+    commonmark_unfinished_list_fence_payload_tab,
+    vitepress_quoted_list_fence_hashpipe,
+    commonmark_rule_after_unfinished_list_fence,
+    commonmark_reference_after_dedented_list,
 );
+
+#[test]
+fn reviewed_block_boundaries_format_idempotently() {
+    for (flavor, input, expected) in [
+        (Flavor::Gfm, "$$\nx $$\n-\n", "$$\n  x\n$$\n-\n"),
+        (
+            Flavor::CommonMark,
+            ">   - item\n>   ```\n>   code\n>   ```\n",
+            "> - item\n> ```\n> code\n> ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            ">   - item\n>\n>   ~~~\n>   code\n>   ~~~\n",
+            "> - item\n>\n> ```\n> code\n> ```\n",
+        ),
+        (Flavor::Pandoc, "- >\nbody\n", "- >\n  > body\n"),
+        (
+            Flavor::Pandoc,
+            "- > - <pre>\n  >   \n  >   preserved\n  >   </pre>\n",
+            "- > - <pre>\n  >\n  >   preserved\n  >   </pre>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- ::: test\n  - item\n  <div>\n  content.\n",
+            "- ::: test\n  - item\n  <div>\n  content.\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- item\n<!--\ncomment\n-->\n",
+            "- item <!--\n  comment\n  -->\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "1. +---+\n   | x |\n   +---+\n   |\n",
+            "1. +---+\n   | x |\n   +---+\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> Note\n::: note\ninner\n:::\n",
+            "> Note ::: note inner :::\n",
+        ),
+        (
+            Flavor::VitePress,
+            "- ::: info\n\tSome text\n\t:::\n",
+            "- ::: info\n  Some text\n  :::\n",
+        ),
+        (Flavor::CommonMark, "- x\n\ty\n\t---\n", "- ## x y\n"),
+        (
+            Flavor::CommonMark,
+            "- > A  \n  > B\n  > ---\n",
+            "- > A  \n  > B\n  > ---\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
+
+#[test]
+fn reviewed_container_blocks_preserve_meaning_when_formatted() {
+    for (flavor, input, expected) in [
+        (
+            Flavor::Pandoc,
+            "> # Title\nfirst\n second\n",
+            Some("> # Title\n>\n> first second\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "> - item\n> ```python\n> print(1)\n> ```\n",
+            None,
+        ),
+        (Flavor::Pandoc, "- > Quote\n  - item\n", None),
+        (
+            Flavor::Pandoc,
+            "> - item\n1. next\n",
+            Some("> - item\n> 1. next\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "- > - <div>\n  >\n  >   body\n  >\n  >   </div>\n",
+            None,
+        ),
+        (
+            Flavor::Pandoc,
+            "> Quote\n<!--\ncomment\n-->\nText\n",
+            Some("> Quote <!--\n> comment\n> --> Text\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "> A[^a]\n>\n> [^a]: > q\n",
+            Some("> A[^a]\n>\n> [^a]:\n>     > q\n"),
+        ),
+        (Flavor::VitePress, "> - First\n>   line\n>   ---\n", None),
+        (
+            Flavor::Pandoc,
+            "- > - +---+---+\n  >   | a | b |\n  >   +---+---+\n",
+            None,
+        ),
+        (
+            Flavor::Pandoc,
+            "-\t| a | b |\n  |---|---|\n  | 1 | 2 |\n",
+            Some("- | a   | b   |\n  | --- | --- |\n  | 1   | 2   |\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            ">\tTerm\n> :   Definition\n",
+            Some("> Term\n> :   Definition\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "Term\n:   Definition\n\\begin{center}\ncenter\n\\end{center}\n",
+            Some("Term\n\n:   Definition\n\\begin{center}\ncenter\n\\end{center}\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "- item\n::: note\nbody\n:::\n",
+            Some("- item ::: note body :::\n"),
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected.unwrap_or(input), "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
+
+#[test]
+fn reviewed_nested_blocks_format_idempotently() {
+    for (flavor, input, expected) in [
+        (
+            Flavor::CommonMark,
+            "- > - # Heading\n  >     ```\n  >     code\n",
+            Some("- > - # Heading\n  >\n  >     ```\n  >     code\n"),
+        ),
+        (
+            Flavor::CommonMark,
+            "- # Heading\n\t```\n\tcode\n",
+            Some("- # Heading\n\n  ```\n   code\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "- Top\n\n    > a | b\n    > --|--\n",
+            Some("- Top\n\n  > | a   | b   |\n  > | --- | --- |\n"),
+        ),
+        (
+            Flavor::Hugo,
+            "- Top\n\n    > {{< foo >}}\n",
+            Some("- Top\n\n  > {{< foo >}}\n"),
+        ),
+        (
+            Flavor::VitePress,
+            "- Top\n\n    > ~~~txt\n    > x\n    > ~~~\n",
+            Some("- Top\n\n  > ```txt\n  > x\n  > ```\n"),
+        ),
+        (
+            Flavor::CommonMark,
+            "- -\t~~~txt\n    x\n    ~~~\n",
+            Some("- - ```txt\n    x\n    ```\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "- > ~~~txt\n> x\n> ~~~\n",
+            Some("- > ```txt\n  > x\n  > ```\n"),
+        ),
+        (
+            Flavor::Pandoc,
+            "[^a]: X\n\n    > <div>\n    > abc\n    > </div>\n\n[^a]\n",
+            None,
+        ),
+        (
+            Flavor::Pandoc,
+            "T\n:   <pre>\n x\n </pre>\n",
+            Some("T\n\n:   <pre>\n x\n </pre>\n"),
+        ),
+        (Flavor::Pandoc, "- ::: note\n  <div>x</div>\n  :::\n", None),
+        (Flavor::Pandoc, "- > -\n", None),
+        (Flavor::Pandoc, "- > -", Some("- > -\n")),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected.unwrap_or(input), "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
+
+#[test]
+fn list_and_quote_boundary_regressions_format_idempotently() {
+    let rule = format!("> <hr>\n> {}\n", "-".repeat(78));
+    let quoted_rule_and_text = format!(">\n> {}\n> text\n", "-".repeat(78));
+    let rule_after_list_html = format!("- </script>\n\n  {}\n", "-".repeat(78));
+    let rule_in_list_quote = format!("- > a\n  >\n  > {}\n", "-".repeat(78));
+    for (flavor, input, expected) in [
+        (
+            Flavor::Pandoc,
+            "::: note\n>\n:::\noutside\n",
+            "::: note\n>\n:::\n\noutside\n",
+        ),
+        (Flavor::Pandoc, "-\n-1\n", "- -1\n"),
+        (Flavor::Pandoc, "-\n+1\n", "- +1\n"),
+        (Flavor::Pandoc, "-\n#hashtag\n", "- #hashtag\n"),
+        (Flavor::Pandoc, "-\n<span>x</span>\n", "- <span>x</span>\n"),
+        (
+            Flavor::Pandoc,
+            "-\nA | B\n  --|--\n  a | b\n",
+            "- | A   | B   |\n  | --- | --- |\n  | a   | b   |\n",
+        ),
+        (Flavor::Pandoc, "> <hr>\n***\n", rule.as_str()),
+        (
+            Flavor::Pandoc,
+            "> <hr>\nA | B\n--|--\na | b\n",
+            "> <hr>\n> | A   | B   |\n> | --- | --- |\n> | a   | b   |\n",
+        ),
+        (Flavor::Pandoc, "-\n  <hr>\n", "-\n  <hr>\n"),
+        (Flavor::Pandoc, "*    > \t  x\n", "- > x\n"),
+        (
+            Flavor::CommonMark,
+            "-    ```\n      code\n   ```\n",
+            "-    ```\n      code\n   ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            " -    ```\n       code\n   ```\n",
+            " -    ```\n       code\n   ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "-\nTerm\n\t:   Definition\n",
+            "- Term\n  :   Definition\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "- a\n  - B  \n    C\n    ===\n",
+            "- a\n  - B  \n    C\n    ===\n",
+        ),
+        (
+            Flavor::Gfm,
+            "- a\n\t[^a]: Note\n\nUse [^a].\n",
+            "- a\n  [^a]: Note\n\nUse [^a].\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- \n  ```\n     : caption\n  ```\n",
+            "- \n  ```\n     : caption\n  ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            ">\n\t- - -\n\ttext\n",
+            quoted_rule_and_text.as_str(),
+        ),
+        (Flavor::Pandoc, "- > a\n>\n- b\n", "- > a\n  >\n\n- b\n"),
+        (
+            Flavor::CommonMark,
+            "- a\n  >\t2.\n  >\tparagraph\n",
+            "- a\n  > 2. \n  > paragraph\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "- [r]:\n===\n\n[r]\n",
+            "- [r]: ===\n\n[r]\n",
+        ),
+        (Flavor::Pandoc, "- [r]: /url\n---\n", "- ## [r]: /url\n"),
+        (Flavor::Pandoc, "- [r]: /url\n===\n", "- # [r]: /url\n"),
+        (
+            Flavor::Pandoc,
+            "> Term\n    : Definition\n",
+            "> Term\n> :   Definition\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> Term\n\t: Definition\n",
+            "> Term\n> :   Definition\n",
+        ),
+        (Flavor::Pandoc, "- \n```\n", "- \\`\\`\\`\n"),
+        (Flavor::Pandoc, "- \n:::\n", "- :::\n"),
+        (
+            Flavor::Pandoc,
+            ">>\n> ::: note\n:::\n",
+            "> >\n> > ::: note\n> > :::\n",
+        ),
+        (Flavor::Pandoc, "</script>\n---\n", "## </script>\n"),
+        (
+            Flavor::CommonMark,
+            "- - item\n  ~~~\nEnd\n",
+            "- - item\n  ~~~\nEnd\n",
+        ),
+        (Flavor::Pandoc, "> <hr>\n+ item\n", "> <hr>\n> - item\n"),
+        (Flavor::Pandoc, "- [r]\n-\n", "- [r]\n-\n"),
+        (
+            Flavor::Pandoc,
+            "> Name    Age\n------    ---\nAlice     42\n",
+            "  > Name   Age\n  -------- -----\n  Alice    42\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- </script>\n    ---\n",
+            rule_after_list_html.as_str(),
+        ),
+        (
+            Flavor::Pandoc,
+            ">>\n> ::: note\nBody\n:::\n- Item\n",
+            "> >\n> > ::: note\n> > Body\n> > :::\n> >\n> > - Item\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> - \n```python\n>\n> ```\n",
+            "> - \n> ```python\n>\n> ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- \n\t```\n\t: Explanation\n",
+            "- ```\n  :   Explanation\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "1. > Quoted text\n>\n- Next checklist\n",
+            "1. > Quoted text\n   >\n\n- Next checklist\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "1. > a\n>\n   - next\n",
+            "1. > a\n   >\n   - next\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > a\n  >\n***\n",
+            rule_in_list_quote.as_str(),
+        ),
+        (Flavor::CommonMark, "- [r]:\n  \t===\n", "- # [r]:\n"),
+        (
+            Flavor::CommonMark,
+            "- > -\n  >\n  >   ~~~\n",
+            "- > - \n  >\n  >   ~~~\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "- -\n\n\n  - next\n",
+            "- - \n\n  - next\n",
+        ),
+        (
+            Flavor::Gfm,
+            "> 2.\n>  \t[^r]: Note\n\nUse [^r].\n",
+            "> 2. \n> [^r]: Note\n\nUse [^r].\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "> - a\\\n>   \t>\n>   ====\n",
+            "> - a\\\n>   \t>\n>   ====\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "> - a\\\n>       >\n>   ====\n",
+            "> - a\\\n>       >\n>   ====\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
+
+#[test]
+fn list_and_quote_blocks_preserve_payload_and_nesting() {
+    let rule = format!("- Item\n\n  {}\n  More text\n", "-".repeat(78));
+    for (flavor, input, expected) in [
+        (
+            Flavor::CommonMark,
+            "-     - one\n      - two\n",
+            "- ```\n  - one\n  - two\n  ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "-      one\n       two\n",
+            "- ```\n   one\n   two\n  ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > # Heading\n# Next\n",
+            "- > # Heading\n  >\n  > # Next\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- Item\n\n  ***\nMore text\n",
+            rule.as_str(),
+        ),
+        (
+            Flavor::Pandoc,
+            "- [ref]: /url\nMore text\n",
+            "- [ref]: /url\n  More text\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> | A |\n> | - |\n> | B |\n- Item\n",
+            "> | A   |\n> | --- |\n> | B   |\n> - Item\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "Text[^n]\n\n[^n]: ~~~\n    code\n    ~~~\n- Item\n",
+            "Text[^n]\n\n[^n]:\n    ```\n    code\n    ```\n    - Item\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> > 1. First\n> > 2. Second\n- Item\n",
+            "> > 1. First\n> > 2. Second\n> > - Item\n",
+        ),
+        (
+            Flavor::Gfm,
+            "* Item\n\n\t| a |\n\t| --- |\n\t| b |\n",
+            "* Item\n\n  | a   |\n  | --- |\n  | b   |\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > First\n\t> Second\n",
+            "- > First Second\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "- >\t<div>\n  >\n  >\t</div>\n",
+            "- > <div>\n  >\n  > </div>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- ::: {.note}\n\n    # Head\n\n    :::\n",
+            "- ::: {.note}\n   # Head\n\n   :::\n  :::\n",
+        ),
+        (
+            Flavor::VitePress,
+            "1. ***\n   First line\n   Second line\n   ---\n",
+            "1. ***\n   First line\n   Second line\n   ---\n",
+        ),
+        (
+            Flavor::Myst,
+            ">\t```{note}\n>\tbody\n>\t```\n",
+            "> ```{note}\n> body\n> ```\n",
+        ),
+        (
+            Flavor::Myst,
+            ">\t```{code-block}\n>\tbody\n>\t```\n",
+            ">   ```{code-block}\n> \tbody\n>   ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "-\n  <div>\n  Text\n  </div>\n",
+            "-\n  <div>\n  Text\n  </div>\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
+
+#[test]
+fn reviewed_parser_precedence_formats_idempotently() {
+    for (flavor, input, expected) in [
+        (Flavor::Pandoc, "1. 2. [x] done\n", "1. 2. [x] done\n"),
+        (
+            Flavor::VitePress,
+            "- Item\n  \t> ```\n  \t> code\n  \t> ```\n",
+            "- Item\n  > ```\n  > code\n  > ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            ">    999. \t```\n> ***\n",
+            ">   999.    ```\n> ------------------------------------------------------------------------------\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "> - Item\n>\t<!-- comment\n> Body -->\n",
+            "> - Item\n> \t<!-- comment\n> Body -->\n",
+        ),
+        (Flavor::Pandoc, "-\n# Heading\n", "- # Heading\n"),
+        (
+            Flavor::Pandoc,
+            "-\n> A | B\n  --|--\n  a | b\n",
+            "- | > A | B   |\n  | --- | --- |\n  | a   | b   |\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> <hr>\n- A | B\n--|--\na | b\n",
+            "> <hr>\n> - | A   | B   |\n>   | --- | --- |\n>   | a   | b   |\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> <hr>\n- A | B\n--|--\na | b\n- sibling\n",
+            "> <hr>\n> - | A   | B   |\n>   | --- | --- |\n>   | a   | b   |\n> - sibling\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> <hr>\n> > A | B\n--|--\na | b\n",
+            "> <hr>\n> | > A | B   |\n> | --- | --- |\n> | a   | b   |\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- ::: {.c}\n\n  ---\n  title: Example\n  ---\n\n  :::\n",
+            "- ::: {.c}\n\n  ---\n  title: Example\n  ---\n\n  :::\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "[repo]\n\n[repo]: /link\n: The repo path.\n",
+            "[repo]\n\n[repo]: /link\n:   The repo path.\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- [x] Task title\n  :   The task description.\n",
+            "- [x] Task title\n  :   The task description.\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "<hr>\n\t***\n",
+            "<hr>\n\n--------------------------------------------------------------------------------\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> > <hr>\n> > \tText\n",
+            "> > <hr>\n> > Text\n",
+        ),
+        (Flavor::Pandoc, "<hr>\n| A\n===\n", "<hr>\n# | A\n"),
+        (
+            Flavor::Pandoc,
+            "- <!-- note -->\n    ---\n",
+            "- <!-- note -->\n\n  ------------------------------------------------------------------------------\n",
+        ),
+        (Flavor::Pandoc, "Term\n: a\n    ===\n", "Term\n:   a ===\n"),
+        (
+            Flavor::MultiMarkdown,
+            "> Heading [id]  \n>\t---\n",
+            "> Heading [id]  \n> \\---\n",
+        ),
+        (
+            Flavor::Pandoc,
+            ">     code\nprose\n",
+            "> ```\n> code\n> ```\n>\n> prose\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
+
+#[test]
+fn reviewed_container_boundary_fixes_format_idempotently() {
+    for (flavor, input, expected) in [
+        (
+            Flavor::Pandoc,
+            "- ```\n  x\n  ```\ntail\n",
+            "- ```\n  x\n  ```\n  tail\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "-\n  [r]:\n  /url\n\n[r]\n",
+            "- [r]:\n  /url\n\n[r]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > - foo\n  - bar\n",
+            "- > - foo\n  - bar\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "Note[^n]\n\n[^n]: footnote\n~~~text\nx\n~~~\n",
+            "Note[^n]\n\n[^n]: footnote ~~~text x ~~~\n",
+        ),
+        (
+            Flavor::Gfm,
+            "[^n]:\n    ```\n    x\n\nOutside.\n",
+            "[^n]:\n    ```\n    x\n    ```\n\nOutside.\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "-\nA | B\n--|--\na | b\n",
+            "- | A   | B   |\n  | --- | --- |\n  | a   | b   |\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- - a\n  - b\n  <pre>\n  raw\n  </pre>\n",
+            "- - a\n  - b\n    <pre>\n    raw\n    </pre>\n",
+        ),
+        (Flavor::Pandoc, "> [r]: /x\n> ===\n", "> # [r]: /x\n"),
+        (Flavor::Pandoc, ">\tTitle\n>\t====\n", "> Title ====\n"),
+        (
+            Flavor::CommonMark,
+            ">\t>> quote\n>\t>> next\n",
+            "> > > quote next\n",
+        ),
+        (
+            Flavor::Gfm,
+            "- > quote\n  ```{python}\n  #| x: y\n  ```\n",
+            "- > quote\n  ```{python}\n  #| x: y\n  ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > [r]: /x\ncontinued\n",
+            "- > [r]: /x\n  >\n  > continued\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> * * *\n    Hi\n",
+            "> ------------------------------------------------------------------------------\n> Hi\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> Quote\nTerm\n: definition\n",
+            "> Quote Term : definition\n",
+        ),
+        (Flavor::Pandoc, "> - A\n>     ---\n", "> - A ---\n"),
+        (
+            Flavor::Pandoc,
+            "Term\n: body\n\n  More\n```\ncode\n```\n",
+            "Term\n:   body\n\n    More\n    ```\n    code\n    ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- - a\n  - b\n\n  \tcode\n  \tmore\n",
+            "- - a\n\n  - b\n\n    code more\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- <style>\n\n  foo\n",
+            "- <style>\n\n  foo\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "- 3. a\n  4. b\n\n  \tcode\n  \tmore\n",
+            "- 3. a\n  4. b\n\n  code more\n",
+        ),
+        (Flavor::Pandoc, "- # A\n   # B\n", "- # A\n\n  \\# B\n"),
+        (
+            Flavor::Pandoc,
+            "- Item\n  > Quote\n  -",
+            "- Item\n  > Quote\n  -\n",
+        ),
+        (Flavor::Pandoc, ">\t::: note\n", "> \\::: note\n"),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
+
+#[test]
+fn reviewed_tabs_and_container_boundaries_format_idempotently() {
+    for (flavor, wrap, input, expected) in [
+        (
+            Flavor::CommonMark,
+            None,
+            ">\t> ~~~\n>\t> x\n>\t> ~~~\n",
+            "> > ```\n> > x\n> > ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            None,
+            "> > a\n>\t>\t<style>\n>\t> x\n>\t> </style>\n",
+            "> > a\n> >   <style>\n> > x\n> > </style>\n",
+        ),
+        (
+            Flavor::Gfm,
+            None,
+            "- - A\n\t  - B\n\n\t   \t> q\n",
+            "- - A\n    - B\n\n      > q\n",
+        ),
+        (
+            Flavor::Gfm,
+            None,
+            "[^n]:\n    ~~~\n    x\n    \nOutside\n\n[^n]\n",
+            "[^n]:\n    ```\n    x\n\n    ```\n\nOutside\n\n[^n]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "Term\n: body\n```python\nx\n```\n",
+            "Term\n:   body\n```python\nx\n```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "Term\n: body\n ```python\nx\n```\n",
+            "Term\n:   body\n```python\nx\n```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "> > * * *\n>     > q\n",
+            "> > ----------------------------------------------------------------------------\n> ```\n> > q\n> ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "> > [r]: /x\n> Term\n: def\n",
+            "> > [r]: /x\n> >\n> > Term\n> > :   def\n",
+        ),
+        (Flavor::Pandoc, None, "> - A\n> \t----\n", "> - ## A\n"),
+        (
+            Flavor::Pandoc,
+            Some(panache::config::WrapMode::Preserve),
+            "> > Text\n>    \t-----\n",
+            "> > ## Text\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "-\n> A | B\n--|--\n",
+            "- | > A | B   |\n  | --- | --- |\n",
+        ),
+        (Flavor::Pandoc, None, "- -\n\tX\n", "- - X\n"),
+        (
+            Flavor::Pandoc,
+            None,
+            "> - # H\n    # A\n",
+            "> - # H\n>\n>   # A\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "> [r]: /x\n> ***\n>\n> [r]\n",
+            "> [r]: /x\n>\n> ------------------------------------------------------------------------------\n>\n> [r]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "- <pre>\n  a   b\n  </pre >\n",
+            "- <pre>\n  a   b\n  </pre >\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "- - P\n\n      <pre>\n    x\n    </pre>\n",
+            "- - P\n\n      <pre>\n    x\n    </pre>\n",
+        ),
+        (
+            Flavor::Gfm,
+            None,
+            "- >   ```{python}\n  > #| key: |\n\t> #|   more\n  > ```\n",
+            "- >   ```{python}\n  >   #| key: |\n  >   #|   more\n  >   ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            None,
+            "-\n   [a]: /url\n",
+            "- [a]: /url\n",
+        ),
+        (
+            Flavor::Pandoc,
+            None,
+            "- - \u{a0}\n\nTest\n",
+            "- - \u{a0}\n\nTest\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            wrap,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
+
+#[test]
+fn reviewed_container_blocks_keep_payload_and_boundaries() {
+    for (flavor, input, expected) in [
+        (
+            Flavor::CommonMark,
+            ">\t>\n>\t>     x\n",
+            "> >\n> > ```\n> > x\n> > ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- Item\n\n\t------\n\tHello\n\t------\n",
+            "- Item\n\n    -------\n    Hello\n    -------\n",
+        ),
+        (
+            Flavor::Gfm,
+            ">\t```math\n>\tx + y\n>\t```\n",
+            "> ```math\n>   x + y\n> ```\n",
+        ),
+        (
+            Flavor::Gfm,
+            "[^n]: Note.\n\n    ```math\n    x + y\n\nOutside.[^n]\n",
+            "[^n]: Note.\n\n    ```math\n      x + y\n\nOutside.[^n]\n",
+        ),
+        (
+            Flavor::Gfm,
+            "- Item\n\n  ```math\n  x\n\t  ```\n  y\n  ```\n",
+            "- Item\n\n  ```math\n    x ``` y\n  ```\n",
+        ),
+        (
+            Flavor::Gfm,
+            "- > - Item\n  >\n  >   ```math\n  >   x\n  >   \t  ```\n  >   y\n  >   ```\n",
+            "- > - Item\n  >\n  >   ```math\n  >     x ``` y\n  >   ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "- Item\n\n  - ```text\n  alpha\n  ```\n",
+            "- Item\n\n  - ```text\n  alpha\n  ```\n",
+        ),
+        (
+            Flavor::Myst,
+            "[^n]: Opening.\n\n    ```{warning}\n    Read this.\n    ```\n\nSee.[^n]\n",
+            "[^n]: Opening.\n\n    ```{warning}\n    Read this.\n    ```\n\nSee.[^n]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "[^n]: Opening.\n\n    ---\n    title: Example\n    ---\n\nSee.[^n]\n",
+            "[^n]: Opening.\n\n    ---\n    title: Example\n    ---\n\nSee.[^n]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "Term\n: Definition\n<pre>\n A block\n</pre>\n",
+            "Term\n\n:   Definition\n<pre>\n A block\n</pre>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > > Quote\n  > - List item\n",
+            "- > > Quote\n  > - List item\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "19. (i) first\n    (ii) second\n",
+            "19. (i) first\n    (ii) second\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> - A preface.\n>   Term\n>   : Definition\n",
+            "> - A preface.\n>   Term\n>   : Definition\n",
+        ),
+        (
+            Flavor::Gfm,
+            "-   <div>\n\n    [^n]: Text.\n\n    </div>\n",
+            "- <div>\n\n  [^n]: Text.\n\n  </div>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- - First\n  - Second\n  <div>\n  Text.\n  </div>\n",
+            "- - First\n  - Second\n    <div>\n    Text.\n    </div>\n",
+        ),
+        (
+            Flavor::Hugo,
+            "[^n]: {{< figure src=\"example.jpg\" >}}\n    ***\n\nSee.[^n]\n",
+            "[^n]:\n    {{< figure src=\"example.jpg\" >}}\n    * * *\n\nSee.[^n]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "-   | A |\n  | --- |\n  | B |\n",
+            "- | A   |\n  | --- |\n  | B   |\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > ```python\nprint(1)\n```\n",
+            "- > ```python\n  > print(1)\n  > ```\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> # heading\n| verse\n",
+            "> # heading\n>\n> | verse\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> # heading\n<div>\n</div>\n",
+            "> # heading\n> <div>\n> </div>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> > ::: {.box}\n> body\n> > :::\n",
+            "> > ::: {.box}\n> > body\n> > :::\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> - text\n\n  : item\n",
+            "> - text\n\n\\: item\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- text\n\t~\n\tnext\n",
+            "- text\n  :   next\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- | verse\n::: {.box}\nbody\n:::\n- second\n",
+            "- | verse\n  ::: {.box}\n  body\n  :::\n- second\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
+
+#[test]
+fn fenced_math_footnotes_keep_payload_and_separators() {
+    let flavor = Flavor::Gfm;
+    let mut config = Config {
+        flavor,
+        extensions: Extensions::for_flavor(flavor),
+        formatter_extensions: FormatterExtensions::for_flavor(flavor),
+        ..Config::default()
+    };
+    let nested = "[^n]:\n    - item\n\n      ```math\n      x\n\nAfter.[^n]\n";
+    let output = format(nested, Some(config.clone()), None);
+    assert!(output.ends_with("\n\nAfter.[^n]\n"), "{output:?}");
+    assert_eq!(format(&output, Some(config.clone()), None), output);
+
+    let ignored = "[^n]: Note\n\n    <!-- panache-ignore-format-start -->\n\n    ```math\n    x+ y\n    ```\n\n    <!-- panache-ignore-format-end -->\n\nAfter.[^n]\n";
+    let output = format(ignored, Some(config.clone()), None);
+    assert!(
+        output.contains("    ```math\n    x+ y\n    ```\n"),
+        "{output:?}"
+    );
+    assert_eq!(format(&output, Some(config.clone()), None), output);
+
+    config.math = panache::config::MathMode::Verbatim;
+    let blank = "[^n]: Note\n\n    ```math\n    x\n    \n\nAfter.[^n]\n";
+    let output = format(blank, Some(config.clone()), None);
+    assert_eq!(output, blank);
+    assert_eq!(format(&output, Some(config), None), output);
+}
+
+#[test]
+fn verbatim_math_fence_retains_a_literal_delimiter_in_a_list() {
+    let flavor = Flavor::Gfm;
+    let config = Config {
+        flavor,
+        extensions: Extensions::for_flavor(flavor),
+        formatter_extensions: FormatterExtensions::for_flavor(flavor),
+        math: panache::config::MathMode::Verbatim,
+        ..Config::default()
+    };
+    let input = "- Item\n\n  ```math\n  x\n\t  ```\n  y\n  ```\n";
+    let expected = "- Item\n\n  ```math\n  x\n      ```\n  y\n  ```\n";
+    let output = format(input, Some(config.clone()), None);
+    assert_eq!(output, expected);
+    assert_eq!(format(&output, Some(config), None), output);
+}
+
+#[test]
+fn commonmark_leading_list_rule_survives_each_wrap_mode() {
+    use panache::config::WrapMode;
+
+    let input = "- ***\n  text\n";
+    for wrap in [
+        WrapMode::Reflow,
+        WrapMode::Preserve,
+        WrapMode::Sentence,
+        WrapMode::Semantic,
+    ] {
+        let config = Config {
+            flavor: Flavor::CommonMark,
+            extensions: Extensions::for_flavor(Flavor::CommonMark),
+            formatter_extensions: FormatterExtensions::for_flavor(Flavor::CommonMark),
+            wrap: Some(wrap),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, input);
+        assert_eq!(format(&output, Some(config), None), output);
+    }
+}
+
+#[test]
+fn list_item_formatting_preserves_tabbed_code_and_quoted_html() {
+    for (flavor, input, expected) in [
+        (
+            Flavor::CommonMark,
+            "1.  item\n\t ```\n\t\tcode\n",
+            "1. item\n   ```\n      code\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> - <p>\n>\n>   text\n>   </p>\n",
+            "> - <p>\n>\n>   text\n>   </p>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "-\t<div>\n\n\t    code\n\t</div>\n",
+            "- <div>\n\n      code\n  </div>\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}
+
+#[test]
+fn commonmark_formatting_preserves_tabbed_container_payloads() {
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            ..Config::default()
+        };
+        for (input, expected) in [
+            (
+                "  - >\t# Heading\n    >\t<!-- note -->\n",
+                "- > # Heading\n  >   <!-- note -->\n",
+            ),
+            (
+                "  - >\t<pre>\n    >\tinside\n    >\t</pre>\n",
+                "- >   <pre>\n  >   inside\n  >   </pre>\n",
+            ),
+            (
+                "- -\n      ```python\n    \tprint(1)\n        print(2)\n      ```\n",
+                "- - \n    ```python\n      print(1)\n      print(2)\n    ```\n",
+            ),
+            (
+                "> -\t<pre>\n>\tx\n>\t</pre>\n",
+                "> - <pre>\n>   x\n>   </pre>\n",
+            ),
+            (
+                "> -\n>   A title\n>   =======\n>   <pre>\n>   x\n>   </pre>\n",
+                "> - # A title\n>\n>   <pre>\n>   x\n>   </pre>\n",
+            ),
+        ] {
+            let output = format(input, Some(config.clone()), None);
+            assert_eq!(output, expected, "{input:?}");
+            assert_eq!(
+                format(&output, Some(config.clone()), None),
+                output,
+                "{input:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pandoc_bare_item_heading_shaped_prose_stays_literal_in_each_wrap_mode() {
+    use panache::config::WrapMode;
+
+    let input = "-\n  # First\n  ---\n";
+    for wrap in [
+        WrapMode::Reflow,
+        WrapMode::Preserve,
+        WrapMode::Sentence,
+        WrapMode::Semantic,
+    ] {
+        let config = Config {
+            wrap: Some(wrap),
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, input);
+        assert_eq!(format(&output, Some(config), None), output);
+    }
+}
+
+#[test]
+fn pandoc_preserve_wrap_keeps_underindented_pipe_separator_as_prose() {
+    let input = "123. A | B\n    --|--\n    x|y\n";
+    let config = Config {
+        wrap: Some(panache::config::WrapMode::Preserve),
+        ..Config::default()
+    };
+    let output = format(input, Some(config.clone()), None);
+    assert_eq!(output, "123. A | B\n     --\\|--\n     x|y\n");
+    assert_eq!(format(&output, Some(config), None), output);
+}
+
+#[test]
+fn formatting_preserves_reviewed_container_blocks() {
+    use panache::config::HorizontalRuleStyle;
+
+    for (flavor, input, expected) in [
+        (
+            Flavor::VitePress,
+            "> > [!TIP]\n>\t> ~~~\n> > body\n>\t> ~~~\n",
+            "> > [!TIP]\n> > ```\n> > body\n> > ```\n",
+        ),
+        (
+            Flavor::CommonMark,
+            "> [a]: /one\n[b]: /two\n\n[b]\n",
+            "> [a]: /one\n> [b]: /two\n\n[b]\n",
+        ),
+        (Flavor::CommonMark, "-[x] done\n", "-\\[x\\] done\n"),
+        (
+            Flavor::Pandoc,
+            "> ```\n> x\n> ```\n---\n",
+            "> ```\n> x\n> ```\n> ---\n",
+        ),
+        (
+            Flavor::Pandoc,
+            ">> # Heading\n- Item\n",
+            "> > # Heading\n> >\n> > - Item\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- > Text\n# Heading\n",
+            "- > Text # Heading\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "Term\n:   > Text\n# Heading\n",
+            "Term\n\n:   > Text # Heading\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "[^n]: Title\n    ==\n- Item\n\nSee.[^n]\n",
+            "[^n]:\n    # Title\n\n    - Item\n\nSee.[^n]\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> A | B\n> --|--\n> x | y\n> : Caption\n# Next\n",
+            "> | A   | B   |\n> | --- | --- |\n> | x   | y   |\n>\n> : Caption # Next\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "123. A | B\n    --|--\n    x|y\n",
+            "123. A \\| B --\\|-- x\\|y\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "> ***\n<div>\nText\n</div>\n",
+            "> ---\n> <div>\n> Text\n> </div>\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "- <div>\n    A paragraph.\n    </div>\n",
+            "- <div>\n    A paragraph.\n    </div>\n",
+        ),
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            horizontal_rule_style: HorizontalRuleStyle::Compact,
+            ..Config::default()
+        };
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected, "{input:?}");
+        assert_eq!(format(&output, Some(config), None), output, "{input:?}");
+    }
+}

@@ -17,8 +17,8 @@ DOCUMENT@0..19
         NEWLINE@5..6 "\n"
       BLANK_LINE@6..7
         BLANK_LINE@6..7 "\n"
-      REFERENCE_DEFINITION@7..19
-        WHITESPACE@7..9 "  "
+      WHITESPACE@7..9 "  "
+      REFERENCE_DEFINITION@9..19
         LINK@9..12
           LINK_START@9..10
             LINK_START@9..10 "["

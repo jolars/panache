@@ -62,8 +62,10 @@ fn load_test_parser_options(dir: &Path) -> Option<ParserOptions> {
         return None;
     }
 
-    let content = fs::read_to_string(config_path).ok()?;
-    let value: toml::Value = toml::from_str(&content).ok()?;
+    let content = fs::read_to_string(&config_path)
+        .unwrap_or_else(|error| panic!("{}: {error}", config_path.display()));
+    let value: toml::Value = toml::from_str(&content)
+        .unwrap_or_else(|error| panic!("{}: {error}", config_path.display()));
 
     let mut options = ParserOptions::default();
 
@@ -125,7 +127,7 @@ fn run_golden_case(case_name: &str) {
 
     let input = fs::read_to_string(&input_path).unwrap();
 
-    let tree = parse(&input, parser_options);
+    let tree = parse(&input, parser_options.clone());
     let tree_text = tree.text().to_string();
 
     assert_eq!(
@@ -136,8 +138,99 @@ fn run_golden_case(case_name: &str) {
         tree_text.len() as i64 - input.len() as i64
     );
 
+    if let Ok(expected) = fs::read_to_string(dir.join("expected.native")) {
+        use panache_parser::{pandoc_ast::normalize_native, to_pandoc_ast_with_options};
+        let actual = to_pandoc_ast_with_options(&tree, &parser_options.unwrap_or_default());
+        assert_eq!(
+            normalize_native(&actual),
+            normalize_native(&expected),
+            "{case_name}"
+        );
+    }
+
     let cst_output = format!("{:#?}\n", tree);
     insta::assert_snapshot!(format!("parser_cst_{}", case_name), cst_output);
+}
+
+fn assert_lossless(flavor: Flavor, input: &str) {
+    let (tree, errors) =
+        panache_parser::parser::parse_with_errors(input, Some(ParserOptions::for_flavor(flavor)));
+    assert_eq!(tree.text(), input);
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn multimarkdown_lists_with_tab_padding() {
+    for input in ["* First\n\n*\t\tIndented code\n", "1.\t\tIndented code\n"] {
+        assert_lossless(Flavor::MultiMarkdown, input);
+    }
+}
+
+#[test]
+fn multimarkdown_tab_indented_sublists() {
+    assert_lossless(
+        Flavor::MultiMarkdown,
+        "* Outer\n\t* Inner\n\t* Sibling\n* Next\n\n* Outer\n\n\t* Inner\n",
+    );
+}
+
+#[test]
+fn multimarkdown_quote_prefix_before_nested_quote() {
+    for input in [
+        "> Outer\n>> Inner\n> Lazy\n",
+        "> Outer\n> > Inner\n>\n> Outer\n",
+    ] {
+        assert_lossless(Flavor::MultiMarkdown, input);
+    }
+}
+
+#[test]
+fn multimarkdown_tab_indented_list_blocks() {
+    for input in [
+        "* Item\n\n\t```\n\tcode\n\t```\n",
+        "* Item\n\n\t| a | b |\n\t| ----+ | :--:+\t|\n\t| c | d |\n",
+        "* Item\n\n \t```\n \tunclosed\n",
+        "Term\n: - Item\n\t\t```\n\t\tcode\n\t\t```\n",
+    ] {
+        assert_lossless(Flavor::MultiMarkdown, input);
+    }
+}
+
+#[test]
+fn project_definition_list_boundaries() {
+    for (flavor, input) in [
+        (Flavor::Hugo, "Term\n: Values.\n\n  - First\n  - Second\n"),
+        (
+            Flavor::Hugo,
+            "Term\n: Definition.\n\n  More text.\n\n  > Note\n",
+        ),
+        (
+            Flavor::Pandoc,
+            "Term\n\n:   Values.\n\n    ::: {#id}\n    - One\n    - Two\n    :::\n",
+        ),
+    ] {
+        assert_lossless(flavor, input);
+    }
+}
+
+#[test]
+fn myst_blank_after_ordered_sublist() {
+    assert_lossless(
+        Flavor::Myst,
+        "1. Outer\n\n   {style=lower-roman}\n   1. Inner\n   2. Inner\n\n2. Outer\n",
+    );
+}
+
+#[test]
+fn myst_directive_options_preserve_container_prefixes() {
+    let options = ParserOptions::for_flavor(Flavor::Myst);
+    for input in [
+        "> ```{note}\n> :class: example\n> Body.\n> ```\n",
+        "- Item.\n\n  ```{note}\n  :class: example\n  Body.\n  ```\n",
+    ] {
+        let tree = parse(input, Some(options.clone()));
+        assert_eq!(tree.to_string(), input);
+    }
 }
 
 #[test]
@@ -601,6 +694,17 @@ macro_rules! golden_test_cases {
 }
 
 golden_test_cases!(
+    container_regression_quoted_empty_footnote_ordered_list,
+    container_regression_quoted_empty_footnote_rule,
+    container_regression_quoted_tab_padded_nested_list,
+    container_regression_list_lazy_prose_after_indented_code,
+    container_regression_list_lazy_rule_after_html,
+    container_regression_quote_lazy_rule_after_pipe_table,
+    container_regression_bare_list_marker_then_quote,
+    container_regression_fenced_div_closer_after_nested_quote_html,
+    container_regression_nested_quote_tab_padded_tex,
+    container_regression_quote_tab_padded_literal_pipe,
+    container_regression_list_div_lazy_setext_after_pipe,
     jupyter_markdown,
     jupyter_bare_uri_footnote_boundary,
     jupyter_math_block_precedence,
@@ -611,6 +715,8 @@ golden_test_cases!(
     jupyter_math_environment_continuations,
     jupyter_math_braced_dollars,
     jupyter_math_headings,
+    gfm_alert_block_boundaries,
+    gfm_task_block_boundaries,
     jupyter_math_multiline_tables,
     jupyter_math_setext,
     jupyter_math_unmatched_dollars,
@@ -805,6 +911,7 @@ golden_test_cases!(
     definition_list_pandoc_bare_leading_list,
     definition_list_pandoc_loose_compact,
     definition_list_wrapping,
+    definition_term_trailing_whitespace,
     definition_marker_at_deep_content_col,
     definition_marker_tab_straddle,
     definition_term_not_item_content_continuation,
@@ -984,6 +1091,12 @@ golden_test_cases!(
     html_block_article_leading_indent_pandoc,
     html_block_commonmark_type6_type7_commonmark,
     html_block_commonmark_type6_type7_pandoc,
+    html_block_comment_before_multiline_blocks,
+    html_block_comment_before_unfinished_quote_fence,
+    html_block_comment_before_fenced_code,
+    html_block_before_sibling_fenced_div,
+    html_block_comment_in_list_blockquote,
+    html_block_consecutive_comments_in_quoted_list,
     html_block_comment_trailing_softbreak_commonmark,
     html_block_comment_trailing_softbreak_pandoc,
     html_block_comment_trailing_split_commonmark,
@@ -1476,6 +1589,20 @@ golden_test_cases!(
     reference_definition_structured_url_title,
     setext_vs_reference_definition_commonmark,
     setext_vs_reference_definition_pandoc,
+    commonmark_list_lazy_reference_destination,
+    pandoc_list_setext_reference_heading,
+    pandoc_quote_list_after_fence,
+    commonmark_alternating_fence_tab,
+    commonmark_quoted_list_fence_straddling_tab,
+    commonmark_unclosed_fence_before_quoted_sibling,
+    pandoc_quoted_definition_fence_tab,
+    vitepress_alternating_unclosed_fence,
+    quarto_quoted_list_chunk_indentation,
+    pandoc_nested_quote_lazy_fence,
+    pandoc_nested_quote_lazy_fence_marked_closer,
+    pandoc_lazy_quote_list_transition,
+    pandoc_unfinished_math_list_boundary,
+    pandoc_quote_verse_after_reference,
     reference_footnotes,
     reference_images,
     reference_link_code_span_precedence,

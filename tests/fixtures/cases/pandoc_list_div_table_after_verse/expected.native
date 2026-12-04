@@ -1,0 +1,57 @@
+[ BulletList
+    [ [ Div
+          ( "" , [ "outer" ] , [] )
+          [ LineBlock
+              [ [ Str "Some" , Space , Str "verse" ]
+              , [ Str "more" , Space , Str "verse" ]
+              ]
+          , Table
+              ( "" , [] , [] )
+              (Caption Nothing [])
+              [ ( AlignDefault , ColWidthDefault )
+              , ( AlignDefault , ColWidthDefault )
+              ]
+              (TableHead
+                 ( "" , [] , [] )
+                 [ Row
+                     ( "" , [] , [] )
+                     [ Cell
+                         ( "" , [] , [] )
+                         AlignDefault
+                         (RowSpan 1)
+                         (ColSpan 1)
+                         [ Plain [ Str "item" ] ]
+                     , Cell
+                         ( "" , [] , [] )
+                         AlignDefault
+                         (RowSpan 1)
+                         (ColSpan 1)
+                         [ Plain [ Str "number" ] ]
+                     ]
+                 ])
+              [ TableBody
+                  ( "" , [] , [] )
+                  (RowHeadColumns 0)
+                  []
+                  [ Row
+                      ( "" , [] , [] )
+                      [ Cell
+                          ( "" , [] , [] )
+                          AlignDefault
+                          (RowSpan 1)
+                          (ColSpan 1)
+                          [ Plain [ Str "mail" ] ]
+                      , Cell
+                          ( "" , [] , [] )
+                          AlignDefault
+                          (RowSpan 1)
+                          (ColSpan 1)
+                          [ Plain [ Str "32" ] ]
+                      ]
+                  ]
+              ]
+              (TableFoot ( "" , [] , [] ) [])
+          ]
+      ]
+    ]
+]

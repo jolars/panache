@@ -2,12 +2,14 @@ use super::FormatContext;
 use crate::config::{Config, Flavor, HorizontalRuleStyle, SmartPunctuation, WrapMode};
 use crate::directives::DirectiveTracker;
 use crate::syntax::{
-    AstNode, Definition, ExampleListMarker, ListItem, SyntaxKind, SyntaxNode, TomlMetadata,
+    AstNode, Definition, ExampleListMarker, ListItem, ReferenceDefinition, SyntaxKind, SyntaxNode,
+    TomlMetadata,
 };
+use panache_parser::normalize_reference_label;
 use panache_parser::parser::blocks::definition_lists::try_parse_definition_marker;
 use panache_parser::parser::blocks::headings::try_parse_atx_heading;
 use panache_parser::parser::blocks::horizontal_rules::try_parse_horizontal_rule;
-use panache_parser::parser::inlines::refdef_map::collect_refdef_labels_with_options;
+use panache_parser::parser::blocks::reference_links::try_parse_reference_definition;
 use panache_parser::parser::utils::attributes::{AttrComponent, attribute_content_spans};
 use rowan::NodeOrToken;
 
@@ -23,6 +25,7 @@ use super::utils::{MARKDOWN_WHITESPACE, is_structural_block};
 
 pub struct Formatter {
     pub(super) output: String,
+    /// Columns that callers add before each line of a scratch buffer.
     pub(super) config: FormatContext,
     pub(super) sentence_profile: SentenceProfileCache,
     pub(super) consecutive_blank_lines: usize,
@@ -67,10 +70,14 @@ impl Formatter {
     }
     pub fn format(mut self, node: &SyntaxNode) -> String {
         let root = node.ancestors().last().unwrap_or_else(|| node.clone());
-        self.config.refdef_labels = Some(collect_refdef_labels_with_options(
-            &root.text().to_string(),
-            &self.config.parser_options(),
-        ));
+        if self.config.parser_extensions.reference_links {
+            let labels = root
+                .descendants()
+                .filter_map(ReferenceDefinition::cast)
+                .map(|definition| normalize_reference_label(&definition.label()))
+                .collect();
+            self.config.refdef_labels = Some(std::sync::Arc::new(labels));
+        }
         self.config.punctuation =
             std::sync::Arc::new(super::smart::smart_text_map(node, &self.config));
         self.format_node_sync(node, 0);
@@ -363,6 +370,10 @@ impl Formatter {
         indent_blank_content_lines: bool,
     ) {
         let formatted = self.format_code_block_to_string(node);
+        if code_blocks::is_unclosed_fenced_code_block(node) {
+            self.append_indented_literal(&formatted, first_line_prefix, continuation_indent);
+            return;
+        }
 
         let mut lines = formatted.lines();
         if let Some(first_line) = lines.next() {
@@ -381,10 +392,15 @@ impl Formatter {
         }
 
         let closing = remaining.pop().unwrap();
+        let fenced = crate::syntax::CodeBlock::cast(node.clone())
+            .and_then(|block| block.opening_fence())
+            .is_some();
 
         let continuation_prefix = " ".repeat(continuation_indent);
         for line in remaining {
-            if line.trim().is_empty() && !indent_blank_content_lines {
+            if !indent_blank_content_lines
+                && (line.is_empty() || (!fenced && line.trim().is_empty()))
+            {
                 self.output.push('\n');
                 continue;
             }
@@ -409,6 +425,27 @@ impl Formatter {
         self.output.push('\n');
     }
 
+    /// Add container indentation to literal lines while preserving their
+    /// whitespace, including whitespace-only payload lines.
+    pub(super) fn append_indented_literal(
+        &mut self,
+        text: &str,
+        first_prefix: &str,
+        continuation_indent: usize,
+    ) {
+        let continuation = " ".repeat(continuation_indent);
+        for (index, line) in text.split_inclusive('\n').enumerate() {
+            if !matches!(line, "\n" | "\r\n") {
+                self.output.push_str(if index == 0 {
+                    first_prefix
+                } else {
+                    &continuation
+                });
+            }
+            self.output.push_str(line);
+        }
+    }
+
     /// Format a code block that is a continuation of a definition or list item.
     /// Adds indentation prefix to each line of the fenced code block.
     pub(super) fn format_indented_code_block(&mut self, node: &SyntaxNode, indent: usize) {
@@ -425,7 +462,18 @@ impl Formatter {
                 || code_text.contains("<details")
                 || code_text.contains("</details>"));
         if should_preserve_raw_indented {
-            self.output.push_str(&code_text);
+            let moved = node
+                .parent()
+                .filter(|parent| parent.kind() == SyntaxKind::FENCED_DIV)
+                .and_then(|_| {
+                    super::raw::reindent_lines(
+                        &code_text,
+                        self.container_content_offset(node),
+                        indent,
+                        false,
+                    )
+                });
+            self.output.push_str(moved.as_deref().unwrap_or(&code_text));
             if !self.output.ends_with('\n') {
                 self.output.push('\n');
             }
@@ -434,16 +482,21 @@ impl Formatter {
 
         let indent_str = " ".repeat(indent);
 
-        let strip_content_columns = (!is_fenced && self.config.flavor != Flavor::VitePress)
-            .then(|| self.container_content_offset(node))
-            .filter(|cols| *cols > 0);
+        let commonmark_list_code = self.config.dialect() == panache_parser::Dialect::CommonMark
+            && node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM);
+        let strip_content_columns =
+            (!is_fenced && self.config.flavor != Flavor::VitePress && !commonmark_list_code)
+                .then(|| self.container_content_offset(node))
+                .filter(|cols| *cols > 0);
         self.format_container_code_block(
             node,
             &indent_str,
             indent,
             false,
             strip_content_columns,
-            code_blocks::preserve_vitepress_fence(node),
+            false,
         );
 
         if !self.output.ends_with('\n') {
@@ -465,9 +518,9 @@ impl Formatter {
             return 0;
         };
         match parent.kind() {
-            SyntaxKind::MYST_DIRECTIVE | SyntaxKind::VITEPRESS_CONTAINER => {
-                self.container_content_offset(&parent)
-            }
+            SyntaxKind::FENCED_DIV
+            | SyntaxKind::MYST_DIRECTIVE
+            | SyntaxKind::VITEPRESS_CONTAINER => self.container_content_offset(&parent),
             SyntaxKind::DEFINITION => {
                 self.marker_content_offset(&parent, SyntaxKind::DEFINITION_MARKER)
             }
@@ -484,8 +537,54 @@ impl Formatter {
         }
     }
 
+    pub(super) fn html_content_offset(&self, node: &SyntaxNode) -> usize {
+        let mut offset = self.container_content_offset(node);
+        // Raw HTML retains the source columns through the enclosing list.
+        // An inline nested list starts after its parent's marker, so its
+        // own marker and padding account for only part of those columns.
+        let mut block = node.clone();
+        while let Some(list) = block
+            .parent()
+            .filter(|item| ListItem::can_cast(item.kind()))
+            .and_then(|item| item.parent())
+            .filter(|list| list.kind() == SyntaxKind::LIST)
+        {
+            let previous = list
+                .prev_sibling_or_token()
+                .and_then(NodeOrToken::into_token);
+            let marker = previous.and_then(|token| {
+                if token.kind() == SyntaxKind::WHITESPACE {
+                    token.prev_token()
+                } else {
+                    Some(token)
+                }
+            });
+            if !marker.is_some_and(|token| token.kind() == SyntaxKind::LIST_MARKER) {
+                break;
+            }
+            offset += self.container_content_offset(&list);
+            block = list;
+        }
+        offset
+    }
+
     fn marker_content_offset(&self, container: &SyntaxNode, marker: SyntaxKind) -> usize {
-        let mut col = 0usize;
+        // A tab in a quoted CommonMark list uses the source line's tab stops.
+        // The returned offset is relative to the beginning of the item.
+        let start = if marker == SyntaxKind::LIST_MARKER
+            && self.config.dialect() == panache_parser::Dialect::CommonMark
+            && container
+                .ancestors()
+                .any(|node| node.kind() == SyntaxKind::BLOCK_QUOTE)
+        {
+            container
+                .first_token()
+                .as_ref()
+                .map_or(0, crate::syntax::source_column)
+        } else {
+            0
+        };
+        let mut col = start;
         let mut saw_marker = false;
         let mut marker_end_col = 0usize;
         for el in container.children_with_tokens() {
@@ -507,19 +606,19 @@ impl Formatter {
                     // padding even when their source padding differs.
                     if marker == SyntaxKind::LIST_MARKER
                         && self.config.dialect() == panache_parser::Dialect::CommonMark
-                        && first_token.is_some_and(|t| t.kind() == SyntaxKind::NEWLINE)
+                        && first_token.is_some_and(|t| t.text().starts_with(['\r', '\n']))
                     {
-                        return marker_end_col + 1;
+                        return marker_end_col + 1 - start;
                     }
-                    return col;
+                    return col - start;
                 }
                 _ => {}
             }
         }
-        col
+        col - start
     }
 
-    fn advance_col(start: usize, s: &str) -> usize {
+    pub(super) fn advance_col(start: usize, s: &str) -> usize {
         let mut col = start;
         for c in s.chars() {
             if c == '\t' {
@@ -731,6 +830,32 @@ impl Formatter {
         self.output.insert(start + marker, '\\');
     }
 
+    /// Adding a container prefix can turn lazy prose into a reference
+    /// definition. Escape the colon to keep any shortcut link intact.
+    pub(super) fn guard_reference_definition_start(&self, lines: &mut [String]) {
+        let dialect = self.config.dialect();
+        if dialect != panache_parser::Dialect::CommonMark
+            || !self.config.parser_extensions.reference_links
+            || !lines
+                .first()
+                .is_some_and(|line| line.trim_start_matches(' ').starts_with('['))
+        {
+            return;
+        }
+        let text = lines.join("\n");
+        let Some((_, label, _, _)) = try_parse_reference_definition(&text, dialect) else {
+            return;
+        };
+        let mut colon = text.len() - text.trim_start_matches(' ').len() + label.len() + 2;
+        for line in lines {
+            if colon < line.len() {
+                line.insert(colon, '\\');
+                break;
+            }
+            colon -= line.len() + 1;
+        }
+    }
+
     fn block_prefix_len(line: &str) -> usize {
         let bytes = line.as_bytes();
         let mut i = 0;
@@ -845,19 +970,21 @@ impl Formatter {
                     parent.kind() == SyntaxKind::VITEPRESS_CONTAINER
                         || ((ListItem::can_cast(parent.kind())
                             || Definition::can_cast(parent.kind()))
-                            && node
-                                .first_token()
-                                .and_then(|token| token.prev_token())
-                                .is_some_and(|prev| prev.text().ends_with('\n')))
+                            && !self.html_starts_on_marker_line(node))
                 });
                 let reindent = continues_container
-                    .then(|| (self.container_content_offset(node), indent))
-                    .filter(|(from, to)| from != to);
+                    .then(|| (self.html_content_offset(node), indent))
+                    .filter(|(from, to)| {
+                        from != to
+                            || node
+                                .prev_sibling()
+                                .is_some_and(|prev| prev.kind() == SyntaxKind::LINE_BLOCK)
+                    });
                 self.format_html_block_reindented(node, reindent)
             }
             SyntaxKind::COMMENT => self.format_comment(node),
             SyntaxKind::LATEX_COMMAND => self.format_latex_command(node),
-            SyntaxKind::TEX_BLOCK => self.format_tex_block(node),
+            SyntaxKind::TEX_BLOCK => self.format_tex_block(node, indent),
 
             SyntaxKind::BLOCK_QUOTE => self.format_block_quote(node, indent),
 
@@ -908,13 +1035,16 @@ impl Formatter {
 
             SyntaxKind::INLINE_MATH_MARKER => self.format_inline_math_marker(node),
 
+            SyntaxKind::DISPLAY_MATH if indent > 0 => {
+                self.format_indented_display_math(node, indent)
+            }
             SyntaxKind::DISPLAY_MATH => self.format_display_math(node),
 
             SyntaxKind::CODE_BLOCK => self.format_block_code(node, indent),
 
             SyntaxKind::YAML_METADATA
             | SyntaxKind::PANDOC_TITLE_BLOCK
-            | SyntaxKind::MMD_TITLE_BLOCK => self.format_metadata_block(node),
+            | SyntaxKind::MMD_TITLE_BLOCK => self.format_metadata_block(node, indent),
             SyntaxKind::BLANK_LINE => self.format_blank_line(),
 
             SyntaxKind::EMPHASIS => {
@@ -935,10 +1065,19 @@ impl Formatter {
 
             SyntaxKind::MYST_DIRECTIVE => self.format_myst_directive(node, indent),
 
+            SyntaxKind::SVELTE_BLOCK => {
+                self.output.push_str(&" ".repeat(indent));
+                self.output.push_str(
+                    node.text()
+                        .to_string()
+                        .trim_matches([' ', '\t', '\r', '\n']),
+                );
+                self.output.push('\n');
+            }
+
             SyntaxKind::MYST_TARGET
             | SyntaxKind::MYST_COMMENT
             | SyntaxKind::MYST_BLOCK_BREAK
-            | SyntaxKind::SVELTE_BLOCK
             | SyntaxKind::TOML_METADATA => self.format_raw_block(node),
 
             SyntaxKind::HUGO_SHORTCODE_BLOCK => {

@@ -1,0 +1,10 @@
+[ Para
+    [ Str "See"
+    , Space
+    , Str "note."
+    , Note
+        [ Header 2 ( "appendix" , [] , [] ) [ Str "Appendix" ]
+        , RawBlock (Format "html") "<!-- Notes. -->"
+        ]
+    ]
+]

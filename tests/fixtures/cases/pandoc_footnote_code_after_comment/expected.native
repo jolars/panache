@@ -1,0 +1,10 @@
+[ Para
+    [ Str "See"
+    , Space
+    , Str "note."
+    , Note
+        [ RawBlock (Format "html") "<!-- Notes. -->"
+        , CodeBlock ( "" , [] , [] ) "value = 1"
+        ]
+    ]
+]

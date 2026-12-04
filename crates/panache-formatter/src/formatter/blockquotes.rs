@@ -3,7 +3,7 @@ use crate::formatter::Formatter;
 use crate::formatter::core::BlockquoteContext;
 use crate::formatter::preserve::{preserve_lines, preserve_lines_unprefixed};
 use crate::formatter::utils::is_block_element;
-use crate::syntax::{Alert, AstNode, MystDirective, SyntaxKind, SyntaxNode};
+use crate::syntax::{Alert, AstNode, HtmlBlock, MystDirective, SyntaxKind, SyntaxNode};
 
 impl Formatter {
     pub(super) fn format_block_quote(&mut self, node: &SyntaxNode, indent: usize) {
@@ -13,7 +13,10 @@ impl Formatter {
             .take_while(|ancestor| {
                 !matches!(
                     ancestor.kind(),
-                    SyntaxKind::LIST_ITEM | SyntaxKind::VITEPRESS_CONTAINER
+                    SyntaxKind::LIST_ITEM
+                        | SyntaxKind::DEFINITION
+                        | SyntaxKind::FOOTNOTE_DEFINITION
+                        | SyntaxKind::VITEPRESS_CONTAINER
                 )
             })
             .filter(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE)
@@ -36,41 +39,90 @@ impl Formatter {
                 SyntaxKind::BLOCK_QUOTE_MARKER => continue,
 
                 SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN => {
-                    let para_start = self.output.len();
-                    match wrap_mode {
-                        WrapMode::Preserve => {
-                            let escaped = self.config.formatter_extensions.escaped_line_breaks;
-                            for line in preserve_lines_unprefixed(child, escaped) {
-                                if line.is_empty() {
-                                    self.output.push_str(content_prefix.trim_end());
-                                } else {
-                                    self.output.push_str(&content_prefix);
-                                    self.output.push_str(&line);
-                                }
-                                self.output.push('\n');
-                            }
+                    if self.config.dialect() == panache_parser::Dialect::Pandoc
+                        && let Some(first) = child.first_token()
+                        && let Some(padding) = first.prev_token()
+                        && padding
+                            .prev_token()
+                            .is_some_and(|marker| marker.kind() == SyntaxKind::BLOCK_QUOTE_MARKER)
+                        && ((padding.text() == "\t" && first.text().starts_with(' '))
+                            || (padding.text() == " " && first.text().starts_with("\t ")))
+                        && !node.ancestors().any(|ancestor| {
+                            matches!(
+                                ancestor.kind(),
+                                SyntaxKind::LIST_ITEM
+                                    | SyntaxKind::DEFINITION
+                                    | SyntaxKind::FOOTNOTE_DEFINITION
+                            )
+                        })
+                    {
+                        // Pandoc can read tab-indented quote text as code
+                        // when tabs are preserved. Keep the padding and the
+                        // original line breaks to preserve the input's
+                        // meaning in either Pandoc reader mode. Inside a
+                        // container the marker can move to a different tab
+                        // stop, so use the normal prose layout there.
+                        self.output.push_str(&blank_prefix);
+                        self.output.push_str(padding.text());
+                        self.output.push_str(&child.text().to_string());
+                        if !self.output.ends_with('\n') {
+                            self.output.push('\n');
                         }
+                        continue;
+                    }
+                    let para_start = self.output.len();
+                    let mut lines = match wrap_mode {
+                        WrapMode::Preserve => preserve_lines_unprefixed(
+                            child,
+                            self.config.formatter_extensions.escaped_line_breaks,
+                        ),
                         WrapMode::Reflow => {
                             let width = self.config.line_width.saturating_sub(content_prefix.len());
-                            let lines = self.wrapped_lines_for_paragraph(child, width);
-                            for line in lines {
-                                self.output.push_str(&content_prefix);
-                                self.output.push_str(&line);
-                                self.output.push('\n');
-                            }
+                            self.wrapped_lines_for_paragraph(child, width)
                         }
-                        WrapMode::Sentence | WrapMode::Semantic => {
-                            let lines = if matches!(wrap_mode, WrapMode::Semantic) {
-                                self.semantic_lines_for_paragraph(child)
-                            } else {
-                                self.sentence_lines_for_paragraph(child)
-                            };
-                            for line in lines {
-                                self.output.push_str(&content_prefix);
-                                self.output.push_str(&line);
-                                self.output.push('\n');
+                        WrapMode::Sentence => self.sentence_lines_for_paragraph(child),
+                        WrapMode::Semantic => self.semantic_lines_for_paragraph(child),
+                    };
+                    self.guard_reference_definition_start(&mut lines);
+                    for (index, line) in lines.iter().enumerate() {
+                        if matches!(wrap_mode, WrapMode::Preserve) && line.is_empty() {
+                            self.output.push_str(&blank_prefix);
+                        } else {
+                            self.output.push_str(&content_prefix);
+                            if index == 0
+                                && self.config.dialect() == panache_parser::Dialect::Pandoc
+                                && line.starts_with("<!--")
+                                && child
+                                    .first_token()
+                                    .is_some_and(|token| token.text().starts_with([' ', '\t']))
+                            {
+                                // Pandoc treats an indented comment here as inline HTML.
+                                self.output.push(' ');
                             }
+                            // Reflow can expose a literal div fence at the
+                            // start of an indented quote paragraph.
+                            if index == 0
+                                && self.config.parser_extensions.fenced_divs
+                                && super::inline_layout::looks_like_div_fence_line(line)
+                                && child
+                                    .first_token()
+                                    .is_some_and(|token| token.text().starts_with('\t'))
+                            {
+                                self.output.push('\\');
+                            }
+                            // The quote prefix can hide the source indentation
+                            // that kept this underline in the paragraph.
+                            if index > 0
+                                && line.starts_with(['-', '='])
+                                && panache_parser::parser::blocks::headings::try_parse_setext_heading(
+                                    &["text\n", line], 0,
+                                ).is_some()
+                            {
+                                self.output.push('\\');
+                            }
+                            self.output.push_str(line);
                         }
+                        self.output.push('\n');
                     }
                     self.guard_definition_marker_start(para_start, 0);
                 }
@@ -129,6 +181,15 @@ impl Formatter {
                                 self.output.push_str(&blank_prefix);
                                 self.output.push('\n');
                             }
+                            SyntaxKind::CODE_BLOCK => {
+                                let rendered = self.render_to_buffer(&alert_child, indent, 0);
+                                self.append_blockquote_prefixed_block(
+                                    &rendered,
+                                    &content_prefix,
+                                    &blank_prefix,
+                                    None,
+                                );
+                            }
                             _ => {
                                 let rendered = self.render_to_buffer(
                                     &alert_child,
@@ -150,11 +211,48 @@ impl Formatter {
                     self.output.push('\n');
                 }
                 SyntaxKind::HORIZONTAL_RULE => {
+                    let commonmark = self.config.dialect() == panache_parser::Dialect::CommonMark;
+                    if child.prev_sibling().is_some_and(|prev| match prev.kind() {
+                        SyntaxKind::LINE_BLOCK
+                        | SyntaxKind::REFERENCE_DEFINITION
+                        | SyntaxKind::HUGO_SHORTCODE_BLOCK
+                        | SyntaxKind::SVELTE_BLOCK => true,
+                        SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN => commonmark,
+                        SyntaxKind::FOOTNOTE_DEFINITION => !commonmark,
+                        SyntaxKind::HORIZONTAL_RULE => !commonmark,
+                        SyntaxKind::TEX_BLOCK if !commonmark => {
+                            prev.text().to_string().lines().count() == 1
+                        }
+                        kind if !commonmark && HtmlBlock::can_cast(kind) => {
+                            // Pandoc lets a single-line comment or PI be
+                            // the text of a Setext heading.
+                            let raw = crate::syntax::text_without_line_prefixes(&prev);
+                            let raw = raw.trim_start();
+                            (raw.starts_with("<!--") || raw.starts_with("<?"))
+                                && raw.lines().count() == 1
+                        }
+                        _ => false,
+                    }) {
+                        self.output.push_str(&blank_prefix);
+                        self.output.push('\n');
+                    }
                     self.output.push_str(&content_prefix);
                     let available_width =
                         self.config.line_width.saturating_sub(content_prefix.len());
-                    self.output
-                        .push_str(&self.horizontal_rule_text(available_width));
+                    if !commonmark
+                        && child.prev_sibling().is_some_and(|prev| {
+                            prev.kind() == SyntaxKind::FOOTNOTE_DEFINITION && {
+                                let text = prev.text().to_string();
+                                let text = text.trim_end();
+                                text.ends_with("]:") && !text.contains('\n')
+                            }
+                        })
+                    {
+                        self.output.push_str("* * *");
+                    } else {
+                        self.output
+                            .push_str(&self.horizontal_rule_text(available_width));
+                    }
                     self.output.push('\n');
                 }
                 SyntaxKind::HEADING => {
@@ -166,7 +264,9 @@ impl Formatter {
                     }
                     if let Some(next) = child.next_sibling()
                         && next.kind() != SyntaxKind::BLANK_LINE
-                        && is_block_element(next.kind())
+                        && (is_block_element(next.kind())
+                            || (self.config.dialect() == panache_parser::Dialect::Pandoc
+                                && next.kind() == SyntaxKind::HORIZONTAL_RULE))
                     {
                         self.output.push_str(&blank_prefix);
                         self.output.push('\n');
@@ -186,8 +286,21 @@ impl Formatter {
                     }
                 }
                 SyntaxKind::CODE_BLOCK => {
-                    let leading_indent = (!super::code_blocks::preserve_vitepress_fence(child))
-                        .then(|| Self::code_block_leading_indent(child));
+                    // A sibling fence can become list content after moving
+                    // the preceding list marker to the quote's content column.
+                    let fence_after_list = self.config.dialect()
+                        == panache_parser::Dialect::CommonMark
+                        && child
+                            .children()
+                            .any(|node| node.kind() == SyntaxKind::CODE_FENCE_OPEN)
+                        && child
+                            .siblings(rowan::Direction::Prev)
+                            .skip(1)
+                            .find(|prev| prev.kind() != SyntaxKind::BLANK_LINE)
+                            .is_some_and(|prev| prev.kind() == SyntaxKind::LIST);
+                    let leading_indent = (!fence_after_list
+                        && !super::code_blocks::is_unclosed_fenced_code_block(child))
+                    .then(|| Self::code_block_leading_indent(child));
                     let code_output = self.render_to_buffer(child, indent, 0);
 
                     self.append_blockquote_prefixed_block(
@@ -200,11 +313,32 @@ impl Formatter {
                         ctx.in_list_continuation = false;
                     }
                 }
+                SyntaxKind::DISPLAY_MATH => {
+                    let rendered = self.render_to_buffer(child, 0, content_prefix.len());
+                    let rendered = if child
+                        .prev_sibling()
+                        .is_none_or(|prev| prev.kind() == SyntaxKind::BLANK_LINE)
+                    {
+                        // Display math supplies a leading separator in a
+                        // fresh buffer. The quote already owns that spacing.
+                        rendered.strip_prefix('\n').unwrap_or(&rendered)
+                    } else {
+                        &rendered
+                    };
+                    self.append_blockquote_prefixed_block(
+                        rendered,
+                        &content_prefix,
+                        &blank_prefix,
+                        None,
+                    );
+                    if let Some(ctx) = self.blockquote_context.as_mut() {
+                        ctx.in_list_continuation = false;
+                    }
+                }
                 SyntaxKind::HTML_BLOCK
                 | SyntaxKind::HTML_BLOCK_RAW
                 | SyntaxKind::HTML_BLOCK_DIV => {
                     let html_output = self.render_to_buffer(child, indent, 0);
-
                     self.append_blockquote_prefixed_block(
                         &html_output,
                         &content_prefix,
@@ -300,11 +434,11 @@ impl Formatter {
                         ctx.in_list_continuation = false;
                     }
                 }
-                SyntaxKind::LINE_BLOCK => {
-                    let line_block_output = self.render_to_buffer(child, 0, 0);
+                SyntaxKind::LINE_BLOCK | SyntaxKind::REFERENCE_DEFINITION => {
+                    let rendered = self.render_to_buffer(child, 0, 0);
 
                     self.append_blockquote_prefixed_block(
-                        &line_block_output,
+                        &rendered,
                         &content_prefix,
                         &blank_prefix,
                         None,
@@ -314,7 +448,7 @@ impl Formatter {
                     }
                 }
                 SyntaxKind::DEFINITION_LIST => {
-                    let def_output = self.render_to_buffer(child, indent, 0);
+                    let def_output = self.render_to_buffer(child, 0, content_prefix.len());
 
                     self.append_blockquote_prefixed_block(
                         &def_output,
@@ -335,8 +469,19 @@ impl Formatter {
                 _ => {
                     let rendered = self.render_to_buffer(child, 0, content_prefix.len());
 
+                    let rendered = if child.kind() == SyntaxKind::DISPLAY_MATH
+                        && self.config.parser_extensions.tex_math_gfm
+                        && child
+                            .prev_sibling()
+                            .is_none_or(|prev| prev.kind() == SyntaxKind::BLANK_LINE)
+                    {
+                        rendered.strip_prefix('\n').unwrap_or(&rendered)
+                    } else {
+                        &rendered
+                    };
+
                     self.append_blockquote_prefixed_nested_block(
-                        &rendered,
+                        rendered,
                         &base_indent,
                         &content_prefix,
                         &blank_prefix,

@@ -1,16 +1,21 @@
-use crate::config::WrapMode;
+use crate::config::{Flavor, WrapMode};
 use crate::formatter::indent_utils::{calculate_list_item_indent, is_alignable_marker};
 use crate::formatter::inline_layout::{self, WrapStrategy};
-use crate::formatter::tables;
 use crate::syntax::{AstNode, DefinitionItem, FencedDiv, SyntaxKind, SyntaxNode};
 use panache_parser::parser::blocks::definition_lists::try_parse_definition_marker;
-use panache_parser::parser::blocks::headings::try_parse_atx_heading;
+use panache_parser::parser::blocks::headings::{try_parse_atx_heading, try_parse_setext_heading};
+use panache_parser::parser::blocks::horizontal_rules::try_parse_horizontal_rule;
+use panache_parser::parser::blocks::tables::try_parse_pipe_separator;
 use rowan::NodeOrToken;
 
 use super::Formatter;
 use super::paragraphs::trim_prose_indent;
 use super::preserve::{preserve_lines, preserve_lines_unprefixed};
 use super::utils::is_block_element;
+
+fn is_literal_setext_underline(line: &str) -> bool {
+    line.starts_with(['=', '-']) && try_parse_setext_heading(&["text\n", line], 0).is_some()
+}
 
 impl Formatter {
     pub(super) fn format_definition_list(&mut self, node: &SyntaxNode, indent: usize) {
@@ -42,10 +47,30 @@ impl Formatter {
         }
     }
 
+    fn continues_tight_definition(&self, fence: &SyntaxNode) -> bool {
+        self.config.dialect() == panache_parser::Dialect::Pandoc
+            && fence.kind() == SyntaxKind::CODE_BLOCK
+            && fence
+                .prev_sibling()
+                .is_some_and(|block| block.kind() == SyntaxKind::PLAIN)
+            && fence
+                .children()
+                .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN)
+    }
+
     pub(super) fn format_definition_item(&mut self, node: &SyntaxNode, indent: usize) {
-        let is_compact_by_structure = DefinitionItem::cast(node.clone())
-            .map(|item| item.is_compact())
-            .unwrap_or(true);
+        let is_compact_by_structure = DefinitionItem::cast(node.clone()).is_none_or(|item| {
+            item.is_compact() || {
+                let mut definitions = item.definitions();
+                definitions.next().is_some_and(|definition| {
+                    definitions.next().is_none()
+                        && definition
+                            .syntax()
+                            .children()
+                            .any(|block| self.continues_tight_definition(&block))
+                })
+            }
+        });
         let mut has_blank_between_term_and_first_definition = false;
         let mut seen_term = false;
         let mut seen_definition = false;
@@ -107,6 +132,11 @@ impl Formatter {
                     self.output
                         .push_str(&super::smart::smart_token_text(&tok, &self.config));
                 }
+                NodeOrToken::Token(tok)
+                    if tok.kind() == SyntaxKind::ESCAPED_CHAR && tok.text() == r"\|" =>
+                {
+                    self.output.push_str(tok.text());
+                }
                 NodeOrToken::Token(tok) if tok.kind() == SyntaxKind::NEWLINE => {
                     self.output.push('\n');
                 }
@@ -115,6 +145,10 @@ impl Formatter {
                 }
                 _ => {}
             }
+        }
+        if self.config.parser_extensions.line_blocks && self.output[term_start..].trim_end() == "|"
+        {
+            self.output.insert(term_start, '\\');
         }
         self.guard_dash_block_marker(term_start, node, indent);
     }
@@ -165,8 +199,18 @@ impl Formatter {
                     self.output.push_str(tok.text());
                 }
                 NodeOrToken::Token(tok) if tok.kind() == SyntaxKind::NEWLINE => {
+                    let next_block = children.iter().skip(i + 1).find(|next| {
+                        !matches!(
+                            next,
+                            NodeOrToken::Token(t)
+                                if matches!(
+                                    t.kind(),
+                                    SyntaxKind::BLOCK_QUOTE_MARKER | SyntaxKind::WHITESPACE
+                                )
+                        )
+                    });
                     let bare_marker_pull_up = self.output.ends_with(":   ")
-                        && children.get(i + 1).is_some_and(|next| match next {
+                        && next_block.is_some_and(|next| match next {
                             NodeOrToken::Node(n) if n.kind() == SyntaxKind::PLAIN => {
                                 let first_line = n
                                     .text()
@@ -195,16 +239,16 @@ impl Formatter {
                 NodeOrToken::Node(n) => match n.kind() {
                     SyntaxKind::CODE_BLOCK => {
                         if self.output.ends_with(":   ") {
-                            self.format_container_code_block(
-                                n,
-                                "",
-                                def_indent,
-                                true,
-                                Some(self.container_content_offset(n)),
-                                false,
-                            );
+                            let code =
+                                crate::syntax::CodeBlock::cast(n.clone()).expect("code block");
+                            let extra = code
+                                .opening_fence()
+                                .is_none()
+                                .then(|| self.container_content_offset(n));
+                            self.format_container_code_block(n, "", def_indent, true, extra, false);
                         } else {
-                            if !self.output.ends_with("\n\n") {
+                            if !self.output.ends_with("\n\n") && !self.continues_tight_definition(n)
+                            {
                                 self.output.push('\n');
                             }
                             self.format_indented_code_block(n, def_indent);
@@ -288,7 +332,7 @@ impl Formatter {
                             self.output.push('\n');
                         }
                     }
-                    SyntaxKind::LIST => {
+                    SyntaxKind::LIST | SyntaxKind::FENCED_DIV | SyntaxKind::PIPE_TABLE => {
                         let start = self.output.len();
                         self.format_node_sync(n, def_indent);
 
@@ -505,10 +549,18 @@ impl Formatter {
                     }
                 }
                 NodeOrToken::Node(n) => {
-                    if !matches!(
+                    let marker_trivia = matches!(
                         n.kind(),
                         SyntaxKind::LIST_MARKER | SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE
-                    ) {
+                    );
+                    // A marker with a terminating newline can have an empty PLAIN.
+                    if !marker_trivia
+                        && !(n.kind() == SyntaxKind::PLAIN
+                            && n.text()
+                                .to_string()
+                                .trim_matches([' ', '\t', '\r', '\n'])
+                                .is_empty())
+                    {
                         return false;
                     }
                 }
@@ -574,37 +626,50 @@ impl Formatter {
         let wrap_mode = self.config.wrap.clone().unwrap_or(WrapMode::Reflow);
         let para_start = self.output.len();
 
-        match wrap_mode {
+        let mut lines = match wrap_mode {
             WrapMode::Preserve => {
                 let escaped = self.config.formatter_extensions.escaped_line_breaks;
-                for line in preserve_lines_unprefixed(node, escaped) {
-                    self.output.push_str(&" ".repeat(indent));
-                    self.output.push_str(&line);
-                    self.output.push('\n');
-                }
+                preserve_lines_unprefixed(node, escaped)
             }
-            WrapMode::Reflow => {
-                let lines = self.wrapped_lines_for_paragraph(node, line_width);
-                for line in lines {
-                    self.output.push_str(&" ".repeat(indent));
-                    self.output.push_str(&line);
-                    self.output.push('\n');
-                }
+            WrapMode::Reflow => self.wrapped_lines_for_paragraph(node, line_width),
+            WrapMode::Sentence => self.sentence_lines_for_paragraph(node),
+            WrapMode::Semantic => self.semantic_lines_for_paragraph(node),
+        };
+        self.guard_reference_definition_start(&mut lines);
+        let prefix = " ".repeat(indent);
+        for (index, line) in lines.iter().enumerate() {
+            self.output.push_str(&prefix);
+            if matches!(wrap_mode, WrapMode::Preserve)
+                && self.config.dialect() == panache_parser::Dialect::CommonMark
+                && index > 0
+                && is_literal_setext_underline(line)
+            {
+                self.output.push('\\');
             }
-            WrapMode::Sentence | WrapMode::Semantic => {
-                let lines = if matches!(wrap_mode, WrapMode::Semantic) {
-                    self.semantic_lines_for_paragraph(node)
-                } else {
-                    self.sentence_lines_for_paragraph(node)
-                };
-                for line in lines {
-                    self.output.push_str(&" ".repeat(indent));
-                    self.output.push_str(&line);
-                    self.output.push('\n');
-                }
-            }
+            self.output.push_str(line);
+            self.output.push('\n');
         }
 
+        // A paragraph following a block can start with an indented literal
+        // pipe. Normalizing the indent would let Pandoc read it as a line block.
+        let content_start = para_start + indent;
+        if self.config.parser_extensions.line_blocks
+            && self
+                .output
+                .get(content_start..)
+                .is_some_and(|text| text.starts_with("| ") || text.starts_with("|\n"))
+        {
+            self.output.insert(content_start, '\\');
+        }
+        if self.config.dialect() == panache_parser::Dialect::Pandoc
+            && self
+                .output
+                .get(content_start..)
+                .and_then(|text| text.lines().next())
+                .is_some_and(|line| try_parse_atx_heading(line).is_some())
+        {
+            self.output.insert(content_start, '\\');
+        }
         self.guard_definition_marker_start(para_start, indent);
     }
 
@@ -614,6 +679,16 @@ impl Formatter {
             && self.fenced_div_depth == 0
             && !self.output.is_empty()
             && !self.output.ends_with("\n\n")
+            // Pandoc treats a blank after a tight definition as part of the list.
+            && !(self.config.dialect() == panache_parser::Dialect::Pandoc
+                && node.prev_sibling().is_some_and(|previous| {
+                    previous.kind() == SyntaxKind::DEFINITION_LIST
+                }))
+            && !(self.config.dialect() == panache_parser::Dialect::CommonMark
+                && node.prev_sibling().is_some_and(|previous| {
+                    previous.kind() == SyntaxKind::LIST
+                        && super::code_blocks::list_ends_in_unclosed_fence(previous)
+                }))
         {
             self.output.push('\n');
         }
@@ -622,14 +697,22 @@ impl Formatter {
         self.max_marker_widths.push(max_marker_width);
 
         let list_children: Vec<_> = node.children().collect();
-        let has_blank_between_items = list_children.iter().enumerate().any(|(idx, child)| {
-            if child.kind() != SyntaxKind::BLANK_LINE {
+        let mut previous_item_has_content = false;
+        let mut saw_blank = false;
+        let has_blank_between_items = list_children.iter().any(|child| {
+            if child.kind() == SyntaxKind::BLANK_LINE {
+                saw_blank = true;
                 return false;
             }
-            let prev_is_item = idx > 0 && list_children[idx - 1].kind() == SyntaxKind::LIST_ITEM;
-            let next_is_item = idx + 1 < list_children.len()
-                && list_children[idx + 1].kind() == SyntaxKind::LIST_ITEM;
-            prev_is_item && next_is_item
+            let is_item = child.kind() == SyntaxKind::LIST_ITEM;
+            let separates_items = saw_blank && previous_item_has_content && is_item;
+            previous_item_has_content = is_item
+                && (self.config.dialect() == panache_parser::Dialect::CommonMark
+                    || child
+                        .children()
+                        .any(|block| block.kind() != SyntaxKind::BLANK_LINE));
+            saw_blank = false;
+            separates_items
         });
         let has_nested_lists = list_children.iter().any(|child| {
             child.kind() == SyntaxKind::LIST_ITEM
@@ -741,6 +824,9 @@ impl Formatter {
                     && item_count < total_items
                     && !self.output.ends_with("\n\n")
                     && !Self::has_open_only_fenced_div(&child)
+                    // A blank before the next marker would become code payload.
+                    && !(self.config.dialect() == panache_parser::Dialect::CommonMark
+                        && super::code_blocks::list_ends_in_unclosed_fence(child.clone()))
                 {
                     let mut next = child.next_sibling();
                     while let Some(sibling) = next.clone() {
@@ -882,6 +968,8 @@ impl Formatter {
             }
             if Self::is_item_content_block(child.kind()) {
                 self.format_list_continuation_paragraph(&child, hanging);
+            } else if child.kind() == SyntaxKind::CODE_BLOCK {
+                self.format_indented_code_block(&child, hanging);
             } else {
                 self.format_node_sync(&child, hanging);
             }
@@ -908,13 +996,13 @@ impl Formatter {
             .filter(|child| matches!(child.kind(), SyntaxKind::PLAIN | SyntaxKind::PARAGRAPH))
             .filter_map(|child| child.next_sibling())
             .any(|next| match next.kind() {
-                SyntaxKind::PLAIN | SyntaxKind::PARAGRAPH => next
-                    .text()
-                    .to_string()
-                    .lines()
-                    .next()
-                    .and_then(|line| try_parse_definition_marker(line.trim_start()))
-                    .is_some(),
+                SyntaxKind::PLAIN | SyntaxKind::PARAGRAPH => {
+                    crate::syntax::text_without_line_prefixes(&next)
+                        .lines()
+                        .next()
+                        .and_then(|line| try_parse_definition_marker(line.trim_start()))
+                        .is_some()
+                }
                 SyntaxKind::DEFINITION_LIST => true,
                 _ => false,
             })
@@ -922,7 +1010,15 @@ impl Formatter {
 
     /// Format a ListItem node
     pub(super) fn format_list_item(&mut self, node: &SyntaxNode, indent: usize) {
-        if Self::reflow_would_promote_a_definition_term(node) {
+        let preserve_before_empty_list = self.config.dialect() == panache_parser::Dialect::Pandoc
+            && node.children().any(|child| {
+                Self::is_item_content_block(child.kind())
+                    && child.text().to_string().lines().nth(1).is_some()
+                    && child
+                        .next_sibling()
+                        .is_some_and(|next| Self::is_empty_nested_list(&next))
+            });
+        if preserve_before_empty_list || Self::reflow_would_promote_a_definition_term(node) {
             let saved = self.config.wrap.clone();
             self.config.wrap = Some(WrapMode::Preserve);
             self.format_list_item_inner(node, indent);
@@ -977,9 +1073,64 @@ impl Formatter {
         let content_indent = total_indent + list_indent.content_offset();
         let available_width = self.config.line_width.saturating_sub(content_indent);
 
+        if node.children().next().is_none() {
+            self.output
+                .push_str(&" ".repeat(total_indent + list_indent.marker_padding));
+            self.output.push_str(&marker);
+            self.output.push('\n');
+            return;
+        }
+
         let first_non_blank_child = node
             .children()
             .find(|child| child.kind() != SyntaxKind::BLANK_LINE);
+        if self.config.dialect() == panache_parser::Dialect::Pandoc
+            && let Some(prose) = first_non_blank_child
+                .as_ref()
+                .filter(|child| child.kind() == SyntaxKind::PLAIN)
+            && prose
+                .first_token()
+                .is_some_and(|token| token.kind() == SyntaxKind::NEWLINE)
+        {
+            let source = crate::syntax::text_without_line_prefixes(prose);
+            if let Some((_, body)) = source.split_once('\n')
+                && body.lines().next().is_some_and(|line| {
+                    line.starts_with([' ', '\t']) && try_parse_atx_heading(line).is_some()
+                })
+            {
+                // Pandoc uses the indentation after a bare marker to keep
+                // this heading-shaped prose literal, including any dash run.
+                self.output
+                    .push_str(&" ".repeat(total_indent + list_indent.marker_padding));
+                self.output.push_str(&marker);
+                self.output.push('\n');
+                let bare_indent = if self.config.parser_extensions.four_space_rule {
+                    hanging
+                } else {
+                    hanging - list_indent.spaces_after
+                };
+                let prefix = " ".repeat(bare_indent);
+                for line in body.split_inclusive('\n') {
+                    self.output.push_str(&prefix);
+                    self.output.push_str(line);
+                }
+                if !self.output.ends_with('\n') {
+                    self.output.push('\n');
+                }
+                self.format_item_blocks_after_leading(node, prose, bare_indent);
+                return;
+            }
+        }
+        // A bare marker can be followed by a placeholder PLAIN containing
+        // just its newline. Blocks below it still lead the item.
+        let empty_marker_line = first_non_blank_child.as_ref().filter(|child| {
+            child.kind() == SyntaxKind::PLAIN
+                && child
+                    .text()
+                    .to_string()
+                    .bytes()
+                    .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+        });
         if let Some(leading_heading) = first_non_blank_child.as_ref()
             && leading_heading.kind() == SyntaxKind::HEADING
         {
@@ -1078,41 +1229,102 @@ impl Formatter {
                     | SyntaxKind::CODE_BLOCK
                     | SyntaxKind::LINE_BLOCK
                     | SyntaxKind::DEFINITION_LIST
+                    | SyntaxKind::REFERENCE_DEFINITION
+                    | SyntaxKind::YAML_METADATA
             )
             && Self::find_content_node(node).is_none()
         {
-            self.output.push_str(&" ".repeat(total_indent));
-            self.output
-                .push_str(&" ".repeat(list_indent.marker_padding));
+            let unclosed_fence = leading_block.kind() == SyntaxKind::CODE_BLOCK
+                && super::code_blocks::is_unclosed_fenced_code_block(leading_block);
+            let mut marker_indent = total_indent + list_indent.marker_padding;
+            let mut padding = list_indent.spaces_after;
+            let mut hanging = hanging;
+            if unclosed_fence
+                && self.config.dialect() == panache_parser::Dialect::CommonMark
+                && node.ancestors().skip(1).any(|ancestor| {
+                    ancestor
+                        .siblings(rowan::Direction::Next)
+                        .skip(1)
+                        .any(|sibling| sibling.kind() != SyntaxKind::BLANK_LINE)
+                })
+            {
+                // Outdenting ends an unclosed fence. Preserve the list
+                // boundary so a following block cannot become its content.
+                let source_indent = node
+                    .first_token()
+                    .zip(leading_block.first_token())
+                    .map_or_else(
+                        || total_indent + self.container_content_offset(leading_block),
+                        |(item, block)| {
+                            let item_column = crate::syntax::source_column(&item);
+                            let leading_indent = if item.kind() == SyntaxKind::WHITESPACE {
+                                Self::advance_col(item_column, item.text()) - item_column
+                            } else {
+                                0
+                            };
+                            // A nested marker can carry the parent's indent in
+                            // its first token. Add only the part not in that token.
+                            total_indent.saturating_sub(leading_indent)
+                                + crate::syntax::source_column(&block).saturating_sub(item_column)
+                        },
+                    );
+                let extra = source_indent.saturating_sub(hanging);
+                // CommonMark accepts at most four spaces of marker padding
+                // before a fence. Keep any excess before the marker.
+                let extra_padding = extra.min(4 - padding);
+                marker_indent += extra - extra_padding;
+                padding += extra_padding;
+                hanging = hanging.max(source_indent);
+            }
+            self.output.push_str(&" ".repeat(marker_indent));
             self.output.push_str(&marker);
-            self.output.push_str(&" ".repeat(list_indent.spaces_after));
+            self.output.push_str(&" ".repeat(padding));
             if let Some(ref cb) = checkbox {
                 self.output.push_str(cb);
                 self.output.push(' ');
             }
             let block_start = self.output.len();
-            if leading_block.kind() == SyntaxKind::CODE_BLOCK
-                && super::code_blocks::preserve_vitepress_fence(leading_block)
+            if unclosed_fence {
+                self.format_container_code_block(leading_block, "", hanging, false, None, false);
+            } else if leading_block.kind() == SyntaxKind::YAML_METADATA
+                || leading_block.kind() == SyntaxKind::FENCED_DIV
+                    && super::fenced_divs::ends_in_open_html_div(leading_block)
             {
-                self.format_container_code_block(leading_block, "", hanging, true, None, true);
+                // Render the body at its final column and remove the indent
+                // on the opener, which follows the list marker.
+                self.format_node_sync(leading_block, hanging);
+                let indent = " ".repeat(hanging);
+                if self.output[block_start..].starts_with(&indent) {
+                    self.output.drain(block_start..block_start + hanging);
+                }
             } else if leading_block.kind() == SyntaxKind::CODE_BLOCK {
+                let fenced = crate::syntax::CodeBlock::cast(leading_block.clone())
+                    .and_then(|code| code.opening_fence())
+                    .is_some();
                 let raw = self.format_code_block_to_string(leading_block);
                 let raw = raw.strip_suffix('\n').unwrap_or(&raw);
                 let block_lines: Vec<&str> = raw.split('\n').collect();
                 let prefix = " ".repeat(hanging);
                 let last = block_lines.len().saturating_sub(1);
-                let content_indent = block_lines
-                    .get(1..last)
-                    .unwrap_or(&[])
-                    .iter()
-                    .filter(|l| !l.trim().is_empty())
-                    .map(|l| l.len() - l.trim_start().len())
-                    .min()
-                    .unwrap_or(0);
+                let stripped_code_prefix = fenced
+                    || self.config.dialect() == panache_parser::Dialect::CommonMark
+                        && self.config.flavor != Flavor::VitePress;
+                let content_indent = if stripped_code_prefix {
+                    0
+                } else {
+                    block_lines
+                        .get(1..last)
+                        .unwrap_or(&[])
+                        .iter()
+                        .filter(|l| !l.trim().is_empty())
+                        .map(|l| l.len() - l.trim_start().len())
+                        .min()
+                        .unwrap_or(0)
+                };
                 for (i, line) in block_lines.iter().enumerate() {
                     if i == 0 {
                         self.output.push_str(line.trim_start());
-                    } else if line.trim().is_empty() {
+                    } else if line.is_empty() || (!fenced && line.trim().is_empty()) {
                     } else if i == last {
                         self.output.push_str(&prefix);
                         self.output.push_str(line);
@@ -1125,6 +1337,11 @@ impl Formatter {
                 }
             } else {
                 self.format_node_sync(leading_block, 0);
+                if leading_block.kind() == SyntaxKind::REFERENCE_DEFINITION {
+                    let leading = &self.output[block_start..];
+                    let bytes = leading.len() - leading.trim_start_matches([' ', '\t']).len();
+                    self.output.drain(block_start..block_start + bytes);
+                }
                 if self.output.as_bytes().get(block_start) == Some(&b'\n') {
                     self.output.remove(block_start);
                 }
@@ -1147,11 +1364,17 @@ impl Formatter {
             return;
         }
 
-        if let Some(leading_list) = first_non_blank_child.as_ref()
+        let leading_list = if self.config.dialect() == panache_parser::Dialect::Pandoc {
+            empty_marker_line.and_then(SyntaxNode::next_sibling)
+        } else {
+            None
+        };
+        if let Some(leading_list) = leading_list.as_ref().or(first_non_blank_child.as_ref())
             && leading_list.kind() == SyntaxKind::LIST
             && !Self::is_empty_nested_list(leading_list)
-            && Self::find_content_node(node).is_none()
+            && (empty_marker_line.is_some() || Self::find_content_node(node).is_none())
         {
+            let marker_start = self.output.len();
             self.output.push_str(&" ".repeat(total_indent));
             self.output
                 .push_str(&" ".repeat(list_indent.marker_padding));
@@ -1166,13 +1389,30 @@ impl Formatter {
             if self.output.as_bytes().get(saved_len) == Some(&b'\n') {
                 self.output.remove(saved_len);
             }
-            if hanging > 0 {
+            // The outer marker already supplies the content column.
+            // Alignment padding from the first nested marker cannot move it.
+            let prefix = &self.output[saved_len..];
+            let padding = prefix.len() - prefix.trim_start_matches(' ').len();
+            self.output.drain(saved_len..saved_len + padding);
+            let marker_line_is_rule = try_parse_horizontal_rule(
+                self.output[marker_start..]
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim_start(),
+            )
+            .is_some();
+            if hanging > 0 || marker_line_is_rule {
                 let inner_block = self.output.split_off(saved_len);
+                if marker_line_is_rule {
+                    self.output.truncate(saved_len - list_indent.spaces_after);
+                    self.output.push('\n');
+                }
                 let prefix = " ".repeat(hanging);
                 let mut first = true;
                 for line in inner_block.split_inclusive('\n') {
                     let is_blank = line.trim_end_matches('\n').is_empty();
-                    if !first && !is_blank {
+                    if (!first || marker_line_is_rule) && !is_blank {
                         self.output.push_str(&prefix);
                     }
                     self.output.push_str(line);
@@ -1184,7 +1424,20 @@ impl Formatter {
             return;
         }
 
-        let content_node = Self::find_content_node(node);
+        let block_after_empty_marker =
+            empty_marker_line
+                .and_then(SyntaxNode::next_sibling)
+                .filter(|child| {
+                    matches!(
+                        child.kind(),
+                        SyntaxKind::HORIZONTAL_RULE
+                            | SyntaxKind::HTML_BLOCK
+                            | SyntaxKind::HTML_BLOCK_RAW
+                            | SyntaxKind::HTML_BLOCK_DIV
+                    )
+                });
+        let content_node = Self::find_content_node(node)
+            .filter(|child| block_after_empty_marker.is_none() || Some(child) != empty_marker_line);
 
         let content_has_hard_breaks = content_node
             .as_ref()
@@ -1197,9 +1450,9 @@ impl Formatter {
 
         let wrap_source = content_node.as_ref();
 
-        let has_only_empty_nested_list = node
-            .children()
-            .any(|c| c.kind() == SyntaxKind::LIST && Self::is_empty_nested_list(&c))
+        let has_only_empty_nested_list = first_non_blank_child
+            .as_ref()
+            .is_some_and(|c| c.kind() == SyntaxKind::LIST && Self::is_empty_nested_list(c))
             && wrap_source.is_none_or(|source| source.text().to_string().trim().is_empty());
 
         let wrap_mode = self.config.wrap.clone().unwrap_or(WrapMode::Reflow);
@@ -1238,12 +1491,9 @@ impl Formatter {
         let preserve_lines = match wrap_mode {
             WrapMode::Preserve => {
                 let escaped = self.config.formatter_extensions.escaped_line_breaks;
-                Some(
-                    content_node
-                        .as_ref()
-                        .map(|content| preserve_lines_unprefixed(content, escaped))
-                        .unwrap_or_default(),
-                )
+                content_node
+                    .as_ref()
+                    .map(|content| preserve_lines_unprefixed(content, escaped))
             }
             _ if content_has_format_directive => {
                 let source = content_node
@@ -1261,20 +1511,16 @@ impl Formatter {
                 } else {
                     WrapStrategy::ListSentence
                 };
-                Some(
-                    wrap_source
-                        .map(|source| {
-                            inline_layout::wrapped_lines_for_node(
-                                &self.config,
-                                &self.sentence_profile,
-                                source,
-                                &[],
-                                &|n| self.format_inline_node(n),
-                                strategy,
-                            )
-                        })
-                        .unwrap_or_default(),
-                )
+                wrap_source.map(|source| {
+                    inline_layout::wrapped_lines_for_node(
+                        &self.config,
+                        &self.sentence_profile,
+                        source,
+                        &[],
+                        &|n| self.format_inline_node(n),
+                        strategy,
+                    )
+                })
             }
             _ => None,
         };
@@ -1290,6 +1536,7 @@ impl Formatter {
             hanging
         );
 
+        let item_text_start = self.output.len();
         if let Some((heading_line, remainder)) = heading_with_remainder {
             self.output.push_str(&" ".repeat(total_indent));
             self.output
@@ -1310,7 +1557,20 @@ impl Formatter {
                 self.output.push('\n');
             }
         } else if let Some(preserve_lines) = &preserve_lines {
+            let guard_pipe_separator = matches!(wrap_mode, WrapMode::Preserve)
+                && self.config.dialect() == panache_parser::Dialect::Pandoc
+                && self.config.parser_extensions.pipe_tables
+                && preserve_lines
+                    .first()
+                    .is_some_and(|line| line.contains('|'));
             for (i, line) in preserve_lines.iter().enumerate() {
+                let underline = line.trim_start_matches([' ', '\t']);
+                let literal_underline = matches!(wrap_mode, WrapMode::Preserve)
+                    && i > 0
+                    && is_literal_setext_underline(underline);
+                let lazy_underline = literal_underline
+                    && self.config.dialect() == panache_parser::Dialect::Pandoc
+                    && text_continuation.saturating_sub(total_indent) >= 2;
                 if i == 0 {
                     self.output.push_str(&" ".repeat(total_indent));
                     self.output
@@ -1321,15 +1581,37 @@ impl Formatter {
                         self.output.push_str(cb);
                         self.output.push(' ');
                     }
+                } else if lazy_underline {
+                    // Aligning a lazy underline with the list body can make it a heading.
+                    self.output.push_str(&" ".repeat(text_continuation - 1));
                 } else {
                     self.output.push_str(&" ".repeat(text_continuation));
                 }
-                self.output
-                    .push_str(if matches!(wrap_mode, WrapMode::Preserve) {
+                if literal_underline
+                    && underline == line
+                    && self.config.dialect() == panache_parser::Dialect::CommonMark
+                {
+                    self.output.push('\\');
+                }
+                if guard_pipe_separator
+                    && i == 1
+                    && try_parse_pipe_separator(line).is_some()
+                    && let Some(delimiter) = line.find(['|', '+'])
+                {
+                    // Reindenting a lazy separator can turn this prose
+                    // into a pipe table while preserving its line breaks.
+                    self.output.push_str(&line[..delimiter]);
+                    self.output.push('\\');
+                    self.output.push_str(&line[delimiter..]);
+                } else {
+                    self.output.push_str(if lazy_underline {
+                        underline
+                    } else if matches!(wrap_mode, WrapMode::Preserve) {
                         line
                     } else {
                         trim_prose_indent(node, line)
                     });
+                }
                 if !has_only_empty_nested_list {
                     self.output.push('\n');
                 }
@@ -1412,6 +1694,32 @@ impl Formatter {
             }
         }
 
+        if self.config.dialect() == panache_parser::Dialect::Pandoc
+            && self.config.parser_extensions.fenced_divs
+            && checkbox.is_none()
+            && content_node.as_ref().is_some_and(|content| {
+                let text = content.text().to_string();
+                text.trim_start().lines().next().is_some_and(|line| {
+                    line.starts_with(":::")
+                        && (text.starts_with(['\r', '\n'])
+                            || line.trim_end().bytes().all(|byte| byte == b':'))
+                })
+            })
+        {
+            let after_marker =
+                item_text_start + total_indent + list_indent.marker_padding + marker.len();
+            if let Some(text) = self.output.get(after_marker..)
+                && text.trim_start().lines().next().is_some_and(|line| {
+                    line.starts_with(":::") && !line.trim_start_matches(':').trim().is_empty()
+                })
+            {
+                // Normalizing a bare marker's padding can put an authored
+                // colon run at the start of the item, where it opens a div.
+                self.output
+                    .insert(after_marker + text.len() - text.trim_start().len(), '\\');
+            }
+        }
+
         if lines.is_empty() && has_only_empty_nested_list {
             self.output.push_str(&" ".repeat(total_indent));
             self.output
@@ -1419,8 +1727,23 @@ impl Formatter {
             self.output.push_str(&marker);
             self.output.push(' '); // Space before nested marker
         }
+        let bare_html_marker = block_after_empty_marker.as_ref().is_some_and(|block| {
+            matches!(
+                block.kind(),
+                SyntaxKind::HTML_BLOCK | SyntaxKind::HTML_BLOCK_RAW | SyntaxKind::HTML_BLOCK_DIV
+            )
+        });
+        if bare_html_marker {
+            self.output
+                .push_str(&" ".repeat(total_indent + list_indent.marker_padding));
+            self.output.push_str(&marker);
+            self.output.push('\n');
+        }
 
         for child in node.children() {
+            if block_after_empty_marker.is_some() && Some(&child) == empty_marker_line {
+                continue;
+            }
             match child.kind() {
                 k if Self::is_item_content_block(k) => {
                     if Self::is_marker_only_blockquote_continuation(&child) {
@@ -1441,6 +1764,20 @@ impl Formatter {
                 }
                 SyntaxKind::LIST => {
                     if Self::is_empty_nested_list(&child) {
+                        if self.config.dialect() == panache_parser::Dialect::Pandoc
+                            && child.prev_sibling().is_some_and(|prev| {
+                                Self::is_item_content_block(prev.kind())
+                                    && prev.text().to_string().lines().nth(1).is_none()
+                            })
+                            && !self.output.ends_with("\n\n")
+                        {
+                            self.output.push('\n');
+                        }
+                        if !has_only_empty_nested_list
+                            || first_non_blank_child.as_ref() != Some(&child)
+                        {
+                            self.output.push_str(&" ".repeat(hanging));
+                        }
                         let nested_marker = Self::extract_list_marker(
                             &child
                                 .children()
@@ -1499,7 +1836,14 @@ impl Formatter {
                         && sentence_lines.is_none()
                         && content_node.is_none()
                         && !has_only_empty_nested_list;
-                    let prev_kind = child.prev_sibling().map(|s| s.kind());
+                    let prev_kind = child
+                        .siblings(rowan::Direction::Prev)
+                        .skip(1)
+                        .find(|sibling| {
+                            sibling.kind() != SyntaxKind::BLANK_LINE
+                                && Some(sibling) != empty_marker_line
+                        })
+                        .map(|sibling| sibling.kind());
                     let is_first_real_child = !matches!(
                         prev_kind,
                         Some(SyntaxKind::PLAIN)
@@ -1510,24 +1854,49 @@ impl Formatter {
                             | Some(SyntaxKind::BLOCK_QUOTE)
                             | Some(SyntaxKind::LIST)
                             | Some(SyntaxKind::HORIZONTAL_RULE)
+                            | Some(SyntaxKind::HTML_BLOCK)
+                            | Some(SyntaxKind::HTML_BLOCK_RAW)
+                            | Some(SyntaxKind::HTML_BLOCK_DIV)
+                            | Some(SyntaxKind::PIPE_TABLE)
+                            | Some(SyntaxKind::GRID_TABLE)
+                            | Some(SyntaxKind::SIMPLE_TABLE)
+                            | Some(SyntaxKind::MULTILINE_TABLE)
                     );
                     if no_content_emitted && is_first_real_child {
                         self.output.push_str(&" ".repeat(total_indent));
                         self.output
                             .push_str(&" ".repeat(list_indent.marker_padding));
                         self.output.push_str(&marker);
-                        self.output.push_str(&" ".repeat(list_indent.spaces_after));
-                        if let Some(ref cb) = checkbox {
-                            self.output.push_str(cb);
-                            self.output.push(' ');
-                        }
                         let hr_text: String = child
                             .children_with_tokens()
                             .filter_map(|el| el.into_token())
                             .filter(|t| t.kind() == SyntaxKind::HORIZONTAL_RULE)
                             .map(|t| t.text().to_string())
                             .collect();
-                        self.output.push_str(hr_text.trim());
+                        let mut rule = hr_text.trim();
+                        if self.config.dialect() == panache_parser::Dialect::Pandoc
+                            && try_parse_horizontal_rule(&format!("{marker} {rule}")).is_some()
+                            && child
+                                .next_sibling()
+                                .is_some_and(|next| next.kind() == SyntaxKind::HEADING)
+                        {
+                            rule = "* * *";
+                        }
+                        // Joining a dashed rule to a dash marker would turn
+                        // the whole list item into a top-level rule.
+                        if checkbox.is_none()
+                            && try_parse_horizontal_rule(&format!("{marker} {rule}")).is_some()
+                        {
+                            self.output.push('\n');
+                            self.output.push_str(&" ".repeat(hanging));
+                        } else {
+                            self.output.push_str(&" ".repeat(list_indent.spaces_after));
+                            if let Some(ref cb) = checkbox {
+                                self.output.push_str(cb);
+                                self.output.push(' ');
+                            }
+                        }
+                        self.output.push_str(rule);
                         self.output.push('\n');
                     } else {
                         let content_indent = list_indent.hanging_indent(total_indent);
@@ -1547,22 +1916,14 @@ impl Formatter {
                         && sentence_lines.is_none()
                         && content_node.is_none()
                         && !has_only_empty_nested_list;
-                    let prev_kind = child.prev_sibling().map(|s| s.kind());
-                    let is_first_real_child = !matches!(
-                        prev_kind,
-                        Some(SyntaxKind::PLAIN)
-                            | Some(SyntaxKind::PARAGRAPH)
-                            | Some(SyntaxKind::FIGURE)
-                            | Some(SyntaxKind::HEADING)
-                            | Some(SyntaxKind::CODE_BLOCK)
-                            | Some(SyntaxKind::BLOCK_QUOTE)
-                            | Some(SyntaxKind::LIST)
-                            | Some(SyntaxKind::HORIZONTAL_RULE)
-                            | Some(SyntaxKind::HTML_BLOCK)
-                            | Some(SyntaxKind::HTML_BLOCK_RAW)
-                            | Some(SyntaxKind::HTML_BLOCK_DIV)
-                    );
-                    if no_content_emitted && is_first_real_child {
+                    let is_first_real_child = !child
+                        .siblings(rowan::Direction::Prev)
+                        .skip(1)
+                        .any(|sibling| sibling.kind() != SyntaxKind::BLANK_LINE);
+                    if no_content_emitted
+                        && is_first_real_child
+                        && block_after_empty_marker.as_ref() != Some(&child)
+                    {
                         self.output.push_str(&" ".repeat(total_indent));
                         self.output
                             .push_str(&" ".repeat(list_indent.marker_padding));
@@ -1572,9 +1933,23 @@ impl Formatter {
                             self.output.push_str(cb);
                             self.output.push(' ');
                         }
-                        if self.config.dialect() == panache_parser::Dialect::CommonMark {
-                            let content_indent = list_indent.hanging_indent(total_indent);
-                            let reindent = (self.container_content_offset(&child), content_indent);
+                        let html_offset = self.html_content_offset(&child);
+                        let quoted = child
+                            .ancestors()
+                            .any(|node| node.kind() == SyntaxKind::BLOCK_QUOTE);
+                        let quoted_raw = child.kind() == SyntaxKind::HTML_BLOCK_RAW && quoted;
+                        let content_indent = list_indent.hanging_indent(total_indent);
+                        if self.config.dialect() == panache_parser::Dialect::CommonMark
+                            || quoted
+                            || (child.kind() == SyntaxKind::HTML_BLOCK
+                                && html_offset != content_indent)
+                            || (child.kind() == SyntaxKind::HTML_BLOCK_DIV
+                                && (html_offset != self.container_content_offset(&child)
+                                    || (html_offset != content_indent
+                                        && !self.config.parser_extensions.four_space_rule)))
+                        {
+                            let reindent =
+                                (if quoted_raw { 0 } else { html_offset }, content_indent);
                             self.format_html_block_reindented(&child, Some(reindent));
                         } else {
                             let block_text = child.text().to_string();
@@ -1583,17 +1958,38 @@ impl Formatter {
                             self.output.push('\n');
                         }
                     } else {
-                        let content_indent = list_indent.hanging_indent(total_indent);
+                        // A bare marker has no padding on its own line.
+                        // Reindent the HTML relative to that actual column.
+                        let content_indent = if bare_html_marker
+                            && self.config.dialect() == panache_parser::Dialect::Pandoc
+                        {
+                            if self.config.parser_extensions.four_space_rule {
+                                // The reader already used its fixed indent for
+                                // this bare marker, so keep the source spacing.
+                                self.html_content_offset(&child)
+                            } else {
+                                hanging - list_indent.spaces_after
+                            }
+                        } else {
+                            hanging
+                        };
                         self.format_node_sync(&child, content_indent);
                     }
                 }
-                SyntaxKind::PIPE_TABLE | SyntaxKind::GRID_TABLE => {
+                SyntaxKind::PIPE_TABLE
+                | SyntaxKind::GRID_TABLE
+                | SyntaxKind::SIMPLE_TABLE
+                | SyntaxKind::MULTILINE_TABLE => {
                     let no_content_emitted = lines.is_empty()
                         && preserve_lines.is_none()
                         && sentence_lines.is_none()
                         && content_node.is_none()
                         && !has_only_empty_nested_list;
-                    let prev_kind = child.prev_sibling().map(|s| s.kind());
+                    let prev_kind = child
+                        .siblings(rowan::Direction::Prev)
+                        .skip(1)
+                        .find(|sibling| sibling.kind() != SyntaxKind::BLANK_LINE)
+                        .map(|sibling| sibling.kind());
                     let is_first_real_child = !matches!(
                         prev_kind,
                         Some(SyntaxKind::PLAIN)
@@ -1609,6 +2005,8 @@ impl Formatter {
                             | Some(SyntaxKind::HTML_BLOCK_DIV)
                             | Some(SyntaxKind::PIPE_TABLE)
                             | Some(SyntaxKind::GRID_TABLE)
+                            | Some(SyntaxKind::SIMPLE_TABLE)
+                            | Some(SyntaxKind::MULTILINE_TABLE)
                     );
                     let content_indent = list_indent.hanging_indent(total_indent);
                     let prefix_width = total_indent
@@ -1627,20 +2025,7 @@ impl Formatter {
                             marker,
                             " ".repeat(list_indent.spaces_after),
                         );
-                        let table_str = match child.kind() {
-                            SyntaxKind::PIPE_TABLE => tables::format_pipe_table(
-                                &child,
-                                &self.config,
-                                &self.sentence_profile,
-                                content_indent,
-                            ),
-                            _ => tables::format_grid_table(
-                                &child,
-                                &self.config,
-                                &self.sentence_profile,
-                                content_indent,
-                            ),
-                        };
+                        let table_str = self.render_to_buffer(&child, content_indent, 0);
                         let first_line_indent = " ".repeat(content_indent);
                         self.output.push_str(&prefix);
                         self.output.push_str(

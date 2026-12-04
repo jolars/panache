@@ -9,8 +9,14 @@ DOCUMENT@0..56
     DISPLAY_MATH@2..24
       DISPLAY_MATH_MARKER@2..9 "```math"
       NEWLINE@9..10 "\n"
-      LINE_PREFIX@10..12 "  "
-      TEXT@12..18 "c + d\n"
+      MATH_CONTENT@10..18
+        LINE_PREFIX@10..12 "  "
+        MATH_WORD@12..13 "c"
+        MATH_SPACE@13..14 " "
+        MATH_WORD@14..15 "+"
+        MATH_SPACE@15..16 " "
+        MATH_WORD@16..17 "d"
+        MATH_NEWLINE@17..18 "\n"
       LINE_PREFIX@18..19 ">"
       LINE_PREFIX@19..20 " "
       DISPLAY_MATH_MARKER@20..23 "```"
@@ -31,8 +37,14 @@ DOCUMENT@0..56
     DISPLAY_MATH@32..56
       DISPLAY_MATH_MARKER@32..39 "```math"
       NEWLINE@39..40 "\n"
-      LINE_PREFIX@40..45 "     "
-      TEXT@45..51 "e + f\n"
+      MATH_CONTENT@40..51
+        LINE_PREFIX@40..45 "     "
+        MATH_WORD@45..46 "e"
+        MATH_SPACE@46..47 " "
+        MATH_WORD@47..48 "+"
+        MATH_SPACE@48..49 " "
+        MATH_WORD@49..50 "f"
+        MATH_NEWLINE@50..51 "\n"
       LINE_PREFIX@51..52 " "
       DISPLAY_MATH_MARKER@52..55 "```"
       NEWLINE@55..56 "\n"

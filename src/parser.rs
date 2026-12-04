@@ -27,8 +27,14 @@ pub fn parse_with_errors(input: &str, config: Option<Config>) -> (SyntaxNode, Ve
     panache_parser::parser::parse_with_errors(input, parser_config)
 }
 
-/// Parse with a caller-supplied refdef set, skipping the
-/// `collect_refdef_labels` scan. See
+pub(crate) fn parse_and_collect_refdefs(
+    input: &str,
+    config: &Config,
+) -> (SyntaxNode, Vec<SyntaxError>, RefdefMap) {
+    panache_parser::parser::parse_and_collect_refdefs(input, Some(config.parser_options()))
+}
+
+/// Parse with a caller-supplied reference label set. See
 /// [`panache_parser::parse_with_refdefs`].
 pub fn parse_with_refdefs(input: &str, config: Option<Config>, refdefs: RefdefMap) -> SyntaxNode {
     let parser_config = config.map(|c| c.parser_options());

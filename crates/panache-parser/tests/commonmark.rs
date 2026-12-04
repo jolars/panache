@@ -435,3 +435,107 @@ fn commonmark_full_report() {
     eprintln!("(report written to {})", report_path.display());
     eprintln!("(json written to {})", json_path.display());
 }
+
+#[test]
+fn sibling_markers_close_list_item_quotes() {
+    for (input, expected) in [
+        (
+            "- > first\r\n  > continued\r\n- next",
+            "<ul>\n<li>\n<blockquote>\n<p>first\ncontinued</p>\n</blockquote>\n</li>\n<li>next</li>\n</ul>\n",
+        ),
+        (
+            "- > foo\n- > - bar\n \n  \t- nested\n",
+            "<ul>\n<li>\n<blockquote>\n<p>foo</p>\n</blockquote>\n</li>\n<li>\n<blockquote>\n<ul>\n<li>bar</li>\n</ul>\n</blockquote>\n<ul>\n<li>nested</li>\n</ul>\n</li>\n</ul>\n",
+        ),
+    ] {
+        let (tree, errors) =
+            panache_parser::parser::Parser::new(input, &commonmark_options()).parse_with_errors();
+        assert_eq!(tree.to_string(), input);
+        assert!(errors.is_empty());
+        assert_eq!(
+            normalize_html(&html_renderer::render(&tree)),
+            normalize_html(expected)
+        );
+    }
+}
+
+#[test]
+fn indented_code_continues_after_the_item_marker_line() {
+    for (input, expected) in [
+        (
+            "- >     code\n  >       second\n",
+            "<ul>\n<li>\n<blockquote>\n<pre><code>code\n  second\n</code></pre>\n</blockquote>\n</li>\n</ul>\n",
+        ),
+        (
+            "> - >     code\n>   >       second\n",
+            "<blockquote>\n<ul>\n<li>\n<blockquote>\n<pre><code>code\n  second\n</code></pre>\n</blockquote>\n</li>\n</ul>\n</blockquote>\n",
+        ),
+        (
+            "-     code\n        second\n",
+            "<ul>\n<li>\n<pre><code>code\n  second\n</code></pre>\n</li>\n</ul>\n",
+        ),
+        (
+            "> -     code\n>         second\n",
+            "<blockquote>\n<ul>\n<li>\n<pre><code>code\n  second\n</code></pre>\n</li>\n</ul>\n</blockquote>\n",
+        ),
+    ] {
+        let (tree, errors) =
+            panache_parser::parser::Parser::new(input, &commonmark_options()).parse_with_errors();
+        assert_eq!(tree.to_string(), input);
+        assert!(errors.is_empty());
+        assert_eq!(
+            normalize_html(&html_renderer::render(&tree)),
+            normalize_html(expected)
+        );
+    }
+}
+
+#[test]
+fn reference_title_can_continue_after_a_list_marker() {
+    let input = "- [ref]: /url\n  \"title\"\n\n[ref]\n";
+    let expected = "<ul>\n<li></li>\n</ul>\n<p><a href=\"/url\" title=\"title\">ref</a></p>\n";
+    let (tree, errors) =
+        panache_parser::parser::Parser::new(input, &commonmark_options()).parse_with_errors();
+    assert_eq!(tree.to_string(), input);
+    assert!(errors.is_empty());
+    assert_eq!(
+        normalize_html(&html_renderer::render(&tree)),
+        normalize_html(expected)
+    );
+}
+
+#[test]
+fn reference_definitions_continue_inside_containers() {
+    for (input, expected) in [
+        (
+            "> [ref]:\n>   /url\n\n[ref]\n",
+            "<blockquote>\n</blockquote>\n<p><a href=\"/url\">ref</a></p>\n",
+        ),
+        (
+            "- > [ref]: /url\n  > \"title\"\n\n[ref]\n",
+            "<ul>\n<li>\n<blockquote>\n</blockquote>\n</li>\n</ul>\n<p><a href=\"/url\" title=\"title\">ref</a></p>\n",
+        ),
+        (
+            "> [long\n> label]: /url \"long\n> title\"\n\n[long label]\n",
+            "<blockquote>\n</blockquote>\n<p><a href=\"/url\" title=\"long\ntitle\">long label</a></p>\n",
+        ),
+        (
+            "- [long\n  label]: /url\n\n[long label]\n",
+            "<ul>\n<li></li>\n</ul>\n<p><a href=\"/url\">long label</a></p>\n",
+        ),
+        (
+            "> [ref]:\n/url\n\n[ref]\n",
+            "<blockquote>\n</blockquote>\n<p><a href=\"/url\">ref</a></p>\n",
+        ),
+    ] {
+        let (tree, errors) =
+            panache_parser::parser::Parser::new(input, &commonmark_options()).parse_with_errors();
+        assert_eq!(tree.to_string(), input);
+        assert!(errors.is_empty());
+        assert_eq!(
+            normalize_html(&html_renderer::render(&tree)),
+            normalize_html(expected),
+            "{input}"
+        );
+    }
+}

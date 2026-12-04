@@ -27,7 +27,7 @@ use super::citations::{
     emit_bare_citation, emit_bracketed_citation, try_parse_bare_citation,
     try_parse_bracketed_citation,
 };
-use super::code_spans::{emit_code_span, try_parse_code_span};
+use super::code_spans::{CodeSpanMatch, emit_code_span};
 use super::emoji::{emit_emoji, try_parse_emoji};
 use super::escapes::{EscapeType, emit_escape, try_parse_escape};
 use super::hard_breaks;
@@ -56,7 +56,7 @@ use super::math::{
 use super::myst_roles::{emit_role, try_parse_role};
 use super::myst_substitutions::{emit_substitution, try_parse_substitution};
 use super::native_spans::{emit_native_span, try_parse_native_span};
-use super::raw_inline::is_raw_inline;
+use super::raw_inline::emit_raw_inline;
 use super::shortcodes::{emit_shortcode, try_parse_shortcode};
 use super::strikeout::{emit_strikeout, try_parse_strikeout_with_hugo};
 use super::subscript::{emit_subscript, try_parse_subscript};
@@ -431,6 +431,8 @@ fn parse_inline_range_impl(
     let mut text_start = start;
     let bytes = text.as_bytes();
     let mut bracket_depth = 0;
+    let inline_execution =
+        config.extensions.rmarkdown_inline_code || config.extensions.quarto_inline_code;
 
     while pos < end {
         if !mask[bytes[pos] as usize] {
@@ -1050,38 +1052,46 @@ fn parse_inline_range_impl(
             continue;
         }
 
-        if byte == b'`'
-            && let Some(m) = try_parse_inline_executable(
-                &text[pos..],
-                config.extensions.rmarkdown_inline_code,
-                config.extensions.quarto_inline_code,
-            )
-        {
-            if pos > text_start {
-                builder.token(SyntaxKind::TEXT.into(), &text[text_start..pos]);
-            }
-            log::trace!("Matched inline executable code at pos {}", pos);
-            emit_inline_executable(builder, &m);
-            pos += m.total_len;
-            text_start = pos;
-            continue;
-        }
-
         if byte == b'`' {
-            if let Some((len, content, backtick_count, attributes)) =
-                try_parse_code_span(&text[pos..])
-            {
+            let rest = &text[pos..];
+            // The IR can treat a larger region as opaque even when emission
+            // reaches a code span inside it, such as a disabled attribute.
+            let span = plans
+                .constructs
+                .code_span_at(pos)
+                .or_else(|| CodeSpanMatch::recognize(rest));
+            if let Some(span) = span {
                 if pos > text_start {
                     builder.token(SyntaxKind::TEXT.into(), &text[text_start..pos]);
                 }
 
+                let extensions = &config.extensions;
+                if inline_execution
+                    && let Some(m) = try_parse_inline_executable(
+                        rest,
+                        span,
+                        extensions.rmarkdown_inline_code,
+                        extensions.quarto_inline_code,
+                    )
+                {
+                    log::trace!("Matched inline executable code at pos {}", pos);
+                    emit_inline_executable(builder, &m);
+                    pos += m.total_len;
+                    text_start = pos;
+                    continue;
+                }
+
+                let content = span.content(rest);
+                let backtick_count = span.delimiter_len;
+                let attributes = span.attributes(rest);
                 log::trace!(
                     "Matched code span at pos {}: {} backticks",
                     pos,
                     backtick_count
                 );
 
-                if backtick_count == 1
+                if inline_execution
+                    && backtick_count == 1
                     && let Some((marker, spacing, code)) =
                         crate::syntax::inline_execution_parts(content, &config.extensions)
                 {
@@ -1092,31 +1102,29 @@ fn parse_inline_range_impl(
                     builder.token(SyntaxKind::INLINE_EXEC_CONTENT.into(), code);
                     builder.token(SyntaxKind::INLINE_EXEC_MARKER.into(), "`");
                     if config.extensions.inline_code_attributes
-                        && let Some((_, raw)) = attributes.as_ref()
+                        && let Some(raw) = attributes
                     {
                         crate::parser::utils::attributes::emit_attribute_node(builder, raw);
                     }
                     builder.finish_node();
                     pos += if config.extensions.inline_code_attributes {
-                        len
+                        span.len
                     } else {
-                        content.len() + 2
+                        span.close_end
                     };
                     text_start = pos;
                     continue;
                 }
 
-                if let Some((ref attrs, raw_attr)) = attributes
-                    && config.extensions.raw_attribute
-                    && let Some(format) = is_raw_inline(attrs)
+                if config.extensions.raw_attribute
+                    && span.raw
+                    && let Some(raw_attr) = attributes
                 {
-                    use super::raw_inline::emit_raw_inline;
-                    log::trace!("Matched raw inline span at pos {}: format={}", pos, format);
+                    log::trace!("Matched raw inline span at pos {}", pos);
                     emit_raw_inline(builder, content, backtick_count, raw_attr);
                 } else if !config.extensions.inline_code_attributes && attributes.is_some() {
-                    let code_span_len = backtick_count * 2 + content.len();
                     emit_code_span(builder, content, backtick_count, None);
-                    pos += code_span_len;
+                    pos += span.close_end;
                     pos += emit_vitepress_inline_attributes(
                         builder,
                         text.get(pos..end).unwrap_or_default(),
@@ -1125,15 +1133,10 @@ fn parse_inline_range_impl(
                     text_start = pos;
                     continue;
                 } else {
-                    emit_code_span(
-                        builder,
-                        content,
-                        backtick_count,
-                        attributes.as_ref().map(|(_, raw)| *raw),
-                    );
+                    emit_code_span(builder, content, backtick_count, attributes);
                 }
 
-                pos += len;
+                pos += span.len;
                 text_start = pos;
                 continue;
             }

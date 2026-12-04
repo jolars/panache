@@ -2,7 +2,7 @@ use panache_parser::vitepress_container_closing_fence_len;
 use rowan::ast::AstNode;
 
 use crate::syntax::{
-    Alert, SyntaxKind, SyntaxNode, VitePressContainer, text_without_line_prefixes,
+    Alert, CodeBlock, SyntaxKind, SyntaxNode, VitePressContainer, text_without_line_prefixes,
 };
 
 use super::Formatter;
@@ -67,17 +67,20 @@ impl Formatter {
         let closed = code
             .children()
             .any(|child| child.kind() == SyntaxKind::CODE_FENCE_CLOSE);
-        let rendered = if closed {
+        let tabbed = fenced
+            && CodeBlock::cast(code.clone()).is_some_and(|block| block.has_tabbed_fence_indent());
+        let rendered = if closed || (fenced && tabbed) {
             self.format_code_block_to_string(code)
         } else {
             String::new()
         };
         // Code indentation can keep a colon run from closing the container.
         // Preserve its source geometry if formatting would expose such a line.
-        let preserve = !closed
-            || rendered
-                .lines()
-                .any(|line| vitepress_container_closing_fence_len(line) > 0);
+        let preserve = !tabbed
+            && (!closed
+                || rendered
+                    .lines()
+                    .any(|line| vitepress_container_closing_fence_len(line) > 0));
         let body = if preserve {
             text_without_line_prefixes(code)
         } else {

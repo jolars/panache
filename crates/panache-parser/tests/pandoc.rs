@@ -154,6 +154,33 @@ fn pandoc_allowlist() {
 }
 
 #[test]
+fn quarto_html_corpus_preserves_source() {
+    use panache_parser::parser::Parser;
+
+    let options = ParserOptions {
+        flavor: Flavor::Quarto,
+        ..pandoc_options()
+    };
+    let allowed = read_id_file(&manifest_path(ALLOWLIST_REL));
+    for case in read_corpus(&manifest_path(CORPUS_REL))
+        .into_iter()
+        .filter(|case| case.slug.starts_with("html-block-") || matches!(case.id, 511 | 525..=527))
+    {
+        let actual = Parser::new(&case.markdown, &options).parse();
+        assert_eq!(actual.text(), case.markdown.as_str(), "{}", case.slug);
+        if allowed.contains(&case.id) {
+            let native = to_pandoc_ast(&actual);
+            assert_eq!(
+                normalize_native(&native),
+                normalize_native(&case.expected_native),
+                "{}",
+                case.slug
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore = "manual: run to generate triage report and seed/grow the allowlist"]
 fn pandoc_full_report() {
     let cases = read_corpus(&manifest_path(CORPUS_REL));

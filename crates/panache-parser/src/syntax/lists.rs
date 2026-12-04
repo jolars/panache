@@ -5,7 +5,8 @@
 //! - **Loose**: List items contain PARAGRAPH nodes (blank lines between items)
 
 use super::ast::{AstChildren, support};
-use super::{AstNode, PanacheLanguage, SyntaxKind, SyntaxNode};
+use super::{AstNode, PanacheLanguage, SyntaxKind, SyntaxNode, SyntaxToken, source_column};
+use crate::parser::utils::container_stack::leading_indent_from;
 
 /// The source parts of an example-list marker, including an optional reset.
 #[derive(Debug, Clone, Copy)]
@@ -150,11 +151,29 @@ impl ListItem {
     }
 
     pub fn marker(&self) -> Option<String> {
-        self.0.children_with_tokens().find_map(|elem| {
-            elem.as_token()
-                .filter(|token| token.kind() == SyntaxKind::LIST_MARKER)
-                .map(|token| token.text().to_string())
-        })
+        self.marker_token().map(|token| token.text().to_string())
+    }
+
+    fn marker_token(&self) -> Option<SyntaxToken> {
+        self.0
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::LIST_MARKER)
+    }
+
+    pub(super) fn source_content_column(&self, four_space_rule: bool) -> Option<usize> {
+        let marker = self.marker_token()?;
+        let column = source_column(&marker);
+        if four_space_rule {
+            return Some(column + 4);
+        }
+        let end = column + marker.text().chars().count();
+        let padding = marker
+            .next_sibling_or_token()
+            .and_then(|element| element.into_token())
+            .filter(|token| token.kind() == SyntaxKind::WHITESPACE)
+            .map_or(0, |token| leading_indent_from(token.text(), end).0);
+        Some(end + padding)
     }
 
     /// Returns the example label and its source range, excluding the reset.

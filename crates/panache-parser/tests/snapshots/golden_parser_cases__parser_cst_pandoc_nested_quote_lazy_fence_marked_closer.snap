@@ -1,0 +1,32 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..37
+  BLOCK_QUOTE@0..37
+    BLOCK_QUOTE_MARKER@0..1 ">"
+    WHITESPACE@1..2 " "
+    BLOCK_QUOTE@2..37
+      BLOCK_QUOTE_MARKER@2..3 ">"
+      WHITESPACE@3..4 " "
+      PARAGRAPH@4..10
+        TEXT@4..9 "Intro"
+        NEWLINE@9..10 "\n"
+      WHITESPACE@10..12 "  "
+      CODE_BLOCK@12..37
+        CODE_FENCE_OPEN@12..20
+          CODE_FENCE_MARKER@12..15 "```"
+          CODE_INFO@15..19
+            CODE_LANGUAGE@15..19 "text"
+          NEWLINE@19..20 "\n"
+        CODE_CONTENT@20..29
+          LINE_PREFIX@20..22 "  "
+          TEXT@22..28 "result"
+          NEWLINE@28..29 "\n"
+        LINE_PREFIX@29..30 ">"
+        LINE_PREFIX@30..31 " "
+        LINE_PREFIX@31..32 ">"
+        LINE_PREFIX@32..33 " "
+        CODE_FENCE_CLOSE@33..37
+          CODE_FENCE_MARKER@33..36 "```"
+          NEWLINE@36..37 "\n"
