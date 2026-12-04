@@ -2738,13 +2738,14 @@ fn emit_grid_table_row(
     builder.start_node(row_kind.into());
 
     let first_line = window.emit_or_dispatch_tail(builder, indices.start);
-    let cell_contents = extract_grid_cells_from_line(first_line, columns);
     let (line_without_newline, newline_str) = strip_newline(first_line);
     let trimmed = line_without_newline.trim();
     let expected_pipe_count = columns.len().saturating_add(1);
     let actual_pipe_count = trimmed.chars().filter(|&c| c == '|').count();
 
-    if actual_pipe_count != expected_pipe_count {
+    // Hybrid rows can end in `+` even when the pipe count matches. Keep their
+    // markers and contents intact for the grid layout analyzer.
+    if !trimmed.ends_with('|') || actual_pipe_count != expected_pipe_count {
         emit_line_tokens(builder, first_line);
         for idx in indices.start + 1..indices.end {
             let tail = window.emit_or_dispatch_tail(builder, idx);
@@ -2754,6 +2755,7 @@ fn emit_grid_table_row(
         return;
     }
 
+    let cell_contents = extract_grid_cells_from_line(first_line, columns);
     let leading_ws_len = line_without_newline.len() - line_without_newline.trim_start().len();
     if leading_ws_len > 0 {
         builder.token(
@@ -3082,6 +3084,12 @@ mod grid_table_tests {
         assert!(is_grid_content_row("| content +------+"));
         assert!(!is_grid_content_row("+---+---+")); // separator, not content
         assert!(!is_grid_content_row("no pipes here"));
+    }
+
+    #[test]
+    fn grid_row_with_trailing_plus_round_trips() {
+        let input = "+-+\n|x|+\n+-+\n";
+        assert_eq!(crate::parse(input, None).text(), input);
     }
 
     #[test]
