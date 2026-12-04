@@ -865,6 +865,7 @@ golden_test_cases!(
     inline_code_attribute_normalization,
     inline_link_dest_strict_commonmark,
     inline_link_title_with_double_quotes,
+    implicit_reference_label_with_punctuation,
     link_destination_structure,
     inline_footnotes,
     inline_footnote_crossref_spacing_430,

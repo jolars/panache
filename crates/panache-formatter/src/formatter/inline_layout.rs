@@ -1238,6 +1238,11 @@ fn process_node_recursive(
                     }
                     sink.push_piece(&closing);
                 }
+                SyntaxKind::LINK | SyntaxKind::IMAGE_LINK
+                    if super::inline::has_implicit_reference_label(&n) =>
+                {
+                    sink.push_piece(&text_without_line_prefixes(&n));
+                }
                 SyntaxKind::LINK => {
                     if atomic_links {
                         let text = super::inline::format_inline_node_for_sentence(&n, config);

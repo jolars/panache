@@ -108,7 +108,9 @@ fn collect(
     for item in node.children_with_tokens() {
         match item {
             NodeOrToken::Node(child) => {
-                if LinkDestUrl::can_cast(child.kind()) {
+                if LinkDestUrl::can_cast(child.kind())
+                    || super::inline::has_implicit_reference_label(&child)
+                {
                     let text = if prefix == LinePrefix::Drop {
                         text_without_line_prefixes(&child)
                     } else {

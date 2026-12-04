@@ -23,6 +23,16 @@ pub(super) fn emphasis_marker(node: &SyntaxNode) -> &'static str {
     }
 }
 
+/// A shortcut or collapsed reference uses the visible source text as its label.
+pub(super) fn has_implicit_reference_label(node: &SyntaxNode) -> bool {
+    let (destination, reference) = match InlineNode::cast(NodeOrToken::Node(node.clone())) {
+        InlineNode::Link(link) => (link.dest(), link.reference()),
+        InlineNode::Image(image) => (image.dest(), image.reference()),
+        _ => return false,
+    };
+    destination.is_none() && reference.is_none_or(|label| label.syntax().text_range().is_empty())
+}
+
 impl Formatter {
     pub(super) fn format_delimited_inline(
         &mut self,
@@ -823,6 +833,9 @@ fn format_inline_node_with_options(
         }
         _ if UnresolvedReference::can_cast(node.kind()) => {
             // Containers add their own prefixes to every physical output line.
+            text_without_line_prefixes(node)
+        }
+        SyntaxKind::LINK | SyntaxKind::IMAGE_LINK if has_implicit_reference_label(node) => {
             text_without_line_prefixes(node)
         }
         _ if contains_inline_prose(node) => {
