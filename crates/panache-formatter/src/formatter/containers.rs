@@ -296,49 +296,27 @@ impl Formatter {
     }
 
     fn format_footnote_code_block(&mut self, node: &SyntaxNode, indent: usize) {
-        let fence_indent = CodeBlock::cast(node.clone())
-            .expect("code block")
-            .opening_fence_indent();
-        let mut lines = Vec::new();
-        for child in node.children() {
-            if child.kind() != SyntaxKind::CODE_CONTENT {
-                continue;
-            }
-            let mut line = String::new();
-            for element in child.children_with_tokens() {
-                let NodeOrToken::Token(token) = element else {
-                    continue;
-                };
-                match token.kind() {
-                    SyntaxKind::TEXT => line.push_str(token.text()),
-                    SyntaxKind::NEWLINE => {
-                        lines.push(std::mem::take(&mut line));
-                    }
-                    _ => {}
-                }
-            }
-            if !line.is_empty() {
-                lines.push(line);
-            }
-        }
-        let preserve_code_blanks = self.config.dialect() == panache_parser::Dialect::CommonMark
-            && node
-                .children()
-                .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN);
+        let code = CodeBlock::cast(node.clone()).expect("code block");
+        let fenced = super::code_blocks::fenced_content(&code, &self.config);
+        let preserve_code_blanks = fenced.is_some();
+        let content = fenced.unwrap_or_else(|| {
+            node.children()
+                .filter(|child| child.kind() == SyntaxKind::CODE_CONTENT)
+                .flat_map(|child| child.children_with_tokens())
+                .filter_map(NodeOrToken::into_token)
+                .filter(|token| matches!(token.kind(), SyntaxKind::TEXT | SyntaxKind::NEWLINE))
+                .map(|token| token.text().to_owned())
+                .collect()
+        });
+        let mut lines: Vec<_> = content.lines().collect();
         if !preserve_code_blanks {
-            while lines.last().is_some_and(String::is_empty) {
+            while lines.last() == Some(&"") {
                 lines.pop();
             }
         }
-        let open = node
-            .children()
-            .find(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN);
-        let info = open
-            .and_then(|open| {
-                open.children()
-                    .find(|child| child.kind() == SyntaxKind::CODE_INFO)
-            })
-            .map(|info| info.text().to_string())
+        let info = code
+            .info()
+            .map(|info| info.syntax().text().to_string())
             .unwrap_or_default();
         let fence_char = if info.contains('`') { '~' } else { '`' };
         let mut fence_length = 3;
@@ -354,11 +332,7 @@ impl Formatter {
         for line in lines {
             if !line.is_empty() {
                 self.output.push_str(&" ".repeat(indent));
-                self.output
-                    .push_str(super::code_blocks::strip_leading_spaces_budget(
-                        &line,
-                        fence_indent,
-                    ));
+                self.output.push_str(line);
             }
             self.output.push('\n');
         }

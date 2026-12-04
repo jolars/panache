@@ -40,15 +40,15 @@ fn embedded_hashpipe_content(code_block_node: &SyntaxNode) -> Option<SyntaxNode>
 
 /// Reconstruct the prefix-stripped YAML text of an embedded hashpipe preamble —
 /// the same normalized string the retired `normalize_hashpipe_header` produced.
-/// Each line's `YAML_LINE_PREFIX` trivia (the composite `#|` marker plus one
-/// following space) is dropped and EOLs are normalized to `\n`.
+/// Container prefixes and the `#|` marker with its padding are dropped.
+/// Line endings are normalized to `\n`.
 fn preamble_normalized_yaml(content_node: &SyntaxNode) -> String {
     let mut out = String::new();
     for element in content_node.descendants_with_tokens() {
         let Some(token) = element.as_token() else {
             continue;
         };
-        if token.kind() == SyntaxKind::YAML_LINE_PREFIX {
+        if token.kind().is_yaml_line_prefix() {
             continue;
         }
         out.push_str(token.text());

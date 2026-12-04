@@ -20,7 +20,7 @@ use super::super::blocks::blockquotes::{
 use super::super::blocks::code_blocks::{
     ContainerExitScan, FenceBody, FenceInfo, commonmark_quote_fence_padding,
     emit_planned_fenced_code_block, emit_planned_fenced_math_block, fence_closer_tail,
-    fenced_code_end, has_bare_fence_closer_at_quote_depth, is_closing_fence, is_gfm_math_fence,
+    has_bare_fence_closer_at_quote_depth, is_closing_fence, is_gfm_math_fence,
     pandoc_quote_tab_padding, plan_fence_body, scan_fence_body, try_parse_fence_open,
 };
 use super::super::blocks::container_prefix::{
@@ -711,13 +711,15 @@ fn pandoc_indented_quote_fence_end(
 }
 
 fn plan_pandoc_lazy_quote_fence(
-    following: &[&str],
+    lines: &[&str],
+    opener: usize,
     fence: &FenceInfo,
     frames: &[Frame],
     first_unmatched: usize,
     needs_marked_closer: bool,
     math_fence: bool,
-) -> Option<(usize, usize, ContainerPrefix)> {
+) -> Option<(FenceBody, usize, ContainerPrefix)> {
+    let following = &lines[opener + 1..];
     let prefix_at = |depth| {
         let mut prefix = ContainerPrefix::from_ops(&container_ops(&frames[..depth]), false);
         prefix.lazy_blockquote_gobble = true;
@@ -730,23 +732,38 @@ fn plan_pandoc_lazy_quote_fence(
     {
         let (end, depth) =
             pandoc_indented_quote_fence_end(following, fence, first_unmatched, frames.len())?;
-        return Some((end, depth, prefix_at(depth)));
+        let prefix = prefix_at(depth);
+        let body = FenceBody::from_scan(opener + 1 + end, true)
+            .with_prefixes(&StrippedLines::new(lines, opener, &prefix), Dialect::Pandoc);
+        return Some((body, depth, prefix));
     }
 
+    let plan_at = |depth, marked| {
+        let prefix = prefix_at(depth);
+        let body = if math_fence {
+            let close = pandoc_lazy_quote_fence_close(following, &prefix, fence, marked)?;
+            FenceBody::from_scan(opener + 2 + close, true)
+        } else {
+            let required = prefix.ops().len();
+            plan_fence_body(
+                &StrippedLines::new(lines, opener, &prefix),
+                fence,
+                Dialect::Pandoc,
+                None,
+                |raw, projected, closes| {
+                    !is_blank_line(raw)
+                        && projected.matched_ops + 1 >= required
+                        && (!closes || !marked || projected.matched_ops == required)
+                },
+            )?
+        };
+        Some((body, depth, prefix))
+    };
     let depth = frames.len();
-    let prefix = prefix_at(depth);
-    if let Some(close) =
-        pandoc_lazy_quote_fence_close(following, &prefix, fence, needs_marked_closer)
-    {
-        return Some((close + 1, depth, prefix));
-    }
-    let outer = first_unmatched + 1;
-    if fence.fence_char != '`' || depth <= outer {
-        return None;
-    }
-    let prefix = prefix_at(outer);
-    let close = pandoc_lazy_quote_fence_close(following, &prefix, fence, false)?;
-    Some((close + 1, outer, prefix))
+    plan_at(depth, needs_marked_closer).or_else(|| {
+        let outer = first_unmatched + 1;
+        (fence.fence_char == '`' && depth > outer).then(|| plan_at(outer, false))?
+    })
 }
 
 fn pandoc_fence_closes_in_parent(
@@ -834,12 +851,16 @@ fn quote_and_list_columns(frames: &[Frame]) -> Option<(usize, usize)> {
 }
 
 fn container_ops(frames: &[Frame]) -> Vec<StripOp> {
+    container_ops_with_lists(frames, true)
+}
+
+fn container_ops_with_lists(frames: &[Frame], merge_lists: bool) -> Vec<StripOp> {
     let mut ops = Vec::new();
     for frame in frames {
         match frame {
             Frame::Quote(_) => ops.push(StripOp::BlockQuoteMarker),
             Frame::Item { column, .. } => {
-                if let Some(StripOp::ListAdvance(previous)) = ops.last_mut() {
+                if merge_lists && let Some(StripOp::ListAdvance(previous)) = ops.last_mut() {
                     *previous += *column as u32;
                 } else {
                     ops.push(StripOp::ListAdvance(*column as u32));
@@ -1935,8 +1956,9 @@ pub(super) fn plan<'a>(
                 {
                     let needs_marked_closer = bytes == 0 && fence.fence_char == '`';
                     let math_fence = options.extensions.tex_math_gfm && is_gfm_math_fence(&fence);
-                    if let Some((consumed, owner_depth, prefix)) = plan_pandoc_lazy_quote_fence(
-                        &lines[pos + 1..],
+                    if let Some((body, owner_depth, prefix)) = plan_pandoc_lazy_quote_fence(
+                        lines,
+                        pos,
                         &fence,
                         &planner.frames[..quote_end],
                         matched,
@@ -1951,13 +1973,13 @@ pub(super) fn plan<'a>(
                         if bytes > 0 {
                             planner.events.push(Event::Whitespace(&remaining[..bytes]));
                         }
-                        let end = pos + 1 + consumed;
+                        let end = body.end;
                         planner.events.push(Event::PlannedFence(
                             pos,
                             fence,
                             prefix,
                             Some(first),
-                            FenceBody::from_scan(end, true),
+                            body,
                             math_fence,
                         ));
                         pos = end;
@@ -4786,29 +4808,52 @@ pub(super) fn plan<'a>(
             let math_info = options.extensions.tex_math_gfm && is_gfm_math_fence(&fence);
             let math_fence = math_info && !direct_item;
             let myst_closer = planner.myst_closer().filter(|_| !math_fence);
+            let mut opening_indent = leading_indent(fence_line).0;
+            if fence_line != remaining {
+                let columns = if list_columns == 0 {
+                    vitepress::frame_indent(remaining, &line[..line.len() - remaining.len()]).0
+                } else {
+                    commonmark_list_indent(line, list_frame_start, list_columns)
+                };
+                opening_indent = if commonmark {
+                    // cmark counts the remaining opener bytes, including one
+                    // byte for a tab that still has columns after the prefix.
+                    opening_indent + usize::from(columns > opening_indent)
+                } else {
+                    columns
+                };
+            } else if !commonmark
+                && let Some(before_tab) = opener_prefix.strip_suffix('\t')
+                && before_tab.ends_with('>')
+            {
+                opening_indent = vitepress::frame_indent(&line[before_tab.len()..], before_tab).0;
+            }
+            if !commonmark
+                && note_opener
+                && let Some(Event::FootnoteMarker(_, _, padding)) = planner.events.last()
+            {
+                let start = opener_prefix.len() - padding.len();
+                opening_indent +=
+                    leading_indent_from(padding, vitepress::prefix_column(&line[..start])).0;
+            }
             if vitepress_flavor && !math_info {
                 let ops = container_ops(&planner.frames);
-                let prefix = ContainerPrefix::from_ops(&ops, opened_item);
-                // A fence on the list marker line uses the list parser's
-                // quote-first prefix, even inside mixed list and quote frames.
-                let prefix = if direct_item {
-                    let depth = prefix.bq_depth();
-                    ContainerPrefix::from_scalars(
-                        depth,
-                        prefix.list_content_col(),
-                        depth > 0,
-                        0,
-                        true,
-                        options.dialect,
-                    )
-                } else {
-                    prefix
-                };
-                let mut prefix = prefix;
+                let mut prefix = ContainerPrefix::from_ops(&ops, opened_item);
                 prefix.allow_tabbed_quote_indent = true;
                 let window = StrippedLines::new(lines, pos, &prefix);
-                let (end, closed) =
-                    fenced_code_end(&window, &fence, options.dialect, myst_closer.as_ref());
+                let Some(body) = plan_fence_body(
+                    &window,
+                    &fence,
+                    options.dialect,
+                    myst_closer.as_ref(),
+                    |_, projected, _| projected.matched_ops == ops.len(),
+                ) else {
+                    planner.push_text(remaining, prefixes);
+                    pos += 1;
+                    continue;
+                };
+                let end = body.end;
+                let body = body.with_opening_indent(opening_indent);
                 let retained = trailing_prefix_indent(line, remaining, &prefixes);
                 if !direct_item && fence_line == remaining {
                     while matches!(prefixes.last(), Some(Prefix::Indent(_))) {
@@ -4820,13 +4865,7 @@ pub(super) fn plan<'a>(
                 if fence_line != remaining {
                     let indent = &first[..first.len() - fence_line.len()];
                     planner.events.push(Event::BodyFence(
-                        pos,
-                        fence,
-                        prefix,
-                        fence_line,
-                        indent,
-                        FenceBody::from_scan(end, closed),
-                        false,
+                        pos, fence, prefix, fence_line, indent, body, false,
                     ));
                 } else {
                     let tabbed_quote = prefix.bq_depth() > 0
@@ -4834,13 +4873,7 @@ pub(super) fn plan<'a>(
                         && prefix.strip_line_0_for_emission(line) != first;
                     if tabbed_quote && !direct_item {
                         planner.events.push(Event::BodyFence(
-                            pos,
-                            fence,
-                            prefix,
-                            remaining,
-                            retained,
-                            FenceBody::from_scan(end, closed),
-                            false,
+                            pos, fence, prefix, remaining, retained, body, false,
                         ));
                     } else {
                         planner.events.push(Event::PlannedFence(
@@ -4848,7 +4881,7 @@ pub(super) fn plan<'a>(
                             fence,
                             prefix,
                             opened_item.then_some(first),
-                            FenceBody::from_scan(end, closed),
+                            body,
                             false,
                         ));
                     }
@@ -4887,85 +4920,94 @@ pub(super) fn plan<'a>(
                         break;
                     }
                 }
+                let body = FenceBody::from_scan(end, closed)
+                    .with_opening_indent(opening_indent)
+                    .with_prefixes(&StrippedLines::new(lines, pos, &prefix), options.dialect);
                 planner.flush();
                 planner.structural_prefixes(prefixes);
-                planner.events.push(Event::Fence(
-                    pos,
-                    fence,
-                    prefix,
-                    Some(remaining),
-                    FenceBody::from_scan(end, closed),
-                ));
+                planner
+                    .events
+                    .push(Event::Fence(pos, fence, prefix, Some(remaining), body));
                 pos = end;
                 continue;
             }
             if in_body {
-                let ops = container_ops(&planner.frames);
+                let ops = container_ops_with_lists(&planner.frames, commonmark || math_fence);
                 let mut prefix = ContainerPrefix::from_ops(&ops, true);
+                prefix.allow_tabbed_quote_indent = commonmark;
                 prefix.preserve_lazy_note_indent =
                     !commonmark && matches!(planner.frames.last(), Some(Frame::Footnote));
                 let mut blank_seen = false;
-                let (mut end, closed) = scan_fence_body(lines, pos + 1, &fence, |_, raw| {
-                    if myst_closer
-                        .as_ref()
-                        .is_some_and(|closer| closer.matches(raw))
-                    {
-                        return None;
-                    }
-                    let tail = ContainerPrefix::strip_required_ops(raw, &ops).or_else(|| {
-                        if lazy_body_fence && !blank_seen {
-                            let tail =
-                                ContainerPrefix::strip_required_ops(raw, &ops[..ops.len() - 1])?;
-                            return Some(if prefix.preserve_lazy_note_indent {
-                                tail
-                            } else {
-                                prefix.strip(raw)
-                            });
-                        }
-                        if math_fence && !blank_seen {
-                            return Some(prefix.strip(raw));
-                        }
-                        let body = planner.frames.last();
-                        let lazy_definition = !commonmark
-                            && !blank_seen
-                            && matches!(body, Some(Frame::Definition { .. }));
-                        if !lazy_definition
-                            && ((math_fence && blank_seen)
-                                || !matches!(body, Some(Frame::Footnote)))
-                        {
-                            return None;
-                        }
-                        let tail = ContainerPrefix::strip_required_ops(raw, &ops[..ops.len() - 1])?;
-                        (is_closing_fence(tail, &fence)
-                            || (lazy_definition && try_parse_definition_marker(tail).is_none()))
-                        .then_some(tail)
-                    })?;
-                    blank_seen = is_blank_line(tail);
-                    Some(fence_closer_tail(raw, tail, options.dialect))
-                });
-                if !closed && (math_fence || !commonmark) {
+                let frame = planner.frames.last();
+                let note = matches!(frame, Some(Frame::Footnote));
+                let plan = if math_fence {
+                    let (end, closed) = scan_fence_body(lines, pos + 1, &fence, |_, raw| {
+                        let tail =
+                            ContainerPrefix::strip_required_ops(raw, &ops).or_else(|| {
+                                if blank_seen {
+                                    return None;
+                                }
+                                if lazy_body_fence {
+                                    let outside = ContainerPrefix::strip_required_ops(
+                                        raw,
+                                        &ops[..ops.len() - 1],
+                                    )?;
+                                    if prefix.preserve_lazy_note_indent {
+                                        return Some(outside);
+                                    }
+                                }
+                                Some(prefix.strip(raw))
+                            })?;
+                        blank_seen = is_blank_line(tail);
+                        Some(fence_closer_tail(raw, tail, options.dialect))
+                    });
+                    closed.then(|| FenceBody::from_scan(end, true))
+                } else {
+                    plan_fence_body(
+                        &StrippedLines::new(lines, pos, &prefix),
+                        &fence,
+                        options.dialect,
+                        myst_closer.as_ref(),
+                        |raw, projected, closes| {
+                            let tail = projected.tail(raw);
+                            if projected.matched_ops < ops.len() {
+                                let lazy_definition = !commonmark
+                                    && !blank_seen
+                                    && matches!(frame, Some(Frame::Definition { .. }))
+                                    && try_parse_definition_marker(tail).is_none();
+                                if projected.matched_ops + 1 != ops.len()
+                                    || !(lazy_body_fence && !blank_seen
+                                        || lazy_definition
+                                        || note && closes)
+                                {
+                                    return false;
+                                }
+                            }
+                            blank_seen = is_blank_line(tail);
+                            true
+                        },
+                    )
+                };
+                let Some(mut body) = plan else {
                     planner.push_text(remaining, prefixes);
                     pos += 1;
                     continue;
-                }
-                if !closed
-                    && end < lines.len()
-                    && matches!(planner.frames.last(), Some(Frame::Footnote))
-                {
+                };
+                if !body.closed() && body.end < lines.len() && note {
                     // Keep the separator outside the fence, while preserving
                     // blank lines that carry the footnote body's indentation.
                     let outer = &ops[..ops.len() - 1];
-                    while end > pos + 1
-                        && ContainerPrefix::strip_required_ops(lines[end - 1], outer).is_some_and(
-                            |tail| {
+                    while body.end > pos + 1
+                        && ContainerPrefix::strip_required_ops(lines[body.end - 1], outer)
+                            .is_some_and(|tail| {
                                 is_blank_line(tail)
                                     && leading_indent(tail).0 < FOOTNOTE_INDENT_COLUMNS
-                            },
-                        )
+                            })
                     {
-                        end -= 1;
+                        body.end -= 1;
                     }
                 }
+                let end = body.end;
                 planner.flush();
                 let first = restore_trailing_indent(line, remaining, &mut prefixes);
                 let indent = &first[..first.len() - fence_line.len()];
@@ -4976,7 +5018,7 @@ pub(super) fn plan<'a>(
                     prefix,
                     fence_line,
                     indent,
-                    FenceBody::from_scan(end, closed),
+                    body.with_opening_indent(opening_indent),
                     math_fence,
                 ));
                 pos = end;
@@ -4986,26 +5028,45 @@ pub(super) fn plan<'a>(
                 opaque_block_columns(&planner.frames, true)
             else {
                 // Alternating lists and quotes need to be stripped in frame order.
-                let mut ops = container_ops(&planner.frames);
-                let prefix = ContainerPrefix::from_ops(&ops, true);
-                let (end, closed) = scan_fence_body(lines, pos + 1, &fence, |_, raw| {
-                    if myst_closer
-                        .as_ref()
-                        .is_some_and(|closer| closer.matches(raw))
-                    {
-                        return None;
-                    }
-                    let tail = if commonmark {
-                        prefix.strip_required_fence_prefix(raw)
-                    } else {
-                        ContainerPrefix::strip_required_ops(raw, &ops).or_else(|| {
-                            (math_fence && !is_blank_line(raw))
-                                .then(|| raw.trim_start_matches([' ', '\t']))
-                        })
-                    }?;
-                    Some(fence_closer_tail(raw, tail, options.dialect))
-                });
-                if !closed && !commonmark {
+                let ops = container_ops_with_lists(&planner.frames, commonmark || math_fence);
+                let mut prefix = ContainerPrefix::from_ops(&ops, true);
+                prefix.allow_tabbed_quote_indent = commonmark && !math_fence;
+                let body = if math_fence {
+                    let (end, closed) = scan_fence_body(lines, pos + 1, &fence, |_, raw| {
+                        let tail = if commonmark {
+                            prefix.strip_required_fence_prefix(raw)
+                        } else {
+                            ContainerPrefix::strip_required_ops(raw, &ops).or_else(|| {
+                                (!is_blank_line(raw)).then(|| raw.trim_start_matches([' ', '\t']))
+                            })
+                        }?;
+                        Some(fence_closer_tail(raw, tail, options.dialect))
+                    });
+                    (commonmark || closed).then(|| FenceBody::from_scan(end, closed))
+                } else {
+                    let lazy_list =
+                        !commonmark && matches!(ops.last(), Some(StripOp::ListAdvance(_)));
+                    let mut blank_seen = false;
+                    plan_fence_body(
+                        &StrippedLines::new(lines, pos, &prefix),
+                        &fence,
+                        options.dialect,
+                        myst_closer.as_ref(),
+                        |raw, projected, _| {
+                            let tail = projected.tail(raw);
+                            let continues = projected.matched_ops == ops.len()
+                                || (lazy_list
+                                    && ops[projected.matched_ops..]
+                                        .iter()
+                                        .all(|op| matches!(op, StripOp::ListAdvance(_)))
+                                    && !blank_seen
+                                    && marker(tail, options).is_none());
+                            blank_seen = is_blank_line(tail);
+                            continues
+                        },
+                    )
+                };
+                let Some(body) = body else {
                     if planner.paragraph.is_empty()
                         && matches!(planner.frames.last(), Some(Frame::Quote(_)))
                     {
@@ -5014,32 +5075,14 @@ pub(super) fn plan<'a>(
                     planner.push_text(remaining, prefixes);
                     pos += 1;
                     continue;
-                }
-                // The existing CST owns a short initial indent as part of
-                // the first quote marker on fenced-code body lines.
-                if !math_fence
-                    && matches!(
-                        ops.as_slice(),
-                        [StripOp::ListAdvance(_), StripOp::BlockQuoteMarker, ..]
-                    )
-                    && lines[pos + 1..end]
-                        .iter()
-                        .all(|raw| quote_prefix(raw).is_some())
-                {
-                    ops.remove(0);
-                }
-                let prefix = ContainerPrefix::from_ops(&ops, true);
+                };
+                let end = body.end;
+                let body = body.with_opening_indent(opening_indent);
                 let first = planner.interrupt_commonmark(line, remaining, prefixes);
                 if fence_line != first {
                     let indent = &first[..first.len() - fence_line.len()];
                     planner.events.push(Event::BodyFence(
-                        pos,
-                        fence,
-                        prefix,
-                        fence_line,
-                        indent,
-                        FenceBody::from_scan(end, closed),
-                        math_fence,
+                        pos, fence, prefix, fence_line, indent, body, math_fence,
                     ));
                 } else {
                     planner.events.push(Event::PlannedFence(
@@ -5047,7 +5090,7 @@ pub(super) fn plan<'a>(
                         fence,
                         prefix,
                         Some(first),
-                        FenceBody::from_scan(end, closed),
+                        body,
                         math_fence,
                     ));
                 }
@@ -5086,12 +5129,32 @@ pub(super) fn plan<'a>(
                 });
                 (commonmark || closed).then(|| FenceBody::from_scan(end, closed))
             } else {
+                let pandoc_prefix;
+                let fence_prefix = if commonmark {
+                    &prefix
+                } else {
+                    pandoc_prefix = {
+                        let mut prefix = ContainerPrefix::from_ops(
+                            &container_ops_with_lists(&planner.frames, false),
+                            opened_item,
+                        );
+                        prefix.lazy_blockquote_gobble = true;
+                        prefix
+                    };
+                    &pandoc_prefix
+                };
                 plan_fence_body(
-                    &StrippedLines::new(lines, pos, &prefix),
+                    &StrippedLines::new(lines, pos, fence_prefix),
                     &fence,
                     options.dialect,
                     myst_closer.as_ref(),
-                    |raw| commonmark || pandoc_continues(raw),
+                    |raw, projected, _| {
+                        if commonmark {
+                            projected.matched_ops == prefix.ops().len()
+                        } else {
+                            pandoc_continues(raw)
+                        }
+                    },
                 )
             };
             let Some(body) = body else {
@@ -5114,6 +5177,7 @@ pub(super) fn plan<'a>(
                 continue;
             };
             let end = body.end;
+            let body = body.with_opening_indent(opening_indent);
             if commonmark && quote_depth > 0 && fence_line != remaining {
                 let first = planner.interrupt_commonmark(line, remaining, prefixes);
                 let indent = &first[..first.len() - fence_line.len()];

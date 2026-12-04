@@ -31,7 +31,8 @@ DOCUMENT@0..96
           CODE_CONTENT@39..88
             HASHPIPE_YAML_PREAMBLE@39..58
               HASHPIPE_YAML_CONTENT@39..58
-                YAML_LINE_PREFIX@39..46 ">   #| "
+                LINE_PREFIX@39..43 ">   "
+                YAML_LINE_PREFIX@43..46 "#| "
                 YAML_DOCUMENT@46..58
                   YAML_BLOCK_MAP@46..58
                     YAML_BLOCK_MAP_ENTRY@46..58

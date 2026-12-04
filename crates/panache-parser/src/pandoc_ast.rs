@@ -21,9 +21,9 @@ use std::collections::{HashMap, HashSet};
 use crate::SyntaxNode;
 use crate::parser::utils::attributes::decode_html_attr_entities;
 use crate::syntax::{
-    AstNode, ExampleListMarker, LinkDest, List, ListItem, ReferenceDefinition, SyntaxKind,
-    SyntaxToken, TexBlock, code_span_payload, quote_tab_indent, separator_column_segments,
-    separator_marker_tokens, source_column, text_without_line_prefixes,
+    AstNode, CodeBlock, ExampleListMarker, LinkDest, List, ListItem, ReferenceDefinition,
+    SyntaxKind, SyntaxToken, TexBlock, code_span_payload, quote_tab_indent,
+    separator_column_segments, separator_marker_tokens, source_column, text_without_line_prefixes,
 };
 use rowan::NodeOrToken;
 use serde_json::{Value, json};
@@ -460,74 +460,23 @@ fn parse_footnote_def(node: &SyntaxNode) -> Option<(String, Vec<Block>)> {
 }
 
 fn code_block_with_extra_strip(node: &SyntaxNode, extra: usize) -> Block {
-    let raw_format = code_block_raw_format(node);
-    let attr = code_block_attr(node);
-    let is_fenced = node
-        .children()
-        .any(|c| c.kind() == SyntaxKind::CODE_FENCE_OPEN);
-    let fenced_note = is_fenced
-        && node
-            .parent()
-            .is_some_and(|parent| parent.kind() == SyntaxKind::FOOTNOTE_DEFINITION);
-    let mut content = code_content_text(node, fenced_note);
-    while content.ends_with('\n') {
-        content.pop();
-    }
-    let strip = if fenced_note {
-        crate::syntax::CodeBlock::cast(node.clone())
-            .expect("code block")
-            .opening_fence_indent()
-    } else if is_fenced {
-        extra.max(pre_fence_indent_columns(node))
+    let block = CodeBlock::cast(node.clone()).expect("code block");
+    let content = if let Some(content) = block.fenced_content_with_expanded_tabs() {
+        content
+            .strip_suffix("\r\n")
+            .or_else(|| content.strip_suffix('\n'))
+            .unwrap_or(&content)
+            .to_owned()
     } else {
-        extra
+        let content = indented_code_content(node);
+        let content = strip_leading_spaces_per_line(content.trim_end_matches('\n'), extra);
+        strip_indented_code_indent(&content)
     };
-    content = strip_leading_spaces_per_line(&content, strip);
-    if !is_fenced {
-        content = strip_indented_code_indent(&content);
+    if let Some(format) = code_block_raw_format(node) {
+        Block::Raw(format, content)
+    } else {
+        Block::Code(code_block_attr(node), content)
     }
-    if let Some(fmt) = raw_format {
-        return Block::Raw(fmt, content);
-    }
-    Block::Code(attr, content)
-}
-
-/// Columns of indentation standing between the start of a fenced block and its
-/// opening fence.
-///
-/// Pandoc's `codeBlockFenced` reads the fence after `nonindentSpaces` and then
-/// gobbles at most that many spaces off every body line, so the fence's own
-/// indent is never payload. Unlike a container prefix, the emitter does *not*
-/// peel a body line's share of it into a token — it stays inside that line's
-/// `TEXT` — so the strip cannot fall out of [`code_content_text`] and has to
-/// happen by column here.
-///
-/// The `WHITESPACE` run before `CODE_FENCE_OPEN` is whatever host indent the
-/// parser left inside the block, *followed by* the fence's own indent (a list
-/// item at content column 2 whose fence is indented one further emits `"  "`
-/// then `" "`). The run is therefore `host + fence` when the parser left the
-/// host indent here and `fence` alone when it peeled it into the container's
-/// own tokens — which is why callers take the larger of this and the host
-/// indent they already know about, rather than summing.
-fn pre_fence_indent_columns(node: &SyntaxNode) -> usize {
-    let mut cols = node
-        .first_token()
-        .and_then(|token| token.prev_token())
-        .filter(|token| token.text() == "\t")
-        .and_then(|token| quote_tab_indent(&token))
-        .unwrap_or(0);
-    for el in node.children_with_tokens() {
-        match el {
-            NodeOrToken::Token(t)
-                if matches!(t.kind(), SyntaxKind::WHITESPACE | SyntaxKind::LINE_PREFIX) =>
-            {
-                cols += t.text().chars().take_while(|&c| c == ' ').count();
-            }
-            NodeOrToken::Node(n) if n.kind() == SyntaxKind::CODE_FENCE_OPEN => return cols,
-            _ => {}
-        }
-    }
-    0
 }
 
 fn strip_leading_spaces_per_line(s: &str, n: usize) -> String {
@@ -932,24 +881,7 @@ fn blockquote_blocks(node: &SyntaxNode) -> Vec<Block> {
 }
 
 fn code_block(node: &SyntaxNode) -> Block {
-    let raw_format = code_block_raw_format(node);
-    let attr = code_block_attr(node);
-    let is_fenced = node
-        .children()
-        .any(|c| c.kind() == SyntaxKind::CODE_FENCE_OPEN);
-    let mut content = code_content_text(node, fenced_in_blockquote(node, is_fenced));
-    while content.ends_with('\n') {
-        content.pop();
-    }
-    if is_fenced {
-        content = strip_leading_spaces_per_line(&content, pre_fence_indent_columns(node));
-    } else {
-        content = strip_indented_code_indent(&content);
-    }
-    if let Some(fmt) = raw_format {
-        return Block::Raw(fmt, content);
-    }
-    Block::Code(attr, content)
+    code_block_with_extra_strip(node, 0)
 }
 
 /// Pandoc's raw-attribute syntax (`Ext_raw_attribute`) treats a fenced code
@@ -1107,51 +1039,8 @@ fn expand_tabs_from_col(text: &str, col: &mut usize) -> String {
     out
 }
 
-/// A fenced code block whose immediate container is a blockquote — the one
-/// place a line-start `WHITESPACE` inside `CODE_CONTENT` can be dropped
-/// token-wise.
-///
-/// Everywhere else the host indent has to come off by *column*
-/// ([`strip_leading_spaces_per_line`]), because the emitter's token boundary
-/// is not column-exact once tabs are involved: for a `:\t` definition marker
-/// (content column 4) the emitter peels `"\t\t"` — 8 columns — into the
-/// prefix token, and dropping that whole token loses 4 columns of code
-/// (corpus 44). Inside a blockquote there is no such column arithmetic: the
-/// whitespace is either a marker's padding or pandoc's own lazy-line gobble,
-/// both of which the emitter reproduces exactly.
-///
-/// Restricted to fenced blocks because an indented block's line-start
-/// whitespace is its significant indent, emitted as a token of its own after
-/// any marker.
-fn fenced_in_blockquote(node: &SyntaxNode, is_fenced: bool) -> bool {
-    is_fenced && node.parent().map(|p| p.kind()) == Some(SyntaxKind::BLOCK_QUOTE)
-}
-
-/// Rebuild a code block's payload from its `CODE_CONTENT` children, dropping
-/// the container prefix the emitters interleave there.
-///
-/// For losslessness a block parser re-emits each *continuation* line's
-/// container prefix inside `CODE_CONTENT` as `LINE_PREFIX` tokens, so the
-/// node's raw text is the source line, not the code. Pandoc sees only what
-/// survives container stripping.
-///
-/// Marker bytes (`>` and the one padding space each owns) are always
-/// dropped: a `>` is never code, and no caller compensates for one. Prefix
-/// *indent* is different: the emitter's peel is not column-exact when tabs
-/// are in play (a straddling tab cannot be split byte-losslessly), so its
-/// expanded text stays in the string for the caller's column-based
-/// [`strip_leading_spaces_per_line`] to measure — exactly like line-start
-/// `WHITESPACE`, which is host indent the emitter never peeled. The
-/// `LINE_PREFIX` kind bounds this walk structurally (genuine content can no
-/// longer be mistaken for prefix); the marker-vs-indent split within a
-/// tagged run is byte-driven.
-///
-/// `drop_indent` drops that line-start indent here instead. Only
-/// [`fenced_in_blockquote`] sets it — see that function for why the token
-/// boundary is trustworthy there and nowhere else. With it clear, an
-/// indented block keeps its significant indent and a fenced one keeps a
-/// host indent the caller will strip by column.
-fn code_content_text(node: &SyntaxNode, drop_indent: bool) -> String {
+/// Rebuild indented code, retaining the leading columns for its caller.
+fn indented_code_content(node: &SyntaxNode) -> String {
     let is_marker_piece = |el: &crate::syntax::SyntaxElement| {
         el.kind() == SyntaxKind::LINE_PREFIX && {
             el.as_token()
@@ -1206,7 +1095,7 @@ fn code_content_text(node: &SyntaxNode, drop_indent: bool) -> String {
                         expanded.as_str()
                     };
                     saw_bq = false;
-                    if next_is_marker || drop_indent || rest.is_empty() {
+                    if next_is_marker || rest.is_empty() {
                         continue;
                     }
                     out.push_str(rest);

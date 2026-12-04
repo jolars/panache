@@ -239,14 +239,13 @@ impl Formatter {
                 NodeOrToken::Node(n) => match n.kind() {
                     SyntaxKind::CODE_BLOCK => {
                         if self.output.ends_with(":   ") {
-                            self.format_container_code_block(
-                                n,
-                                "",
-                                def_indent,
-                                true,
-                                Some(self.container_content_offset(n)),
-                                false,
-                            );
+                            let code =
+                                crate::syntax::CodeBlock::cast(n.clone()).expect("code block");
+                            let extra = code
+                                .opening_fence()
+                                .is_none()
+                                .then(|| self.container_content_offset(n));
+                            self.format_container_code_block(n, "", def_indent, true, extra, false);
                         } else {
                             if !self.output.ends_with("\n\n") && !self.continues_tight_definition(n)
                             {
@@ -1291,20 +1290,17 @@ impl Formatter {
                     self.output.drain(block_start..block_start + hanging);
                 }
             } else if leading_block.kind() == SyntaxKind::CODE_BLOCK {
+                let fenced = crate::syntax::CodeBlock::cast(leading_block.clone())
+                    .and_then(|code| code.opening_fence())
+                    .is_some();
                 let raw = self.format_code_block_to_string(leading_block);
                 let raw = raw.strip_suffix('\n').unwrap_or(&raw);
                 let block_lines: Vec<&str> = raw.split('\n').collect();
                 let prefix = " ".repeat(hanging);
                 let last = block_lines.len().saturating_sub(1);
-                let stripped_code_prefix = self.config.dialect()
-                    == panache_parser::Dialect::CommonMark
-                    && self.config.flavor != Flavor::VitePress
-                    && (leading_block
-                        .first_token()
-                        .is_some_and(|token| token.kind() == SyntaxKind::CODE_FENCE_MARKER)
-                        || !leading_block
-                            .children()
-                            .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN));
+                let stripped_code_prefix = fenced
+                    || self.config.dialect() == panache_parser::Dialect::CommonMark
+                        && self.config.flavor != Flavor::VitePress;
                 let content_indent = if stripped_code_prefix {
                     0
                 } else {
@@ -1320,7 +1316,7 @@ impl Formatter {
                 for (i, line) in block_lines.iter().enumerate() {
                     if i == 0 {
                         self.output.push_str(line.trim_start());
-                    } else if line.trim().is_empty() {
+                    } else if line.is_empty() || (!fenced && line.trim().is_empty()) {
                     } else if i == last {
                         self.output.push_str(&prefix);
                         self.output.push_str(line);

@@ -219,7 +219,9 @@ Tabs become spaces by default. To keep tabs in code, set
 [`tab-stops = "preserve"`](../reference/configuration.qmd#tab-stops). This keeps
 tabs in the code when Panache converts indented code in a blockquote or list
 item to a fence. It also keeps tabs in an unclosed fence when the enclosing list
-item moves, and in fenced code inside a quoted CommonMark list.
+item moves, and in fenced code inside a quoted CommonMark list. When a tab spans
+both a container's indentation and the code, Panache writes the tab's remaining
+code columns as spaces.
 
 Panache keeps code indentation inside Quarto chunks when it formats their `#|`
 options or moves their enclosing list item.

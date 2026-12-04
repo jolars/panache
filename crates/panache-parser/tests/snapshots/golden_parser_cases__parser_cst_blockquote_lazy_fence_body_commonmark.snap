@@ -38,7 +38,8 @@ DOCUMENT@0..42
       CODE_FENCE_MARKER@26..29 "```"
       NEWLINE@29..30 "\n"
     CODE_CONTENT@30..37
-      TEXT@30..36 "\t deep"
+      CODE_TAB_THREE_COLUMNS@30..31 "\t"
+      TEXT@31..36 " deep"
       NEWLINE@36..37 "\n"
     CODE_FENCE_CLOSE@37..42
       WHITESPACE@37..38 " "

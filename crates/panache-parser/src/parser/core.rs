@@ -514,12 +514,12 @@ fn plan<'a>(
                 &fence,
                 options.dialect,
                 None,
-                |_| true,
+                |_, _, _| true,
             )
         {
             let start = pos;
             pos = body.end;
-            blocks.push(Block::Code(start, fence, body));
+            blocks.push(Block::Code(start, fence, body.with_opening_indent(indent)));
             continue;
         } else if options.extensions.fenced_divs
             && marker == Some(b':')

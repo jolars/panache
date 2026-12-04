@@ -18,7 +18,8 @@ DOCUMENT@0..23
           NEWLINE@10..11 "\n"
         CODE_CONTENT@11..16
           LINE_PREFIX@11..13 "  "
-          TEXT@13..15 " c"
+          CODE_FENCE_INDENT@13..14 " "
+          TEXT@14..15 "c"
           NEWLINE@15..16 "\n"
         LINE_PREFIX@16..18 "  "
         CODE_FENCE_CLOSE@18..23

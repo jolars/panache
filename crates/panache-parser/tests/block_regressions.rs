@@ -7492,6 +7492,110 @@ fn pandoc_lazy_footnote_tex_environment_stays_in_the_note() {
 }
 
 #[test]
+fn commonmark_fenced_payload_preserves_columns_in_alternating_containers() {
+    use panache_parser::syntax::{AstNode, CodeBlock};
+
+    let input = "> - > 1. ```text\n>   >   \tpayload\n>   >    ```\n> - sibling\n";
+    let tree = check(input, &ParserOptions::for_flavor(Flavor::CommonMark));
+    let code = tree.descendants().find_map(CodeBlock::cast).unwrap();
+    assert_eq!(code.code_source(), "   payload\n");
+    assert!(
+        code.syntax()
+            .children()
+            .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
+    );
+    let list = tree.first_child().unwrap().first_child().unwrap();
+    assert_eq!(
+        list.children()
+            .filter(|node| node.kind() == K::LIST_ITEM)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn pandoc_fenced_code_keeps_lazy_list_indent_in_its_payload() {
+    use panache_parser::syntax::{AstNode, CodeBlock};
+
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for (input, payload) in [
+        ("-  ```text\n  payload\n  ```\n", "  payload\n"),
+        ("- > -  ```text\n  >   payload\n  >   ```\n", "  payload\n"),
+        (
+            "> - > 1.  ```text\n>   >    payload\n>   >    ```\n",
+            "   payload\n",
+        ),
+    ] {
+        let tree = check(input, &options);
+        let code = tree.descendants().find_map(CodeBlock::cast).unwrap();
+        assert_eq!(code.code_source(), payload);
+        assert!(
+            code.syntax()
+                .children()
+                .any(|node| node.kind() == K::CODE_FENCE_CLOSE)
+        );
+    }
+
+    for input in [
+        "- > -  ```text\n  >   payload\n  >\n  >   ```\n",
+        "- > -  ```text\n  >   payload\n  >   - sibling\n  >   ```\n",
+    ] {
+        let tree = check(input, &options);
+        assert!(!tree.descendants().any(|node| node.kind() == K::CODE_BLOCK));
+    }
+}
+
+#[test]
+fn pandoc_fenced_definition_payload_keeps_the_rest_of_a_tab() {
+    use panache_parser::syntax::{AstNode, CodeBlock};
+
+    let input = "> Term\n> :   ```text\n>   \tpayload\n>     ```\n";
+    let tree = check(input, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let code = tree.descendants().find_map(CodeBlock::cast).unwrap();
+    assert_eq!(code.code_source(), "  payload\n");
+}
+
+#[test]
+fn vitepress_unclosed_fence_stops_before_a_sibling_in_alternating_containers() {
+    use panache_parser::syntax::{AstNode, CodeBlock};
+
+    let input = "- > ::: info\n  > - ```text\n  >   payload\n  > - sibling\n  > :::\n";
+    let tree = check(input, &ParserOptions::for_flavor(Flavor::VitePress));
+    let code = tree.descendants().find_map(CodeBlock::cast).unwrap();
+    assert_eq!(code.code_source(), "payload\n");
+    let list = code.syntax().parent().unwrap().parent().unwrap();
+    assert_eq!(
+        list.children()
+            .filter(|node| node.kind() == K::LIST_ITEM)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn quarto_hashpipe_options_use_each_lines_resolved_quote_prefix() {
+    use panache_parser::syntax::{AstNode, CodeBlock};
+
+    let input = "> ```{python}\n> #| echo: true\n > #| warning: false\n> run()\n> ```\n";
+    let options = ParserOptions::for_flavor(Flavor::Quarto);
+    let tree = check(input, &options);
+    let code = tree.descendants().find_map(CodeBlock::cast).unwrap();
+    assert!(code.has_chunk_option_key_with_nonempty_value("warning"));
+    assert_eq!(code.code_source(), "run()\n");
+    assert_eq!(
+        code.fenced_content().unwrap(),
+        "#| echo: true\n#| warning: false\nrun()\n"
+    );
+
+    let malformed = input.replace("false", "[bad");
+    let (tree, errors) = Parser::new(&malformed, &options).parse_with_errors();
+    assert_eq!(tree.text(), malformed.as_str());
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let start = usize::from(errors[0].range.start());
+    assert!(start >= malformed.find("[bad").unwrap(), "{errors:?}");
+}
+
+#[test]
 fn pandoc_fenced_footnote_code_preserves_short_lazy_indent() {
     use panache_parser::syntax::{AstNode, CodeBlock};
 

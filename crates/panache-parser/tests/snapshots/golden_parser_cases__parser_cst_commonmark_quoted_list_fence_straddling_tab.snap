@@ -19,7 +19,8 @@ DOCUMENT@0..35
           CODE_CONTENT@13..26
             LINE_PREFIX@13..14 ">"
             LINE_PREFIX@14..15 " "
-            LINE_PREFIX@15..18 "  \t"
+            LINE_PREFIX@15..17 "  "
+            CODE_TAB_THREE_COLUMNS@17..18 "\t"
             TEXT@18..25 "payload"
             NEWLINE@25..26 "\n"
           LINE_PREFIX@26..27 ">"

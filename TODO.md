@@ -287,11 +287,11 @@ lossless CST.
   the owning frame's boundary. Pandoc requires a closer and can accept lazy
   lines. Emission reuses the continuation prefixes for these fences.
 
-- [ ] **Extend the plan to other container stacks.** Reuse the resolved prefix
+- [x] **Extend the plan to other container stacks.** Reuse the resolved prefix
   for alternating lists and quotes, body containers, and VitePress fences.
   Carry the prefix selected by lazy Pandoc quote ownership into emission.
 
-- [ ] **Carry the prefix split through to formatting.** Preserve source prefix
+- [x] **Carry the prefix split through to formatting.** Preserve source prefix
   bytes in the CST and expose the payload through typed code block helpers.
   Account for a tab's remaining payload columns when it crosses a prefix
   boundary. Remove the superseded closer scans and formatter indentation

@@ -25,7 +25,8 @@ DOCUMENT@0..167
         CODE_CONTENT@58..159
           HASHPIPE_YAML_PREAMBLE@58..148
             HASHPIPE_YAML_CONTENT@58..148
-              YAML_LINE_PREFIX@58..65 "    #| "
+              LINE_PREFIX@58..62 "    "
+              YAML_LINE_PREFIX@62..65 "#| "
               YAML_DOCUMENT@65..148
                 YAML_BLOCK_MAP@65..148
                   YAML_BLOCK_MAP_ENTRY@65..90
@@ -38,7 +39,8 @@ DOCUMENT@0..167
                       YAML_SCALAR@72..82
                         YAML_SCALAR_TEXT@72..82 "fig-nested"
                       NEWLINE@82..83 "\n"
-                      YAML_LINE_PREFIX@83..90 "    #| "
+                      LINE_PREFIX@83..87 "    "
+                      YAML_LINE_PREFIX@87..90 "#| "
                   YAML_BLOCK_MAP_ENTRY@90..148
                     YAML_BLOCK_MAP_KEY@90..98
                       YAML_SCALAR@90..97
@@ -49,7 +51,8 @@ DOCUMENT@0..167
                       YAML_SCALAR@99..147
                         YAML_SCALAR_TEXT@99..120 "\"A caption that wraps"
                         NEWLINE@120..121 "\n"
-                        YAML_LINE_PREFIX@121..128 "    #| "
+                        LINE_PREFIX@121..125 "    "
+                        YAML_LINE_PREFIX@125..128 "#| "
                         YAML_SCALAR_TEXT@128..147 "  across two lines\""
                       NEWLINE@147..148 "\n"
           LINE_PREFIX@148..152 "    "

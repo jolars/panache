@@ -392,10 +392,15 @@ impl Formatter {
         }
 
         let closing = remaining.pop().unwrap();
+        let fenced = crate::syntax::CodeBlock::cast(node.clone())
+            .and_then(|block| block.opening_fence())
+            .is_some();
 
         let continuation_prefix = " ".repeat(continuation_indent);
         for line in remaining {
-            if line.trim().is_empty() && !indent_blank_content_lines {
+            if !indent_blank_content_lines
+                && (line.is_empty() || (!fenced && line.trim().is_empty()))
+            {
                 self.output.push('\n');
                 continue;
             }

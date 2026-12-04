@@ -232,11 +232,107 @@ fn html_block_on_list_marker_line_preserves_commonmark_html() {
 #[test]
 fn commonmark_fenced_code_preserves_payload_and_sibling_html() {
     for input in [
+        include_str!("fixtures/cases/commonmark_alternating_fence_tab/input.md"),
         include_str!("fixtures/cases/commonmark_quoted_list_fence_straddling_tab/input.md"),
         include_str!("fixtures/cases/commonmark_unclosed_fence_before_quoted_sibling/input.md"),
     ] {
         assert_commonmark_html_preserved(input, Flavor::CommonMark);
     }
+}
+
+#[test]
+fn commonmark_fence_payload_survives_tab_dedent_and_hashpipe_detection() {
+    let fence = "```";
+    for input in [
+        format!(" {fence}text\n\t{fence}\ncode\n"),
+        format!("{fence}{{python}}\n  #| echo: true\n{fence}\n"),
+    ] {
+        assert_commonmark_html_preserved(&input, Flavor::CommonMark);
+        let config = Config {
+            flavor: Flavor::CommonMark,
+            extensions: Extensions::for_flavor(Flavor::CommonMark),
+            formatter_extensions: FormatterExtensions::for_flavor(Flavor::CommonMark),
+            ..Config::default()
+        };
+        let output = format(&input, Some(config.clone()), None);
+        assert_eq!(format(&output, Some(config), None), output);
+    }
+}
+
+#[test]
+fn pandoc_fenced_code_preserves_reviewed_boundaries_and_payloads() {
+    use panache_parser::{pandoc_ast::normalize_native, to_pandoc_ast_with_options};
+
+    let config = Config::default();
+    let options = config.parser_options();
+    let fence = "```";
+    for (input, payload) in [
+        (format!("- - {fence}text\n  x\n    {fence}\n"), Some("x")),
+        (
+            format!("Term\n:    {fence}text\n    x\n    {fence}\n"),
+            None,
+        ),
+        (
+            format!("> [^n]:  {fence}text\n>   \tx\n>     {fence}\n\nSee note[^n].\n"),
+            Some("x"),
+        ),
+        (
+            format!("[^n]:\n\n     {fence}text\n     x\n     \n     {fence}\n\nSee note[^n].\n"),
+            Some("x\\n"),
+        ),
+        (format!(" {fence}text\nx\n \n{fence}\n"), Some("x\\n")),
+    ] {
+        let output = format(&input, Some(config.clone()), None);
+        for source in [&input, &output] {
+            let tree = panache_parser::parser::Parser::new(source, &options).parse();
+            assert_eq!(tree.text(), source.as_str());
+            let native = normalize_native(&to_pandoc_ast_with_options(&tree, &options));
+            if let Some(payload) = payload {
+                assert!(
+                    native.contains(&format!(
+                        "CodeBlock ( \"\" , [ \"text\" ] , [ ] ) \"{payload}\""
+                    )),
+                    "{source:?}: {native}"
+                );
+            } else {
+                assert!(!native.contains("CodeBlock"), "{source:?}: {native}");
+                assert!(native.contains("Code ("), "{source:?}: {native}");
+            }
+        }
+        assert_eq!(format(&output, Some(config.clone()), None), output);
+    }
+}
+
+#[test]
+fn pandoc_fenced_code_keeps_payload_indentation_in_lists_and_quotes() {
+    for (input, expected) in [
+        (
+            "- ```text\n  \tpayload\n  ```\n\n> ```text\n> \tpayload\n> ```\n",
+            "- ```text\n    payload\n  ```\n\n> ```text\n>   payload\n> ```\n",
+        ),
+        (
+            "> - > 1.  ```text\n>   >    payload\n>   >    ```\n",
+            "> - > 1. ```text\n>   >       payload\n>   >    ```\n",
+        ),
+    ] {
+        let formatted = format(input, Some(Config::default()), None);
+        assert_eq!(formatted, expected);
+        assert_eq!(format(&formatted, Some(Config::default()), None), formatted);
+    }
+}
+
+#[test]
+fn myst_unclosed_fence_keeps_the_remainder_of_quote_padding_tabs() {
+    let config = Config {
+        flavor: Flavor::Myst,
+        extensions: Extensions::for_flavor(Flavor::Myst),
+        formatter_extensions: FormatterExtensions::for_flavor(Flavor::Myst),
+        ..Config::default()
+    };
+    let input = "> ~~~{note}\n> ```text\n>\tpayload\n> ~~~\n";
+    let output = format(input, Some(config.clone()), None);
+    assert_eq!(output, "> ~~~{note}\n> ```text\n>   payload\n> ~~~\n");
+    assert_eq!(format(&output, Some(config), None), output);
 }
 
 fn assert_commonmark_html_preserved(input: &str, flavor: Flavor) {
@@ -409,6 +505,7 @@ golden_test_cases!(
     vitepress_container_boundaries,
     vitepress_alerts,
     vitepress_quoted_fences,
+    vitepress_alternating_unclosed_fence,
     vitepress_container_regressions,
     vitepress_heading_regressions,
     vitepress_snippets,
@@ -1229,8 +1326,10 @@ golden_test_cases!(
     pandoc_empty_footnote_marker_trivia,
     pandoc_footnote_lazy_tex_environment,
     commonmark_quoted_list_fence_payload_tab,
+    commonmark_alternating_fence_tab,
     commonmark_quoted_list_fence_straddling_tab,
     commonmark_unclosed_fence_before_quoted_sibling,
+    pandoc_quoted_definition_fence_tab,
     pandoc_footnote_lazy_pre_payload,
     pandoc_quoted_list_indented_setext_is_prose,
     pandoc_quote_tabbed_setext_is_prose,

@@ -510,66 +510,14 @@ fn code_block_language(node: &SyntaxNode) -> String {
     String::new()
 }
 
-/// Number of space characters that precede the opening fence on the same line.
-/// Used to drive CommonMark's "strip equivalent leading whitespace" rule.
-fn fenced_opener_indent(node: &SyntaxNode) -> usize {
-    let mut indent = 0usize;
-    for el in node.children_with_tokens() {
-        match el {
-            NodeOrToken::Token(t) if t.kind() == SyntaxKind::WHITESPACE => {
-                indent += t.text().chars().filter(|c| *c == ' ').count();
-            }
-            NodeOrToken::Node(n) if n.kind() == SyntaxKind::CODE_FENCE_OPEN => {
-                return indent;
-            }
-            _ => {
-                indent = 0;
-            }
-        }
-    }
-    0
-}
-
 fn code_block_content(node: &SyntaxNode) -> String {
-    let is_fenced = node
-        .children()
-        .any(|c| c.kind() == SyntaxKind::CODE_FENCE_OPEN);
-    let bq_depth = blockquote_depth(node);
-    let li_indent = enclosing_list_item_content_column(node);
-    let mut content = String::new();
-    if is_fenced {
-        let opener_indent = fenced_opener_indent(node);
-        for child in node.children() {
-            if child.kind() == SyntaxKind::CODE_CONTENT {
-                let raw = child.text().to_string();
-                let raw = if bq_depth > 0 {
-                    strip_blockquote_prefix_per_line(&raw, bq_depth)
-                } else {
-                    raw
-                };
-                let raw = if li_indent > 0 {
-                    strip_leading_spaces_per_line(&raw, li_indent)
-                } else {
-                    raw
-                };
-                if opener_indent == 0 {
-                    content.push_str(&raw);
-                } else {
-                    for line in raw.split_inclusive('\n') {
-                        let mut stripped = 0usize;
-                        let bytes = line.as_bytes();
-                        while stripped < opener_indent
-                            && stripped < bytes.len()
-                            && bytes[stripped] == b' '
-                        {
-                            stripped += 1;
-                        }
-                        content.push_str(&line[stripped..]);
-                    }
-                }
-            }
-        }
+    let block = panache_parser::syntax::CodeBlock::cast(node.clone()).expect("code block");
+    let mut content = if let Some(content) = block.fenced_content() {
+        content
     } else {
+        let bq_depth = blockquote_depth(node);
+        let li_indent = enclosing_list_item_content_column(node);
+        let mut content = String::new();
         // Indented code under a quote starts after that quote's prefix. An
         // enclosing list outside the quote has already supplied its indent.
         let li_indent = if node
@@ -618,7 +566,8 @@ fn code_block_content(node: &SyntaxNode) -> String {
                 }
             }
         }
-    }
+        content
+    };
     if !content.is_empty() && !content.ends_with('\n') {
         content.push('\n');
     }

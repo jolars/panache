@@ -227,7 +227,8 @@ DOCUMENT@0..306
         CODE_CONTENT@291..302
           LINE_PREFIX@291..292 ">"
           LINE_PREFIX@292..293 " "
-          TEXT@293..301 "  sample"
+          CODE_FENCE_INDENT@293..295 "  "
+          TEXT@295..301 "sample"
           NEWLINE@301..302 "\n"
     VITEPRESS_CONTAINER_CLOSE@302..306
       VITEPRESS_CONTAINER_FENCE@302..305 ":::"

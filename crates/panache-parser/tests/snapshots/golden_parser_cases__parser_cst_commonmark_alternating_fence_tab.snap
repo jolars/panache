@@ -1,0 +1,55 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..61
+  BLOCK_QUOTE@0..61
+    BLOCK_QUOTE_MARKER@0..1 ">"
+    WHITESPACE@1..2 " "
+    LIST@2..61
+      LIST_ITEM@2..47
+        LIST_MARKER@2..3 "-"
+        WHITESPACE@3..4 " "
+        BLOCK_QUOTE@4..47
+          BLOCK_QUOTE_MARKER@4..5 ">"
+          WHITESPACE@5..6 " "
+          LIST@6..47
+            LIST_ITEM@6..47
+              LIST_MARKER@6..8 "1."
+              WHITESPACE@8..9 " "
+              CODE_BLOCK@9..47
+                CODE_FENCE_OPEN@9..17
+                  CODE_FENCE_MARKER@9..12 "```"
+                  CODE_INFO@12..16
+                    CODE_LANGUAGE@12..16 "text"
+                  NEWLINE@16..17 "\n"
+                CODE_CONTENT@17..34
+                  LINE_PREFIX@17..18 ">"
+                  LINE_PREFIX@18..19 " "
+                  LINE_PREFIX@19..21 "  "
+                  LINE_PREFIX@21..22 ">"
+                  LINE_PREFIX@22..23 " "
+                  LINE_PREFIX@23..25 "  "
+                  CODE_TAB_THREE_COLUMNS@25..26 "\t"
+                  TEXT@26..33 "payload"
+                  NEWLINE@33..34 "\n"
+                LINE_PREFIX@34..35 ">"
+                LINE_PREFIX@35..36 " "
+                LINE_PREFIX@36..38 "  "
+                LINE_PREFIX@38..39 ">"
+                LINE_PREFIX@39..40 " "
+                LINE_PREFIX@40..43 "   "
+                CODE_FENCE_CLOSE@43..47
+                  CODE_FENCE_MARKER@43..46 "```"
+                  NEWLINE@46..47 "\n"
+      BLOCK_QUOTE_MARKER@47..48 ">"
+      BLANK_LINE@48..49
+        BLANK_LINE@48..49 "\n"
+      BLOCK_QUOTE_MARKER@49..50 ">"
+      WHITESPACE@50..51 " "
+      LIST_ITEM@51..61
+        LIST_MARKER@51..52 "-"
+        WHITESPACE@52..53 " "
+        PLAIN@53..61
+          TEXT@53..60 "sibling"
+          NEWLINE@60..61 "\n"

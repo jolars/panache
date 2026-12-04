@@ -19,7 +19,8 @@ DOCUMENT@0..25
       CODE_FENCE_MARKER@9..12 "```"
       NEWLINE@12..13 "\n"
     CODE_CONTENT@13..18
-      TEXT@13..17 "   c"
+      CODE_FENCE_INDENT@13..16 "   "
+      TEXT@16..17 "c"
       NEWLINE@17..18 "\n"
     CODE_FENCE_CLOSE@18..25
       WHITESPACE@18..21 "   "
