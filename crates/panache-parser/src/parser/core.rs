@@ -1152,8 +1152,7 @@ fn parse_at(
                         &window,
                         &fence,
                         None,
-                        body.end,
-                        body.closed(),
+                        &body,
                         options.dialect,
                     );
                 } else {

@@ -24,6 +24,8 @@
 //! callers emit preserved content; every other mode routes content through
 //! [`format_math`].
 
+use std::borrow::Cow;
+
 use crate::config::{MathDelimiterStyle, MathMode};
 use crate::formatter::Formatter;
 use crate::syntax::{
@@ -112,6 +114,33 @@ impl Formatter {
         self.output.push_str(close);
     }
 
+    pub(super) fn format_indented_display_math(&mut self, node: &SyntaxNode, indent: usize) {
+        if self.directive_tracker.is_formatting_ignored() {
+            self.format_node_sync(node, 0);
+            return;
+        }
+
+        let rendered = self.render_to_buffer(node, 0, indent);
+        let body = if let Some(body) = rendered.strip_prefix('\n') {
+            if !self.output.ends_with("\n\n") {
+                self.output.push('\n');
+            }
+            body
+        } else {
+            &rendered
+        };
+        let prefix = " ".repeat(indent);
+        if DisplayMath::cast(node.clone()).is_some_and(|math| math.closing_marker().is_none()) {
+            for line in body.split_inclusive('\n') {
+                // An indented blank remains part of an unfinished fence.
+                self.output.push_str(&prefix);
+                self.output.push_str(line);
+            }
+        } else {
+            self.append_indented_literal(body, &prefix, indent);
+        }
+    }
+
     pub(super) fn format_display_math(&mut self, node: &SyntaxNode) {
         let Some(display_math) = DisplayMath::cast(node.clone()) else {
             self.output.push_str(&node.text().to_string());
@@ -164,11 +193,13 @@ impl Formatter {
             return;
         }
 
-        self.output.push('\n');
-        self.output.push_str(open);
-        self.output.push('\n');
         let opts = MathFormatOptions::from_config(&self.config, MathContext::Display);
-        match format_math(&content, &opts) {
+        let formatted = format_math(&content, &opts);
+        let (open, close) = safe_math_fence(open, close, formatted.as_deref().unwrap_or(&content));
+        self.output.push('\n');
+        self.output.push_str(&open);
+        self.output.push('\n');
+        match formatted {
             Some(body) => {
                 push_body_with_trailing_newline(&mut self.output, &body);
             }
@@ -185,10 +216,36 @@ impl Formatter {
             }
         }
         if !close.is_empty() {
-            self.output.push_str(close);
+            self.output.push_str(&close);
             self.output.push('\n');
         }
     }
+}
+
+fn safe_math_fence<'a>(open: &'a str, close: &'a str, body: &str) -> (Cow<'a, str>, Cow<'a, str>) {
+    let Some(marker @ ('`' | '~')) = open.chars().next() else {
+        return (open.into(), close.into());
+    };
+    // Reindenting a container can make a literal delimiter line eligible to
+    // close the fence. Lengthen the markers to keep that line in the payload.
+    let needed = body
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim_end();
+            let run = line.trim_start_matches([' ', '\t']);
+            (line.len() - run.len() < 4 && !run.is_empty() && run.chars().all(|ch| ch == marker))
+                .then_some(run.len() + 1)
+        })
+        .max()
+        .unwrap_or(0);
+    let extend = |delimiter: &'a str| -> Cow<'a, str> {
+        let length = delimiter.chars().take_while(|&ch| ch == marker).count();
+        if length == 0 || length >= needed {
+            return delimiter.into();
+        }
+        format!("{}{delimiter}", marker.to_string().repeat(needed - length)).into()
+    };
+    (extend(open), extend(close))
 }
 
 /// Renderers may retain an authored final newline for TeX parity, while the

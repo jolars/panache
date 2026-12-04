@@ -3,12 +3,12 @@
 use super::{
     ContainerPrefix, DirectiveCloser, FenceBody, FenceInfo, Frame, ParserOptions, StripOp,
     StrippedLines, body_column, container_ops, container_ops_with_lists, count_blockquote_markers,
-    fence_closer_tail, footnote_marker, is_blank_line, is_closing_fence, is_div_closing_fence,
-    is_gfm_math_fence, leading_indent, marker, opaque_block_columns, plan_fence_body, quote_tail,
-    scan_fence_body, try_parse_definition_marker, vitepress,
+    footnote_marker, is_blank_line, is_closing_fence, is_div_closing_fence, is_gfm_math_fence,
+    leading_indent, marker, opaque_block_columns, plan_fence_body, quote_tail,
+    try_parse_definition_marker, vitepress,
 };
 use crate::options::Dialect;
-use crate::parser::blocks::code_blocks::ContainerExitScan;
+use crate::parser::blocks::code_blocks::{ContainerExitScan, scan_fence_body};
 use crate::parser::blocks::container_prefix::project_fence_prefix;
 
 fn pandoc_scalar_fence_continues(
@@ -36,25 +36,6 @@ fn pandoc_scalar_fence_continues(
     } else {
         true
     }
-}
-
-fn pandoc_lazy_quote_fence_close(
-    following: &[&str],
-    prefix: &ContainerPrefix,
-    fence: &FenceInfo,
-    needs_marked_closer: bool,
-) -> Option<usize> {
-    let (quote, outer_ops) = prefix.ops().split_last()?;
-    debug_assert_eq!(*quote, StripOp::BlockQuoteMarker);
-    let close = following
-        .iter()
-        .take_while(|raw| {
-            !is_blank_line(raw) && ContainerPrefix::strip_required_ops(raw, outer_ops).is_some()
-        })
-        .position(|raw| is_closing_fence(prefix.strip(raw), fence))?;
-    (!needs_marked_closer
-        || ContainerPrefix::strip_required_ops(following[close], prefix.ops()).is_some())
-    .then_some(close)
 }
 
 /// An indented backtick opener on a lazy line belongs to at least the first
@@ -157,25 +138,20 @@ pub(super) fn plan_pandoc_lazy_quote_fence(
         return Some((body, depth, prefix));
     }
 
-    let plan_at = |depth, marked| {
+    let plan_at = |depth, marked: bool| {
         let prefix = prefix_at(depth);
-        let body = if math_fence {
-            let close = pandoc_lazy_quote_fence_close(following, &prefix, fence, marked)?;
-            FenceBody::from_scan(opener + 2 + close, true)
-        } else {
-            let required = prefix.ops().len();
-            plan_fence_body(
-                &StrippedLines::new(lines, opener, &prefix),
-                fence,
-                Dialect::Pandoc,
-                None,
-                |raw, projected, closes| {
-                    !is_blank_line(raw)
-                        && projected.matched_ops + 1 >= required
-                        && (!closes || !marked || projected.matched_ops == required)
-                },
-            )?
-        };
+        let required = prefix.ops().len();
+        let body = plan_fence_body(
+            &StrippedLines::new(lines, opener, &prefix),
+            fence,
+            Dialect::Pandoc,
+            None,
+            |raw, projected, closes| {
+                !is_blank_line(raw)
+                    && projected.matched_ops + 1 >= required
+                    && (!closes || !marked || projected.matched_ops == required)
+            },
+        )?;
         Some((body, depth, prefix))
     };
     let depth = frames.len();
@@ -301,12 +277,13 @@ impl PandocFenceOwner {
             prefix.lazy_blockquote_gobble = true;
             FenceContinuation::Scalar(owner)
         } else {
+            prefix.allow_unmarked_math_closer = math;
             FenceContinuation::Mixed
         };
         Self {
             prefix,
             continuation,
-            boundary,
+            boundary: boundary.filter(|_| !math),
             math,
         }
     }
@@ -320,9 +297,6 @@ impl PandocFenceOwner {
         probe: ParentProbe,
         lazy_body: Option<&LazyBodyBoundary>,
     ) -> Option<FenceBody> {
-        if self.math && self.continuation != FenceContinuation::Root {
-            return self.plan_math(lines, pos, fence, options, probe, lazy_body);
-        }
         let ops = self.prefix.ops();
         let mut blank_seen = false;
         let mut exit = ContainerExitScan::new(match self.continuation {
@@ -344,12 +318,23 @@ impl PandocFenceOwner {
                     FenceContinuation::Body { note, definition } => {
                         let reached = projected.matched_ops == ops.len();
                         let partial = projected.matched_ops + 1 == ops.len();
-                        let continues = if let Some(boundary) = lazy_body {
+                        let outer = if let Some(boundary) = lazy_body {
                             let Some(outer) =
                                 boundary.tail(raw, &ops[..ops.len() - 1], note, options)
                             else {
                                 return false;
                             };
+                            Some(outer)
+                        } else {
+                            None
+                        };
+                        let continues = if self.math {
+                            reached
+                                || !blank_seen
+                                    && outer.is_none_or(|outer| {
+                                        !definition || lazy_definition_line(outer, closes, options)
+                                    })
+                        } else if let Some(outer) = outer {
                             reached
                                 || partial
                                     && (note
@@ -367,7 +352,10 @@ impl PandocFenceOwner {
                         continues
                     }
                     FenceContinuation::Scalar(owner) => {
-                        pandoc_scalar_fence_continues(raw, owner, &mut exit, options, false)
+                        pandoc_scalar_fence_continues(raw, owner, &mut exit, options, self.math)
+                    }
+                    FenceContinuation::Mixed if self.math => {
+                        projected.matched_ops == ops.len() || !is_blank_line(raw)
                     }
                     FenceContinuation::Mixed => {
                         let continues = projected.matched_ops == ops.len()
@@ -401,83 +389,6 @@ impl PandocFenceOwner {
             ParentProbe::Ordinary,
             Some(boundary),
         )
-    }
-
-    // Fenced math retains its dialect-specific closer and emission rules.
-    fn plan_math(
-        &self,
-        lines: &[&str],
-        pos: usize,
-        fence: &FenceInfo,
-        options: &ParserOptions,
-        probe: ParentProbe,
-        lazy_body: Option<&LazyBodyBoundary>,
-    ) -> Option<FenceBody> {
-        let ops = self.prefix.ops();
-        let mut blank_seen = false;
-        let mut scalar = match self.continuation {
-            FenceContinuation::Scalar((quotes, column, quotes_first)) => Some((
-                ContainerPrefix::from_scalars(
-                    quotes,
-                    column,
-                    quotes_first,
-                    0,
-                    false,
-                    options.dialect,
-                ),
-                ContainerExitScan::new(column),
-            )),
-            _ => None,
-        };
-        let (end, closed) = scan_fence_body(lines, pos + 1, fence, |_, raw| {
-            if probe == ParentProbe::Marked {
-                ContainerPrefix::strip_required_ops(raw, ops)?;
-            }
-            let tail = match self.continuation {
-                FenceContinuation::Root => unreachable!(),
-                FenceContinuation::Body { note, definition } => {
-                    let outer = if let Some(boundary) = lazy_body {
-                        Some(boundary.tail(raw, &ops[..ops.len() - 1], note, options)?)
-                    } else {
-                        None
-                    };
-                    let required = ContainerPrefix::strip_required_ops(raw, ops);
-                    let tail = required.or_else(|| {
-                        (!blank_seen).then(|| {
-                            outer
-                                .filter(|_| note)
-                                .unwrap_or_else(|| self.prefix.strip(raw))
-                        })
-                    })?;
-                    if definition
-                        && required.is_none()
-                        && outer.is_some_and(|outer| {
-                            let closes = is_closing_fence(
-                                fence_closer_tail(raw, tail, options.dialect),
-                                fence,
-                            );
-                            !lazy_definition_line(outer, closes, options)
-                        })
-                    {
-                        return None;
-                    }
-                    blank_seen = is_blank_line(tail);
-                    tail
-                }
-                FenceContinuation::Scalar(owner) => {
-                    let (prefix, exit) = scalar.as_mut().unwrap();
-                    pandoc_scalar_fence_continues(raw, owner, exit, options, true)
-                        .then(|| prefix.strip(raw))?
-                }
-                FenceContinuation::Mixed => {
-                    ContainerPrefix::strip_required_ops(raw, ops).or_else(|| {
-                        (!is_blank_line(raw)).then(|| raw.trim_start_matches([' ', '\t']))
-                    })?
-                }
-            };
-            Some(fence_closer_tail(raw, tail, options.dialect))
-        });
-        closed.then(|| FenceBody::from_scan(end, true))
     }
 }
 

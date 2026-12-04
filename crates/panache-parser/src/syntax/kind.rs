@@ -111,7 +111,10 @@ pub enum SyntaxKind {
     MATH_COMMENT,        // % to end of line (TeX comment)
     MATH_WORD,           // Badness-equivalent run of ordinary math characters
     MATH_SPACE,          // run of spaces/tabs
-    MATH_NEWLINE,        // newline within math content
+    MATH_TAB_ONE_COLUMN, // One source tab with one payload column remaining
+    MATH_TAB_TWO_COLUMNS,
+    MATH_TAB_THREE_COLUMNS,
+    MATH_NEWLINE, // newline within math content
     MATH_EQUATION_LABEL,
 
     INLINE_FOOTNOTE_START, // ^[
@@ -359,6 +362,13 @@ pub enum SyntaxKind {
 }
 
 impl SyntaxKind {
+    pub(crate) fn is_math_tab(self) -> bool {
+        matches!(
+            self,
+            Self::MATH_TAB_ONE_COLUMN | Self::MATH_TAB_TWO_COLUMNS | Self::MATH_TAB_THREE_COLUMNS
+        )
+    }
+
     /// Host trivia that YAML consumers skip when decoding a multiline value.
     pub fn is_yaml_line_prefix(self) -> bool {
         matches!(

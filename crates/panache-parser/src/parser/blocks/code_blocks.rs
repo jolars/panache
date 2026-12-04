@@ -9,9 +9,8 @@ use rowan::{GreenNodeBuilder, TextRange};
 
 use super::blockquotes::{count_blockquote_markers, strip_n_blockquote_markers};
 use super::container_prefix::{
-    ContainerPrefixLine, ContainerPrefixState, ContentPrefix, StrippedLines,
-    advance_emitted_marker_columns, emit_container_prefix_tokens, emit_grafted_prefix,
-    emit_grafted_token, project_fence_prefix,
+    ContainerPrefixState, ContentPrefix, StrippedLines, advance_emitted_marker_columns,
+    emit_container_prefix_tokens, emit_grafted_prefix, emit_grafted_token, project_fence_prefix,
 };
 use super::myst_directives::DirectiveCloser;
 use crate::options::{Dialect, Flavor, ParserOptions};
@@ -708,34 +707,12 @@ pub(crate) fn commonmark_quote_fence_padding<'a>(
     tail
 }
 
-fn commonmark_fence_closer_tail<'a>(raw: &str, tail: &'a str) -> &'a str {
-    let indent = tail.len() - tail.trim_start_matches([' ', '\t']).len();
-    if tail[..indent].contains('\t')
-        && super::vitepress_containers::frame_indent(tail, &raw[..raw.len() - tail.len()]).0 < 4
-    {
-        &tail[indent..]
-    } else {
-        tail
-    }
-}
-
 pub(crate) fn pandoc_quote_tab_padding<'a>(raw: &str, tail: &'a str) -> Option<&'a str> {
     let prefix = &raw[..raw.len() - tail.len()];
     (tail.starts_with('\t')
         && prefix.ends_with('>')
         && super::vitepress_containers::frame_indent(tail, prefix).0 < 4)
         .then(|| &tail[1..])
-}
-
-pub(crate) fn fence_closer_tail<'a>(
-    raw: &str,
-    tail: &'a str,
-    dialect: crate::options::Dialect,
-) -> &'a str {
-    match dialect {
-        crate::options::Dialect::CommonMark => commonmark_fence_closer_tail(raw, tail),
-        crate::options::Dialect::Pandoc => pandoc_quote_tab_padding(raw, tail).unwrap_or(tail),
-    }
 }
 
 /// Check if a line is a valid closing fence for the given fence info.
@@ -1176,15 +1153,27 @@ impl FenceBody {
     }
 }
 
-/// Plan an ordinary fence in its owning frame. The continuation policy can
+/// Plan a fence in its owning frame. The continuation policy can
 /// accept a line with a partial prefix, for example a lazy Pandoc quote.
 pub(crate) fn plan_fence_body(
     window: &StrippedLines<'_, '_>,
     fence: &FenceInfo,
     dialect: Dialect,
     boundary: Option<&DirectiveCloser>,
-    mut continues: impl FnMut(&str, &ContentPrefix, bool) -> bool,
+    continues: impl FnMut(&str, &ContentPrefix, bool) -> bool,
 ) -> Option<FenceBody> {
+    let body = plan_fence_run(window, fence, dialect, boundary, continues);
+    (body.closed() || dialect == Dialect::CommonMark).then_some(body)
+}
+
+/// Resolve the continuation prefixes and closer in the same scan.
+pub(crate) fn plan_fence_run(
+    window: &StrippedLines<'_, '_>,
+    fence: &FenceInfo,
+    dialect: Dialect,
+    boundary: Option<&DirectiveCloser>,
+    mut continues: impl FnMut(&str, &ContentPrefix, bool) -> bool,
+) -> FenceBody {
     let mut body = FenceBody::from_scan(window.raw().len(), false);
     let start = window.pos() + 1;
     for (line, raw) in window.raw()[start..].iter().enumerate() {
@@ -1197,7 +1186,10 @@ pub(crate) fn plan_fence_body(
         let prefix = project_fence_prefix(window.prefix(), raw, dialect);
         let tail = prefix.tail(raw);
         let (indent, bytes) = prefix.tail_indent(tail);
-        let closes = indent < 4 && is_closing_fence(&tail[bytes..], fence);
+        let closes = indent < 4 && is_closing_fence(&tail[bytes..], fence)
+            || window.prefix().allow_unmarked_math_closer
+                && prefix.matched_ops < window.prefix().ops().len()
+                && is_closing_fence(raw.trim_start_matches([' ', '\t']), fence);
         if !continues(raw, &prefix, closes) {
             body.end = pos;
             break;
@@ -1209,7 +1201,7 @@ pub(crate) fn plan_fence_body(
             break;
         }
     }
-    (body.closed() || dialect == Dialect::CommonMark).then_some(body)
+    body
 }
 
 pub(crate) fn emit_planned_fenced_code_block(
@@ -1309,36 +1301,44 @@ pub(crate) fn emit_planned_fenced_code_block(
         prefix.emit(builder, raw);
         let tail = prefix.tail(raw);
         let closing_stripped = emit_fence_quote_padding(builder, raw, tail, tab_quote_dialect);
-        let (closing_without_newline, newline_str) = strip_newline(closing_stripped);
-        let closing_trimmed_start = closing_without_newline.trim_start_matches([' ', '\t']);
-        let leading_ws_len = closing_without_newline.len() - closing_trimmed_start.len();
-        let closing_count = closing_trimmed_start
-            .chars()
-            .take_while(|&c| c == fence.fence_char)
-            .count();
-        let trailing_after_marker = &closing_trimmed_start[closing_count..];
-
         builder.start_node(SyntaxKind::CODE_FENCE_CLOSE.into());
-        if leading_ws_len > 0 {
-            builder.token(
-                SyntaxKind::WHITESPACE.into(),
-                &closing_without_newline[..leading_ws_len],
-            );
-        }
-        builder.token(
-            SyntaxKind::CODE_FENCE_MARKER.into(),
-            &closing_trimmed_start[..closing_count],
+        emit_fence_closer(
+            builder,
+            closing_stripped,
+            fence.fence_char,
+            SyntaxKind::CODE_FENCE_MARKER,
         );
-        if !trailing_after_marker.is_empty() {
-            builder.token(SyntaxKind::WHITESPACE.into(), trailing_after_marker);
-        }
-        if !newline_str.is_empty() {
-            builder.token(SyntaxKind::NEWLINE.into(), newline_str);
-        }
         builder.finish_node(); // CodeFenceClose
     }
 
     builder.finish_node(); // CodeBlock
+}
+
+fn emit_fence_closer(
+    builder: &mut GreenNodeBuilder<'static>,
+    tail: &str,
+    fence_char: char,
+    marker_kind: SyntaxKind,
+) {
+    let (line, newline) = strip_newline(tail);
+    let marker_start = line.trim_start_matches([' ', '\t']);
+    let indent = &line[..line.len() - marker_start.len()];
+    let marker_len = marker_start
+        .chars()
+        .take_while(|&c| c == fence_char)
+        .count();
+    let (marker, trailing) = marker_start.split_at(marker_len);
+
+    if !indent.is_empty() {
+        builder.token(SyntaxKind::WHITESPACE.into(), indent);
+    }
+    builder.token(marker_kind.into(), marker);
+    if !trailing.is_empty() {
+        builder.token(SyntaxKind::WHITESPACE.into(), trailing);
+    }
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
+    }
 }
 
 fn emit_fence_quote_padding<'a>(
@@ -1442,9 +1442,8 @@ pub(crate) fn emit_planned_fenced_math_block(
     window: &StrippedLines<'_, '_>,
     fence: &FenceInfo,
     first_line_override: Option<&str>,
-    end: usize,
-    found_closing: bool,
-    dialect: crate::options::Dialect,
+    body: &FenceBody,
+    dialect: Dialect,
 ) {
     builder.start_node(SyntaxKind::DISPLAY_MATH.into());
 
@@ -1471,35 +1470,28 @@ pub(crate) fn emit_planned_fenced_math_block(
     }
 
     let tab_quote_dialect = (window.prefix().bq_depth() > 0).then_some(dialect);
-    let body = window.pos() + 1..end - usize::from(found_closing);
+    let lines = window.raw();
+    let content_lines = &lines[window.pos() + 1..lines.len() - usize::from(body.closed())];
     if window.prefix().ops().is_empty() {
-        if !body.is_empty() {
-            let tex = parse_math_content(&window.raw()[body].concat(), MathParseOptions::default());
+        if !content_lines.is_empty() {
+            let tex = parse_math_content(&content_lines.concat(), MathParseOptions::default());
             copy_green_node(builder, &tex);
         }
     } else {
         // Parse the TeX as one span so groups and environments can cross
         // container lines. Restore the Markdown prefixes as host trivia.
         let mut content = String::new();
-        let mut prefixes = Vec::with_capacity(body.len());
-        for pos in body {
-            let raw = window.raw()[pos];
+        let mut prefixes = Vec::with_capacity(content_lines.len());
+        for (index, raw) in content_lines.iter().enumerate() {
+            let prefix = body.prefix_at(index);
+            let tail = prefix.tail(raw);
             let tail = match tab_quote_dialect {
-                Some(crate::options::Dialect::CommonMark) => commonmark_quote_fence_padding(
-                    raw,
-                    window.peek_commonmark_fence_prefix(pos),
-                    false,
-                ),
-                Some(crate::options::Dialect::Pandoc) => {
-                    let tail = window.peek_prefix_at(pos);
-                    pandoc_quote_tab_padding(raw, tail).unwrap_or(tail)
-                }
-                None => window.peek_prefix_at(pos),
+                Some(Dialect::CommonMark) => commonmark_quote_fence_padding(raw, tail, false),
+                Some(Dialect::Pandoc) => pandoc_quote_tab_padding(raw, tail).unwrap_or(tail),
+                None => tail,
             };
-            let mut prefix = ContainerPrefixLine::default();
-            prefix.push_indent(&raw[..raw.len() - tail.len()]);
             content.push_str(tail);
-            prefixes.push(prefix);
+            prefixes.push(prefix.math_prefix(raw, tail));
         }
         let mut prefix_state = ContainerPrefixState::new(prefixes);
         if !content.is_empty() {
@@ -1512,39 +1504,18 @@ pub(crate) fn emit_planned_fenced_math_block(
         }
     }
 
-    if found_closing {
-        let tail = if tab_quote_dialect == Some(Dialect::CommonMark) {
-            window.emit_commonmark_fence_prefix(builder, end - 1)
-        } else {
-            window.emit_prefix_at(builder, end - 1)
-        };
+    if body.closed() {
+        let raw = lines[lines.len() - 1];
+        let prefix = body.prefix_at(content_lines.len());
+        prefix.emit(builder, raw);
         let closing_stripped =
-            emit_fence_quote_padding(builder, window.raw()[end - 1], tail, tab_quote_dialect);
-        let (closing_without_newline, newline_str) = strip_newline(closing_stripped);
-        let closing_trimmed_start = strip_leading_spaces(closing_without_newline);
-        let leading_ws_len = closing_without_newline.len() - closing_trimmed_start.len();
-        let closing_count = closing_trimmed_start
-            .chars()
-            .take_while(|&c| c == fence.fence_char)
-            .count();
-        let trailing_after_marker = &closing_trimmed_start[closing_count..];
-
-        if leading_ws_len > 0 {
-            builder.token(
-                SyntaxKind::WHITESPACE.into(),
-                &closing_without_newline[..leading_ws_len],
-            );
-        }
-        builder.token(
-            SyntaxKind::DISPLAY_MATH_MARKER.into(),
-            &closing_trimmed_start[..closing_count],
+            emit_fence_quote_padding(builder, raw, prefix.tail(raw), tab_quote_dialect);
+        emit_fence_closer(
+            builder,
+            closing_stripped,
+            fence.fence_char,
+            SyntaxKind::DISPLAY_MATH_MARKER,
         );
-        if !trailing_after_marker.is_empty() {
-            builder.token(SyntaxKind::WHITESPACE.into(), trailing_after_marker);
-        }
-        if !newline_str.is_empty() {
-            builder.token(SyntaxKind::NEWLINE.into(), newline_str);
-        }
     }
 
     builder.finish_node(); // DisplayMath

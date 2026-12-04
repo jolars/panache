@@ -297,9 +297,8 @@ lossless CST.
   definition-body lookahead. Both run their own closer scans before dispatch
   plans the fence.
 
-- [ ] Share closer and prefix planning for fenced math. Body containers,
-  alternating lists and quotes, and simple list and quote stacks still have
-  separate scan paths.
+- [x] Share closer and prefix planning for fenced math across body containers,
+  alternating lists and quotes, and simple list and quote stacks.
 
 ### Issues
 

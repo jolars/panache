@@ -1035,6 +1035,9 @@ impl Formatter {
 
             SyntaxKind::INLINE_MATH_MARKER => self.format_inline_math_marker(node),
 
+            SyntaxKind::DISPLAY_MATH if indent > 0 => {
+                self.format_indented_display_math(node, indent)
+            }
             SyntaxKind::DISPLAY_MATH => self.format_display_math(node),
 
             SyntaxKind::CODE_BLOCK => self.format_block_code(node, indent),

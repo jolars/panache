@@ -38,6 +38,7 @@ use crate::syntax::SyntaxKind;
 use super::super::utils::container_stack::{
     byte_index_at_column, leading_indent, leading_indent_from, match_indent,
 };
+use super::super::utils::helpers::is_blank_line;
 use super::super::utils::marker_utils::try_parse_blockquote_marker;
 use super::blockquotes::{strip_blockquote_markers_counted, strip_n_blockquote_markers};
 use super::lists::ListMarkerDetect;
@@ -224,6 +225,8 @@ pub(crate) struct ContainerPrefix {
     /// reads its body straight out of `lines[..]` through this prefix, so
     /// without the gobble here only its first line is de-indented.
     pub lazy_blockquote_gobble: bool,
+    /// An unmarked closer can end a Pandoc math fence in alternating containers.
+    pub allow_unmarked_math_closer: bool,
     /// Resolve tabs before an explicit quote marker at their physical columns.
     pub allow_tabbed_quote_indent: bool,
     /// Pandoc strips footnote indentation from a fenced code line only
@@ -367,6 +370,7 @@ impl ContainerPrefix {
             ops,
             list_marker_consumed_on_line_0: false,
             lazy_blockquote_gobble: false,
+            allow_unmarked_math_closer: false,
             allow_tabbed_quote_indent: false,
             preserve_lazy_note_indent: false,
             div_closer_indent: None,
@@ -423,6 +427,7 @@ impl ContainerPrefix {
             ops,
             list_marker_consumed_on_line_0,
             lazy_blockquote_gobble: dialect == Dialect::Pandoc,
+            allow_unmarked_math_closer: false,
             allow_tabbed_quote_indent: false,
             preserve_lazy_note_indent: false,
             div_closer_indent: None,
@@ -548,6 +553,7 @@ impl ContainerPrefix {
             ops: SmallVec::from_slice(ops_slice),
             list_marker_consumed_on_line_0,
             lazy_blockquote_gobble: false,
+            allow_unmarked_math_closer: false,
             allow_tabbed_quote_indent: false,
             preserve_lazy_note_indent: false,
             div_closer_indent: None,
@@ -798,6 +804,7 @@ impl ContainerPrefix {
             ops,
             list_marker_consumed_on_line_0: self.list_marker_consumed_on_line_0,
             lazy_blockquote_gobble: self.lazy_blockquote_gobble,
+            allow_unmarked_math_closer: self.allow_unmarked_math_closer,
             allow_tabbed_quote_indent: self.allow_tabbed_quote_indent,
             preserve_lazy_note_indent: self.preserve_lazy_note_indent,
             div_closer_indent: self.div_closer_indent,
@@ -1510,7 +1517,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
     /// the same faithful walk of [`ContainerPrefix::ops`], one with a
     /// builder and one without.
     pub fn peek_prefix_at(&self, i: usize) -> &'a str {
-        walk_content_line_prefix(self.prefix, self.raw[i], None, false)
+        walk_content_line_prefix(self.prefix, self.raw[i], None)
     }
 
     /// Emit the continuation-line container prefix for the line at
@@ -1522,19 +1529,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
     /// their invariant by construction. Use for continuation lines only;
     /// for the dispatch line use [`Self::dispatch_tail`].
     pub fn emit_prefix_at(&self, builder: &mut GreenNodeBuilder<'static>, i: usize) -> &'a str {
-        walk_content_line_prefix(self.prefix, self.raw[i], Some(builder), false)
-    }
-
-    pub fn peek_commonmark_fence_prefix(&self, i: usize) -> &'a str {
-        walk_content_line_prefix(self.prefix, self.raw[i], None, true)
-    }
-
-    pub fn emit_commonmark_fence_prefix(
-        &self,
-        builder: &mut GreenNodeBuilder<'static>,
-        i: usize,
-    ) -> &'a str {
-        walk_content_line_prefix(self.prefix, self.raw[i], Some(builder), true)
+        walk_content_line_prefix(self.prefix, self.raw[i], Some(builder))
     }
 
     /// Dispatch-line tail for emission — emits no prefix tokens (the core
@@ -1681,6 +1676,29 @@ impl ContentPrefix {
         &raw[self.bytes..]
     }
 
+    pub(crate) fn math_prefix(&self, raw: &str, tail: &str) -> ContainerPrefixLine {
+        let mut prefix = ContainerPrefixLine::default();
+        let host_bytes = raw.len() - tail.len();
+        match self.source_column.saturating_sub(self.column) {
+            0 => prefix.push_indent(&raw[..host_bytes]),
+            columns => {
+                let kind = match columns {
+                    1 => SyntaxKind::MATH_TAB_ONE_COLUMN,
+                    2 => SyntaxKind::MATH_TAB_TWO_COLUMNS,
+                    3 => SyntaxKind::MATH_TAB_THREE_COLUMNS,
+                    _ => unreachable!("only a partial tab belongs to the math payload"),
+                };
+                prefix.push_indent(&raw[..self.bytes - 1]);
+                prefix.push(
+                    PrefixPieceKind::Token(kind),
+                    &raw[self.bytes - 1..self.bytes],
+                );
+                prefix.push_indent(&raw[self.bytes..host_bytes]);
+            }
+        }
+        prefix
+    }
+
     /// Indentation beyond the logical prefix, including any unspent tab
     /// columns, and the number of literal whitespace bytes in the tail.
     pub(crate) fn tail_indent(&self, tail: &str) -> (usize, usize) {
@@ -1781,13 +1799,16 @@ impl ContentPrefix {
         let (prefix_end, indent, tab, tail) = self.code_indent(raw, fence_indent);
         let mut prefix = ContainerPrefixLine::default();
         prefix.push_indent(&raw[..prefix_end]);
-        prefix.push(PrefixPieceKind::Code(SyntaxKind::CODE_FENCE_INDENT), indent);
+        prefix.push(
+            PrefixPieceKind::Token(SyntaxKind::CODE_FENCE_INDENT),
+            indent,
+        );
         if let Some(kind) = tab {
-            prefix.push(PrefixPieceKind::Code(kind), "\t");
+            prefix.push(PrefixPieceKind::Token(kind), "\t");
         }
         let rest = &tail[..tail.len() - marker.len()];
         prefix.push(
-            PrefixPieceKind::Code(SyntaxKind::HASHPIPE_CODE_INDENT),
+            PrefixPieceKind::Token(SyntaxKind::HASHPIPE_CODE_INDENT),
             rest,
         );
         prefix
@@ -1823,14 +1844,21 @@ fn project_content_prefix(
     let mut cursor = PrefixCursor::new(content_line);
     let mut i = 0;
     let mut matched_ops = None;
+    let blank = |tail: &str| {
+        if source_tab_stops {
+            is_blank_line(tail)
+        } else {
+            tail.trim().is_empty()
+        }
+    };
     while i < ops.len() {
         let s = cursor.tail;
         match ops[i] {
             StripOp::ListAdvance(n) => {
                 // Pandoc keeps an under-indented lazy line intact, except
                 // for blank lines, whose whitespace is part of the prefix.
-                let allow_short = !preserve_lazy_list_indent || s.trim().is_empty();
-                if !cursor.advance_indent(n as usize, allow_short) && !s.trim().is_empty() {
+                let allow_short = !preserve_lazy_list_indent || blank(s);
+                if !cursor.advance_indent(n as usize, allow_short) && !blank(s) {
                     matched_ops.get_or_insert(i);
                     if preserve_lazy_list_indent
                         && ops[i..]
@@ -1899,12 +1927,12 @@ fn project_content_prefix(
             StripOp::ContentIndent(n) => {
                 let reached = cursor.indent() >= n as usize;
                 if !reached {
-                    if !s.trim().is_empty() {
+                    if !blank(s) {
                         matched_ops.get_or_insert(i);
                     }
                     if (prefix.preserve_lazy_note_indent || preserve_lazy_list_indent)
                         && i + 1 == ops.len()
-                        && !s.trim().is_empty()
+                        && !blank(s)
                     {
                         break;
                     }
@@ -1934,9 +1962,8 @@ fn walk_content_line_prefix<'a>(
     prefix: &ContainerPrefix,
     content_line: &'a str,
     builder: Option<&mut GreenNodeBuilder<'static>>,
-    source_tab_stops: bool,
 ) -> &'a str {
-    let projection = project_content_prefix(prefix, content_line, source_tab_stops, false);
+    let projection = project_content_prefix(prefix, content_line, false, false);
     if let Some(builder) = builder {
         projection.emit(builder, content_line);
     }
@@ -2048,7 +2075,7 @@ pub(crate) enum PrefixPieceKind {
     /// whitespace) — emitted byte-by-byte as `BLOCK_QUOTE_MARKER` /
     /// `WHITESPACE` tokens.
     BqRun,
-    Code(SyntaxKind),
+    Token(SyntaxKind),
 }
 
 /// One per-line entry in [`ContainerPrefixState`]: the line's container
@@ -2114,13 +2141,13 @@ impl ContainerPrefixLine {
                     return None;
                 }
                 let len = match kind {
-                    PrefixPieceKind::Indent | PrefixPieceKind::Code(_) => tail.len(),
+                    PrefixPieceKind::Indent | PrefixPieceKind::Token(_) => tail.len(),
                     PrefixPieceKind::BqRun => tail.chars().next()?.len_utf8(),
                 };
                 let (token, rest) = tail.split_at(len);
                 tail = rest;
                 let syntax = match kind {
-                    PrefixPieceKind::Code(syntax) => *syntax,
+                    PrefixPieceKind::Token(syntax) => *syntax,
                     _ => SyntaxKind::LINE_PREFIX,
                 };
                 Some((syntax, token))

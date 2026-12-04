@@ -368,17 +368,18 @@ impl MathRole {
 }
 
 fn is_semantic_math_element(element: &SyntaxElement) -> bool {
-    !matches!(
-        element.kind(),
-        SyntaxKind::MATH_SPACE
-            | SyntaxKind::MATH_NEWLINE
-            | SyntaxKind::MATH_COMMENT
-            | SyntaxKind::MATH_ALIGN
-            | SyntaxKind::MATH_EQUATION_LABEL
-            | SyntaxKind::MATH_LINE_BREAK
-            | SyntaxKind::LINE_PREFIX
-            | SyntaxKind::NEWLINE
-    )
+    !element.kind().is_math_tab()
+        && !matches!(
+            element.kind(),
+            SyntaxKind::MATH_SPACE
+                | SyntaxKind::MATH_NEWLINE
+                | SyntaxKind::MATH_COMMENT
+                | SyntaxKind::MATH_ALIGN
+                | SyntaxKind::MATH_EQUATION_LABEL
+                | SyntaxKind::MATH_LINE_BREAK
+                | SyntaxKind::LINE_PREFIX
+                | SyntaxKind::NEWLINE
+        )
 }
 
 fn atom(range: TextRange, value: MathAtomInfo) -> MathAtom {

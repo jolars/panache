@@ -2,7 +2,7 @@ use crate::config::WrapMode;
 use crate::formatter::Formatter;
 use crate::formatter::paragraphs::trim_prose_indent;
 use crate::formatter::preserve::preserve_lines_unprefixed_normalized;
-use crate::syntax::{AstNode, CodeBlock, SyntaxKind, SyntaxNode};
+use crate::syntax::{AstNode, CodeBlock, DisplayMath, SyntaxKind, SyntaxNode};
 use rowan::NodeOrToken;
 
 impl Formatter {
@@ -232,6 +232,7 @@ impl Formatter {
                 }
                 SyntaxKind::BLANK_LINE => self.output.push('\n'),
                 SyntaxKind::CODE_BLOCK => self.format_footnote_code_block(child, child_indent),
+                SyntaxKind::DISPLAY_MATH => self.format_indented_display_math(child, child_indent),
                 SyntaxKind::HTML_BLOCK_RAW if raw_html_on_own_line => {
                     let from = child
                         .first_token()
@@ -285,8 +286,13 @@ impl Formatter {
                 || (next.kind() != SyntaxKind::BLANK_LINE
                     && self.config.dialect() == panache_parser::Dialect::CommonMark
                     && children
-                        .last()
-                        .is_some_and(super::code_blocks::is_unclosed_fenced_code_block))
+                        .iter()
+                        .rev()
+                        .find(|child| child.kind() != SyntaxKind::BLANK_LINE)
+                        .is_some_and(|child| {
+                            super::code_blocks::is_unclosed_fenced_code_block(child)
+                                || ends_in_unclosed_math_fence(child.clone())
+                        }))
         }) && !self.output.ends_with("\n\n")
         {
             self.output.push('\n');
@@ -340,4 +346,17 @@ impl Formatter {
         self.output.push_str(&fence);
         self.output.push('\n');
     }
+}
+
+fn ends_in_unclosed_math_fence(mut node: SyntaxNode) -> bool {
+    while matches!(node.kind(), SyntaxKind::LIST | SyntaxKind::LIST_ITEM) {
+        let Some(last) = node.last_child().and_then(|last| {
+            last.siblings(rowan::Direction::Prev)
+                .find(|child| child.kind() != SyntaxKind::BLANK_LINE)
+        }) else {
+            return false;
+        };
+        node = last;
+    }
+    DisplayMath::cast(node).is_some_and(|math| math.closing_marker().is_none())
 }

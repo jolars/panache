@@ -4,6 +4,7 @@ use panache_parser::parser::{
 };
 use panache_parser::syntax::SyntaxKind as K;
 use panache_parser::{Dialect, Flavor, ParserOptions, SyntaxNode};
+use rowan::ast::AstNode;
 
 fn check(input: &str, options: &ParserOptions) -> SyntaxNode {
     let tree = Parser::new(input, options).parse();
@@ -3639,6 +3640,85 @@ fn fenced_math_uses_the_planned_fence_boundary() {
 }
 
 #[test]
+fn fenced_math_closer_counts_remaining_tab_columns() {
+    let options = ParserOptions::for_flavor(Flavor::Gfm);
+    for (input, owner) in [
+        (
+            "- Item\n\n  ```math\n  x\n\t  ```\n  y\n  ```\n",
+            K::LIST_ITEM,
+        ),
+        (
+            "- > - Item\n  >\n  >   ```math\n  >   x\n  >   \t  ```\n  >   y\n  >   ```\n",
+            K::LIST_ITEM,
+        ),
+        (
+            "[^n]: Note\n\n    ```math\n    x\n    \t```\n    y\n    ```\n",
+            K::FOOTNOTE_DEFINITION,
+        ),
+    ] {
+        let tree = check(input, &options);
+        let math = tree
+            .descendants()
+            .find(|node| node.kind() == K::DISPLAY_MATH)
+            .expect("fenced display math");
+        assert!(math.ancestors().any(|node| node.kind() == owner));
+        let content = panache_parser::syntax::math::math_content_text(&math);
+        assert!(content.contains("```\ny\n"), "{input:?}\n{tree:#?}");
+    }
+}
+
+#[test]
+fn fenced_math_keeps_container_exits() {
+    let gfm = ParserOptions::for_flavor(Flavor::Gfm);
+    for (input, owner, kind, outside, outside_kind) in [
+        (
+            "[^n]:\n    - ```math\n      x\n\t  ```\n\nAfter[^n].\n",
+            K::LIST_ITEM,
+            K::CODE_BLOCK,
+            "After[^n].\n",
+            K::PARAGRAPH,
+        ),
+        (
+            "[^n]: Note\n\n    ```math\n    x\n\n```\n\nAfter[^n].\n",
+            K::FOOTNOTE_DEFINITION,
+            K::DISPLAY_MATH,
+            "```\n\nAfter[^n].\n",
+            K::CODE_BLOCK,
+        ),
+        (
+            "- Item\n\n  ```math\n  x\n\u{a0}\n  Outside.\n",
+            K::LIST_ITEM,
+            K::DISPLAY_MATH,
+            "\u{a0}\n  Outside.\n",
+            K::PARAGRAPH,
+        ),
+    ] {
+        let tree = check(input, &gfm);
+        let fence = tree.descendants().find(|node| node.kind() == kind).unwrap();
+        assert_eq!(fence.parent().unwrap().kind(), owner, "{tree:#?}");
+        let last = tree.last_child().unwrap();
+        assert_eq!(last.kind(), outside_kind, "{tree:#?}");
+        assert_eq!(last.text(), outside, "{tree:#?}");
+    }
+}
+
+#[test]
+fn pandoc_mixed_math_accepts_an_indented_lazy_closer() {
+    let mut options = ParserOptions::for_flavor(Flavor::Pandoc);
+    options.extensions.tex_math_gfm = true;
+    let input = "> - > ```math\n>   > x\n        ```\n";
+    let tree = check(input, &options);
+    let math = tree
+        .descendants()
+        .find_map(panache_parser::syntax::math::DisplayMath::cast);
+    assert_eq!(
+        math.unwrap().closing_marker().as_deref(),
+        Some("```"),
+        "{tree:#?}"
+    );
+}
+
+#[test]
 fn fenced_math_respects_quote_boundaries() {
     use panache_parser::syntax::SyntaxKind as K;
 
@@ -3698,6 +3778,11 @@ fn math_edits_preserve_full_parse_equivalence() {
     for (flavor, math, original) in [
         (Flavor::Quarto, "$$\n{x}\n$$", "{x}"),
         (Flavor::CommonMark, "```math\n{x}\n```", "{x}"),
+        (
+            Flavor::Gfm,
+            "- > - Item\n  >\n  >   ```math\n  >   {x}\n  >   ```",
+            "{x}",
+        ),
     ] {
         let mut options = ParserOptions::for_flavor(flavor);
         options.extensions.tex_math_gfm = true;
@@ -3737,8 +3822,19 @@ fn pandoc_fenced_math_preserves_mixed_container_prefixes() {
     for input in [
         "> - > ```math\n>   > x\n>   > y\n>   > ```\n",
         "Term\n:   ```math\n    x\n    y\n    ```\n",
+        "[^n]: Note.\n\n    ```math\n    x\ny\n    ```\n",
+        ">\n  ```math\n> x\n> y\n> ```\n",
     ] {
-        check(input, &options);
+        let tree = check(input, &options);
+        let math = tree
+            .descendants()
+            .find(|node| node.kind() == K::DISPLAY_MATH)
+            .unwrap_or_else(|| panic!("{input:?}\n{tree:#?}"));
+        assert_eq!(
+            panache_parser::syntax::math::math_content_text(&math),
+            "x\ny\n",
+            "{input:?}"
+        );
     }
 }
 
@@ -4091,8 +4187,17 @@ fn vitepress_same_length_fences_close_in_their_own_list_frames() {
 
 #[test]
 fn unclosed_gfm_footnote_fence_stays_inside_the_note() {
+    check_gfm_footnote_fence_edits("text", K::CODE_BLOCK);
+}
+
+#[test]
+fn unclosed_gfm_math_fence_stays_inside_the_note() {
+    check_gfm_footnote_fence_edits("math", K::DISPLAY_MATH);
+}
+
+fn check_gfm_footnote_fence_edits(info: &str, kind: K) {
     let options = ParserOptions::for_flavor(Flavor::Gfm);
-    let open = "A note.[^n]\n\n[^n]:\n    ```text\n    content\n";
+    let open = format!("A note.[^n]\n\n[^n]:\n    ```{info}\n    content\n");
     let suffix = "\nOutside the note.\n";
     let mut input = format!("{open}{suffix}{}", "\nUnrelated prose.\n".repeat(40));
     let (mut tree, mut errors) = Parser::new(&input, &options).parse_with_errors();
@@ -4114,10 +4219,7 @@ fn unclosed_gfm_footnote_fence_stays_inside_the_note() {
             );
         assert_eq!(tree.green(), expected.0.green());
         assert_eq!(errors, expected.1);
-        let fence = tree
-            .descendants()
-            .find(|node| node.kind() == K::CODE_BLOCK)
-            .unwrap();
+        let fence = tree.descendants().find(|node| node.kind() == kind).unwrap();
         assert_eq!(fence.parent().unwrap().kind(), K::FOOTNOTE_DEFINITION);
         assert!(
             tree.children()
@@ -4127,7 +4229,7 @@ fn unclosed_gfm_footnote_fence_stays_inside_the_note() {
         input = updated;
     }
 
-    check(open, &options);
+    check(&open, &options);
 }
 
 #[test]

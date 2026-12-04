@@ -2237,6 +2237,21 @@ fn reviewed_container_blocks_keep_payload_and_boundaries() {
             "> ```math\n>   x + y\n> ```\n",
         ),
         (
+            Flavor::Gfm,
+            "[^n]: Note.\n\n    ```math\n    x + y\n\nOutside.[^n]\n",
+            "[^n]: Note.\n\n    ```math\n      x + y\n\nOutside.[^n]\n",
+        ),
+        (
+            Flavor::Gfm,
+            "- Item\n\n  ```math\n  x\n\t  ```\n  y\n  ```\n",
+            "- Item\n\n  ```math\n    x ``` y\n  ```\n",
+        ),
+        (
+            Flavor::Gfm,
+            "- > - Item\n  >\n  >   ```math\n  >   x\n  >   \t  ```\n  >   y\n  >   ```\n",
+            "- > - Item\n  >\n  >   ```math\n  >     x ``` y\n  >   ```\n",
+        ),
+        (
             Flavor::CommonMark,
             "- Item\n\n  - ```text\n  alpha\n  ```\n",
             "- Item\n\n  - ```text\n  alpha\n  ```\n",
@@ -2337,6 +2352,52 @@ fn reviewed_container_blocks_keep_payload_and_boundaries() {
         assert_eq!(output, expected, "{input:?}");
         assert_eq!(format(&output, Some(config), None), output, "{input:?}");
     }
+}
+
+#[test]
+fn fenced_math_footnotes_keep_payload_and_separators() {
+    let flavor = Flavor::Gfm;
+    let mut config = Config {
+        flavor,
+        extensions: Extensions::for_flavor(flavor),
+        formatter_extensions: FormatterExtensions::for_flavor(flavor),
+        ..Config::default()
+    };
+    let nested = "[^n]:\n    - item\n\n      ```math\n      x\n\nAfter.[^n]\n";
+    let output = format(nested, Some(config.clone()), None);
+    assert!(output.ends_with("\n\nAfter.[^n]\n"), "{output:?}");
+    assert_eq!(format(&output, Some(config.clone()), None), output);
+
+    let ignored = "[^n]: Note\n\n    <!-- panache-ignore-format-start -->\n\n    ```math\n    x+ y\n    ```\n\n    <!-- panache-ignore-format-end -->\n\nAfter.[^n]\n";
+    let output = format(ignored, Some(config.clone()), None);
+    assert!(
+        output.contains("    ```math\n    x+ y\n    ```\n"),
+        "{output:?}"
+    );
+    assert_eq!(format(&output, Some(config.clone()), None), output);
+
+    config.math = panache::config::MathMode::Verbatim;
+    let blank = "[^n]: Note\n\n    ```math\n    x\n    \n\nAfter.[^n]\n";
+    let output = format(blank, Some(config.clone()), None);
+    assert_eq!(output, blank);
+    assert_eq!(format(&output, Some(config), None), output);
+}
+
+#[test]
+fn verbatim_math_fence_retains_a_literal_delimiter_in_a_list() {
+    let flavor = Flavor::Gfm;
+    let config = Config {
+        flavor,
+        extensions: Extensions::for_flavor(flavor),
+        formatter_extensions: FormatterExtensions::for_flavor(flavor),
+        math: panache::config::MathMode::Verbatim,
+        ..Config::default()
+    };
+    let input = "- Item\n\n  ```math\n  x\n\t  ```\n  y\n  ```\n";
+    let expected = "- Item\n\n  ```math\n  x\n      ```\n  y\n  ```\n";
+    let output = format(input, Some(config.clone()), None);
+    assert_eq!(output, expected);
+    assert_eq!(format(&output, Some(config), None), output);
 }
 
 #[test]
