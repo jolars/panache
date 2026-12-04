@@ -177,9 +177,13 @@ pub(super) fn append_normalized_link_dest(node: &SyntaxNode, out: &mut String) {
         let title = text_without_line_prefixes(title.syntax());
         let title = super::inline::collapse_internal_newlines(&title);
         out.push(' ');
-        if title.starts_with('\'') && title.ends_with('\'') && title.len() >= 2 {
+        if let Some(inner) = title
+            .strip_prefix('\'')
+            .and_then(|title| title.strip_suffix('\''))
+            && !inner.contains('"')
+        {
             out.push('"');
-            out.push_str(&title[1..title.len() - 1]);
+            out.push_str(inner);
             out.push('"');
         } else {
             out.push_str(&title);
