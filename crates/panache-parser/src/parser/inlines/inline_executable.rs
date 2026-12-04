@@ -1,3 +1,4 @@
+use super::code_spans::CodeSpanMatch;
 use super::sink::InlineSink;
 use crate::parser::utils::helpers::backtick_run;
 use crate::syntax::SyntaxKind;
@@ -17,18 +18,17 @@ pub(crate) struct InlineExecutableMatch<'a> {
     pub(crate) variant: InlineExecutableVariant,
 }
 
-pub(crate) fn try_parse_inline_executable(
+pub(super) fn try_parse_inline_executable(
     text: &str,
+    span: CodeSpanMatch,
     allow_rmarkdown: bool,
     allow_quarto: bool,
 ) -> Option<InlineExecutableMatch<'_>> {
-    let (code_span_len, prefix, backtick_count, attrs) =
-        super::code_spans::try_parse_code_span(text)?;
-    if backtick_count != 1 || attrs.is_some() {
+    if span.delimiter_len != 1 || span.close_end != span.len {
         return None;
     }
 
-    let remaining = &text[code_span_len..];
+    let remaining = &text[span.len..];
     let line_len = remaining.find('\n').unwrap_or(remaining.len());
     let tail = &remaining[..line_len];
     if !tail.ends_with("``") {
@@ -37,9 +37,9 @@ pub(crate) fn try_parse_inline_executable(
 
     parse_tail(tail, allow_rmarkdown, allow_quarto).map(|(spacing_after_marker, code, variant)| {
         InlineExecutableMatch {
-            total_len: code_span_len + line_len,
-            backtick_count,
-            prefix,
+            total_len: span.len + line_len,
+            backtick_count: span.delimiter_len,
+            prefix: span.content(text),
             spacing_after_marker,
             code,
             variant,

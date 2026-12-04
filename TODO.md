@@ -246,9 +246,9 @@ analogue; do not re-audit them: call hierarchy, type hierarchy,
 
 - [x] Pass the parsed MyST directive opener from document dispatch to the
   container planner so it can reuse the opening-line decision.
-- [ ] Skip the inline executable-code probe when both execution extensions are
-  disabled. Investigate reusing code-span recognition between the inline IR
-  and CST emission while preserving attribute and delimiter behavior.
+- [x] Skip the inline executable-code probe when both execution extensions are
+  disabled. Reuse code-span recognition from the inline IR during CST
+  emission, preserving attribute and delimiter behavior.
 
 #### Consolidate container boundary decisions
 

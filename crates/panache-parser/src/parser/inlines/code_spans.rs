@@ -1,4 +1,5 @@
 use super::core::parse_inline_text_recursive;
+use super::raw_inline::is_raw_inline;
 use super::sink::InlineSink;
 use crate::options::ParserOptions;
 use crate::parser::utils::helpers::backtick_run;
@@ -10,6 +11,36 @@ use crate::parser::utils::attributes::{
 };
 
 type CodeSpanAttributes<'a> = (AttributeBlock, &'a str);
+
+/// Byte lengths relative to the opening backtick. The IR retains this match
+/// so emission can slice the original source without scanning for a closer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CodeSpanMatch {
+    pub(super) len: usize,
+    pub(super) delimiter_len: usize,
+    pub(super) close_end: usize,
+    pub(super) raw: bool,
+}
+
+impl CodeSpanMatch {
+    pub(super) fn recognize(text: &str) -> Option<Self> {
+        let (len, content, delimiter_len, attributes) = try_parse_code_span(text)?;
+        Some(Self {
+            len,
+            delimiter_len,
+            close_end: 2 * delimiter_len + content.len(),
+            raw: attributes.is_some_and(|(attrs, _)| is_raw_inline(&attrs).is_some()),
+        })
+    }
+
+    pub(super) fn content(self, text: &str) -> &str {
+        &text[self.delimiter_len..self.close_end - self.delimiter_len]
+    }
+
+    pub(super) fn attributes(self, text: &str) -> Option<&str> {
+        (self.close_end < self.len).then(|| &text[self.close_end..self.len])
+    }
+}
 
 /// Try to parse a code span starting at the current position.
 /// Returns `(total_len, code_content, backtick_count, attributes)` if
