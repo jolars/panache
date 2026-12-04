@@ -891,6 +891,14 @@ finding specifies a different setting.
 - [x] Recognize a Pandoc pipe table in a lazy blockquote before formatting
   supplies the missing quote markers (`quote-lazy-table-min`).
 
+### Findings from the nightly audit
+
+- [ ] Preserve YAML block scalars in sequence items. The formatter indents the
+  sequence markers while leaving the scalar content at its original indent.
+  Pandoc accepts the input and rejects the resulting metadata. The first
+  nightly audit run reported four variants, including folded scalars and
+  explicit indentation indicators (`yaml-sequence-block-scalar-indent`).
+
 ## Additional Markdown flavors
 
 ### mdsvex / Svelte-flavored Markdown

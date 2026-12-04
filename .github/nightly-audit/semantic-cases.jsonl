@@ -50,3 +50,4 @@
 {"flavor": "pandoc", "case": "quote-lazy-table-min", "preset": "default", "input": ">\n| A |\n| -- |\n"}
 {"flavor": "pandoc", "case": "inline-link-attribute-heading", "input": "# [x](u){#id}\n"}
 {"flavor": "pandoc", "case": "inline-image-attribute-heading", "input": "# ![x](u){#id}\n"}
+{"flavor": "pandoc", "case": "yaml-sequence-block-scalar-indent", "input": "---\nfoo:\n- |\n  x\n- y\n---\n\nBody\n"}
