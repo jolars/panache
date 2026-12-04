@@ -195,9 +195,10 @@ document is read as Markdown again.
 ### Code
 
 Panache uses enough backticks to enclose inline code, even when the code itself
-contains backticks. For code blocks, it uses backtick fences, puts the language
-first, and encloses any other attributes in braces. Indented code blocks become
-fenced blocks.
+contains backticks. For code blocks, it puts the language first and encloses any
+other attributes in braces. It uses backtick fences by default and tilde fences
+when the info string contains a backtick. Indented code blocks become fenced
+blocks.
 
 Input
 

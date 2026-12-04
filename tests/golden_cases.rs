@@ -1137,6 +1137,7 @@ golden_test_cases!(
     issue_225_chunk_option_nested_quotes_idempotency,
     issue_235_gfm_bare_uri_in_link_text_idempotency,
     issue_248_tilde_fence_paragraph_idempotency,
+    tilde_fence_info_with_backticks,
     issue_248_blockquote_subscript_marker_idempotency,
     issue_258_gfm_autolink,
     issue_277_list_bullet_outdent_after_blank_idempotency,

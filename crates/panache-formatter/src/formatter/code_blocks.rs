@@ -177,29 +177,10 @@ pub(super) fn format_code_block(
         final_content = expand_tabs_with_width(&final_content, config.tab_width);
     }
 
-    // A backtick is valid in a tilde fence's info string, including in
-    // a VitePress tab label, but would invalidate a backtick opener.
-    let fence_char = if config.flavor == Flavor::VitePress && info_string_raw.contains('`') {
-        '~'
-    } else {
-        '`'
-    };
-
-    let fence_length = determine_fence_length(&final_content, fence_char);
-
     let use_hashpipe = matches!(config.flavor, Flavor::Quarto | Flavor::RMarkdown)
         && matches!(&info.block_type, CodeBlockType::Executable { .. });
 
-    if use_hashpipe
-        && format_code_block_hashpipe(
-            node,
-            &info_node,
-            &final_content,
-            fence_char,
-            fence_length,
-            config,
-            output,
-        )
+    if use_hashpipe && format_code_block_hashpipe(node, &info_node, &final_content, config, output)
     {
         return;
     }
@@ -212,18 +193,25 @@ pub(super) fn format_code_block(
 
     log::trace!("formatted_info = '{}'", formatted_info);
 
+    let fence_char = fence_char_for_info(&formatted_info);
+    let fence_length = determine_fence_length(&final_content, fence_char);
     for _ in 0..fence_length {
         output.push(fence_char);
     }
-    if !formatted_info.is_empty() {
-        output.push_str(&formatted_info);
+    if formatted_info.starts_with(fence_char) {
+        output.push(' ');
     }
+    output.push_str(&formatted_info);
     output.push('\n');
     output.push_str(&final_content);
     for _ in 0..fence_length {
         output.push(fence_char);
     }
     output.push('\n');
+}
+
+fn fence_char_for_info(info: &str) -> char {
+    if info.contains('`') { '~' } else { '`' }
 }
 
 pub(super) fn is_unclosed_fenced_code_block(node: &SyntaxNode) -> bool {
@@ -716,8 +704,6 @@ fn format_code_block_hashpipe(
     code_block_node: &SyntaxNode,
     info_node: &SyntaxNode,
     content: &str,
-    fence_char: char,
-    fence_length: usize,
     config: &Config,
     output: &mut String,
 ) -> bool {
@@ -743,10 +729,13 @@ fn format_code_block_hashpipe(
         None => return false, // Unknown language - fall back to inline format
     };
 
+    let formatted_info = render_executable_info(language, &complex);
+    let fence_char = fence_char_for_info(&formatted_info);
+    let fence_length = determine_fence_length(content, fence_char);
     for _ in 0..fence_length {
         output.push(fence_char);
     }
-    output.push_str(&render_executable_info(language, &complex));
+    output.push_str(&formatted_info);
     output.push('\n');
 
     for line in &hashpipe_lines {
