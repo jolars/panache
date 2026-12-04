@@ -1048,7 +1048,8 @@ impl Formatter {
             SyntaxKind::BLANK_LINE => self.format_blank_line(),
 
             SyntaxKind::EMPHASIS => {
-                self.format_delimited_inline(node, indent, "*", SyntaxKind::EMPHASIS_MARKER)
+                let marker = super::inline::emphasis_marker(node);
+                self.format_delimited_inline(node, indent, marker, SyntaxKind::EMPHASIS_MARKER)
             }
             SyntaxKind::STRONG => {
                 self.format_delimited_inline(node, indent, "**", SyntaxKind::STRONG_MARKER)

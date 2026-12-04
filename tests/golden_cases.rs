@@ -618,6 +618,7 @@ golden_test_cases!(
     emphasis,
     emphasis_complex,
     emphasis_nested_inlines,
+    adjacent_nested_emphasis_markers,
     emphasis_preserve,
     emphasis_preserve_ambiguous,
     equation_attributes,

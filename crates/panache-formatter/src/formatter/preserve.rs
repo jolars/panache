@@ -174,7 +174,7 @@ fn append_verbatim_lines(text: &str, lines: &mut Vec<String>, current: &mut Stri
     }
 }
 
-fn can_normalize_emphasis_markers(node: &SyntaxNode) -> bool {
+pub(super) fn can_normalize_emphasis_markers(node: &SyntaxNode) -> bool {
     // Merging delimiter runs can change which characters receive emphasis.
     // Keep mixed delimiters where adjacent emphasis or literal stars would
     // make replacing underscores ambiguous.

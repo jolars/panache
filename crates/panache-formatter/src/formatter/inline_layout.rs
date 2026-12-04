@@ -1160,11 +1160,12 @@ fn process_node_recursive(
                     in_inline_footnote,
                 ),
                 SyntaxKind::EMPHASIS => {
+                    let marker = super::inline::emphasis_marker(&n);
                     if node_starts_with_whitespace(&n) {
                         sink.set_pending_space(true);
                         sink.set_skip_next_leading_whitespace(true);
                     }
-                    sink.push_piece("*");
+                    sink.push_piece(marker);
                     process_node_recursive(
                         config,
                         &n,
@@ -1177,7 +1178,7 @@ fn process_node_recursive(
                     sink.set_skip_next_leading_whitespace(false);
                     let had_pending_space = sink.pending_space();
                     sink.set_pending_space(false);
-                    sink.push_piece("*");
+                    sink.push_piece(marker);
                     sink.set_pending_space(had_pending_space);
                 }
                 SyntaxKind::STRONG => {

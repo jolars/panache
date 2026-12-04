@@ -13,6 +13,16 @@ use rowan::NodeOrToken;
 use rowan::ast::AstNode;
 use std::borrow::Cow;
 
+pub(super) fn emphasis_marker(node: &SyntaxNode) -> &'static str {
+    if node.first_token().is_some_and(|token| token.text() == "_")
+        && !super::preserve::can_normalize_emphasis_markers(node)
+    {
+        "_"
+    } else {
+        "*"
+    }
+}
+
 impl Formatter {
     pub(super) fn format_delimited_inline(
         &mut self,
@@ -431,7 +441,8 @@ fn format_inline_node_with_options(
                 }
             }
             let content = content.trim();
-            format!("*{}*", content)
+            let marker = emphasis_marker(node);
+            format!("{marker}{content}{marker}")
         }
         SyntaxKind::STRONG => {
             let mut content = String::new();

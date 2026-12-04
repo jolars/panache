@@ -175,7 +175,8 @@ Output
 
 ### Emphasis and Strong
 
-Panache uses asterisks for emphasis and strong emphasis:
+Panache normally uses asterisks for emphasis and strong emphasis. It keeps
+underscores where converting them would merge adjacent emphasis markers.
 
 Input
 
