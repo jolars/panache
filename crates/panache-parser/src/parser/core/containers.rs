@@ -1149,6 +1149,8 @@ pub(super) struct Scope<'c> {
     pub(super) outer_div_indent: Option<usize>,
     pub(super) html_closer_line: Option<usize>,
     pub(super) display_closers: &'c mut DisplayMathClosers,
+    /// The MyST opener recognized by document dispatch on the first input line.
+    pub(super) first_directive_open: Option<DirectiveOpen>,
 }
 
 pub(super) fn plan<'a>(
@@ -1156,7 +1158,7 @@ pub(super) fn plan<'a>(
     start: usize,
     options: &ParserOptions,
     jupyter_lines: &RefCell<LookaheadCache>,
-    scope: Scope<'_>,
+    mut scope: Scope<'_>,
     html_probe: html::ContinuationProbe,
 ) -> Option<(usize, Vec<Event<'a>>)> {
     let lines = &source_lines[start..];
@@ -2899,8 +2901,10 @@ pub(super) fn plan<'a>(
                     })
         };
         loop {
+            let first_directive_open = scope.first_directive_open.take_if(|_| pos == 0);
             // List and footnote marker bodies have their own dispatch rules.
             let myst_line = if (myst_directives || myst_leaf)
+                && first_directive_open.is_none()
                 && !note_opener
                 && !(opened_item && matches!(planner.frames.last(), Some(Frame::Item { .. })))
             {
@@ -2922,9 +2926,9 @@ pub(super) fn plan<'a>(
             } else {
                 None
             };
-            if let Some(open) =
+            if let Some(open) = first_directive_open.or_else(|| {
                 myst_line.and_then(|content| try_parse_directive_open(content, &options.extensions))
-            {
+            }) {
                 let ops = container_ops(&planner.frames);
                 let prefix = ContainerPrefix::from_ops(&ops, opened_item);
                 let window = StrippedLines::new(lines, pos, &prefix);

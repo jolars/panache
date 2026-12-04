@@ -476,25 +476,27 @@ fn plan<'a>(
             blocks.push(Block::TomlMetadata(pos..pos + count));
             pos += count;
             continue;
-        } else if ((options.extensions.vitepress_containers
-            && marker == Some(b':')
-            && OpenContainer::parse(line).is_some())
-            || (matches!(marker, Some(b'`' | b'~' | b':'))
-                && try_parse_directive_open(line, &options.extensions).is_some()))
-            && plan_containers(
-                lines,
-                &mut pos,
-                options,
-                html_probe,
-                jupyter_lines,
-                containers::Scope {
-                    outer_div_indent: divs.last().copied(),
-                    html_closer_line,
-                    display_closers: &mut display_closers,
-                },
-                &mut blocks,
-            )
-        {
+        } else if matches!(marker, Some(b'`' | b'~' | b':')) && {
+            let first_directive_open = try_parse_directive_open(line, &options.extensions);
+            (first_directive_open.is_some()
+                || (options.extensions.vitepress_containers
+                    && marker == Some(b':')
+                    && OpenContainer::parse(line).is_some()))
+                && plan_containers(
+                    lines,
+                    &mut pos,
+                    options,
+                    html_probe,
+                    jupyter_lines,
+                    containers::Scope {
+                        outer_div_indent: divs.last().copied(),
+                        html_closer_line,
+                        display_closers: &mut display_closers,
+                        first_directive_open,
+                    },
+                    &mut blocks,
+                )
+        } {
             continue;
         } else if matches!(marker, Some(b'(' | b'%' | b'+'))
             && let Some(leaf) = MystLeaf::detect(line, &options.extensions)
@@ -854,6 +856,7 @@ fn plan<'a>(
                     outer_div_indent: divs.last().copied(),
                     html_closer_line,
                     display_closers: &mut display_closers,
+                    first_directive_open: None,
                 },
                 &mut blocks,
             )
@@ -880,6 +883,7 @@ fn plan<'a>(
                     outer_div_indent: divs.last().copied(),
                     html_closer_line,
                     display_closers: &mut display_closers,
+                    first_directive_open: None,
                 },
                 &mut blocks,
             )
@@ -947,6 +951,7 @@ fn plan<'a>(
                     outer_div_indent: divs.last().copied(),
                     html_closer_line,
                     display_closers: &mut display_closers,
+                    first_directive_open: None,
                 },
                 &mut blocks,
             )

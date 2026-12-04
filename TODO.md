@@ -244,7 +244,7 @@ analogue; do not re-audit them: call hierarchy, type hierarchy,
 
 ### Block parsing
 
-- [ ] Pass the parsed MyST directive opener from document dispatch to the
+- [x] Pass the parsed MyST directive opener from document dispatch to the
   container planner so it can reuse the opening-line decision.
 - [ ] Skip the inline executable-code probe when both execution extensions are
   disabled. Investigate reusing code-span recognition between the inline IR
