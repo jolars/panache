@@ -549,6 +549,7 @@ golden_test_cases!(
     blockquote_multiline_table_spaced_border,
     blockquote_pipe_table,
     blockquote_pipe_table_caption,
+    blockquote_lazy_pipe_table_after_blank,
     blockquote_pipe_table_surplus_cells,
     blockquote_simple_table,
     blockquote_simple_table_non_ascii,

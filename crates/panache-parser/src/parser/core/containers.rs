@@ -1616,7 +1616,7 @@ pub(super) fn plan<'a>(
             continue;
         }
 
-        if after_html
+        if (after_html || after_marked_blank)
             && planner.paragraph.is_empty()
             && sibling.is_none()
             && matches!(planner.frames.last(), Some(Frame::Quote(_)))
@@ -1641,8 +1641,11 @@ pub(super) fn plan<'a>(
             } else {
                 content
             };
-            if (matched < planner.frames.len()
-                || ContainerPrefix::strip_required_ops(next, &ops).is_none())
+            if (after_html
+                || ContainerPrefix::strip_required_ops(lines[pos - 1], &ops)
+                    .is_some_and(is_blank_line))
+                && (matched < planner.frames.len()
+                    || ContainerPrefix::strip_required_ops(next, &ops).is_none())
                 && ContainerPrefix::strip_required_ops(next, parents).is_some()
                 && try_parse_pipe_separator(prefix.strip(next)).is_some()
                 && try_parse_atx_heading(header).is_none()
@@ -1652,8 +1655,8 @@ pub(super) fn plan<'a>(
                 && (!options.extensions.raw_html || html::detect(header, true).is_none())
                 && let Some(indent) = remaining.strip_suffix(content)
             {
-                // The quote can omit markers on table lines, but all
-                // enclosing containers still need their prefixes.
+                // Pandoc admits a lazy table after a block or a marked blank
+                // in the quote. Enclosing containers still need their prefixes.
                 let end = pos
                     + 2
                     + lines[pos + 2..]
