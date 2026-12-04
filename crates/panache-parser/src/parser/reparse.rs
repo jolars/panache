@@ -431,9 +431,10 @@ fn changes_pandoc_html_pairing(
 /// tag without its terminating `>` can observe changes to later attributes
 /// or quotes. A complete tag is independent of subsequent prose edits.
 fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
+    use memchr::{memmem, memrchr, memrchr2};
+
     use super::blocks::blockquotes::count_blockquote_markers;
     use super::blocks::html_blocks::html_tag_has_unquoted_gt;
-    use memchr::{memrchr, memrchr2};
 
     // Find a possible unfinished opener before walking the intervening
     // text. A fence between candidates can end a code block full of tags.
@@ -441,7 +442,7 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
     let bytes = prefix.as_bytes();
     let mut search_end = prefix.len();
     let mut fence_search_end = search_end;
-    let mut fence_hint = None;
+    let mut fence_finders = None;
     loop {
         let Some(offset) = memrchr(b'<', &bytes[..search_end]) else {
             return false;
@@ -454,21 +455,16 @@ fn pandoc_html_open_tag_before(tree: &SyntaxNode, prefix: &str) -> bool {
             search_end = start;
             continue;
         }
-        let fence = fence_hint.get_or_insert_with(|| {
-            let mut end = fence_search_end;
-            while let Some(last) = memrchr2(b'`', b'~', &bytes[..end]) {
-                if last >= 2 && bytes[last - 2..last] == [bytes[last]; 2] {
-                    return Some(last);
-                }
-                end = last;
-            }
-            None
-        });
-        if fence.is_some_and(|marker| marker > offset) {
-            fence_search_end = offset;
-            fence_hint = None;
+        // Look only between this '<' and the previous fence probe. The '<'
+        // itself prevents a fence run from crossing that boundary.
+        let between = &bytes[offset..fence_search_end];
+        fence_search_end = offset;
+        if memchr::memchr2(b'`', b'~', between).is_some() {
+            let (backticks, tildes) = fence_finders
+                .get_or_insert_with(|| (memmem::Finder::new(b"```"), memmem::Finder::new(b"~~~")));
             let range = rowan::TextRange::at((offset as u32).into(), 1.into());
-            if let Some(block) = tree.child_or_token_at_range(range)
+            if (backticks.find(between).is_some() || tildes.find(between).is_some())
+                && let Some(block) = tree.child_or_token_at_range(range)
                 && block.kind() == SyntaxKind::CODE_BLOCK
             {
                 let range = block.text_range();
@@ -756,11 +752,16 @@ fn reparse_token(
     if old_tree.kind() != SyntaxKind::DOCUMENT {
         return None;
     }
-    if old_edit.1 > usize::from(old_tree.text_range().end()) {
+
+    // Rowan binary-searches children for a nonempty range. For an insertion,
+    // probe the byte on the right. The interiority check below rejects an
+    // insertion at the start of that token, including a token boundary.
+    let probe_end = old_edit.1.max(old_edit.0.saturating_add(1));
+    if probe_end > usize::from(old_tree.text_range().end()) {
         return None;
     }
-
-    let token = covering_token(old_tree, old_edit)?;
+    let probe = rowan::TextRange::new((old_edit.0 as u32).into(), (probe_end as u32).into());
+    let token = old_tree.covering_element(probe).into_token()?;
     if token.kind() != SyntaxKind::TEXT {
         return None;
     }
@@ -856,22 +857,6 @@ fn reparse_token(
         reparse_range: (t0, t0 + new_leaf.len()),
         strategy: ReparseStrategy::Token,
     })
-}
-
-fn covering_token(
-    old_tree: &SyntaxNode,
-    edit: (usize, usize),
-) -> Option<crate::syntax::SyntaxToken> {
-    let start = rowan::TextSize::new(edit.0 as u32);
-    if edit.0 == edit.1 {
-        match old_tree.token_at_offset(start) {
-            rowan::TokenAtOffset::Single(token) => Some(token),
-            _ => None,
-        }
-    } else {
-        let range = rowan::TextRange::new(start, rowan::TextSize::new(edit.1 as u32));
-        old_tree.covering_element(range).into_token()
-    }
 }
 
 fn shift_range(range: rowan::TextRange, delta: isize) -> rowan::TextRange {
@@ -2356,6 +2341,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pandoc_multiline_html_guard_skips_closed_code_fences() {
+        let options = ParserOptions::default();
+        for fence in ["```", "~~~"] {
+            for preceding in ["# Intro\n\n", "<div\n id=\"Attr >\n\n"] {
+                let prefix = format!(
+                    "{preceding}{fence}html\n<div\n id=attr\n{fence}\n\nA `code span` and <span>HTML</span>.\n"
+                );
+                let tree = super::super::Parser::new(&prefix, &options).parse();
+                assert_eq!(
+                    pandoc_html_open_tag_before(&tree, &prefix),
+                    preceding.starts_with("<div"),
+                    "{prefix:?}"
+                );
+            }
+        }
+    }
+
     fn edit(range: Range<usize>, insert: &str) -> Edit {
         Edit {
             range,
@@ -3355,6 +3358,15 @@ mod tests {
     fn a_prose_edit_in_a_tiny_document_reaches_the_token_tier() {
         let before = "alpha beta gamma\n";
         assert_token_tier(before, 8..8, "X");
+    }
+
+    #[test]
+    fn insertions_at_token_boundaries_decline_the_token_tier() {
+        let before = "A sentence with `code` and text.";
+        let after_code = before.find(" and").unwrap();
+        for at in [0, after_code, before.len()] {
+            assert_not_token_tier(before, at..at, "x");
+        }
     }
 
     #[test]
