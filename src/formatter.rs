@@ -176,10 +176,10 @@ pub fn format_tree(tree: &SyntaxNode, config: &Config, range: Option<(usize, usi
     #[cfg(not(target_arch = "wasm32"))]
     let frontmatter_yaml = frontmatter_region
         .as_ref()
-        .map(|region| region.content.trim_end())
+        .map(|region| region.content.as_str())
         // Adding a YAML body line to empty metadata can turn its delimiters
         // into thematic breaks on the next parse.
-        .filter(|content| !content.is_empty());
+        .filter(|content| !content.trim().is_empty());
 
     let formatted_code = if !config.formatters.is_empty() {
         let input = tree.text().to_string();
@@ -221,11 +221,7 @@ pub fn format_tree(tree: &SyntaxNode, config: &Config, range: Option<(usize, usi
             formatted_yaml.len()
         );
         if let Some(region) = frontmatter_region.as_ref()
-            && let Some(replaced) = apply_formatted_yaml_at_range(
-                &output,
-                region,
-                &format!("{}\n", formatted_yaml.trim_end()),
-            )
+            && let Some(replaced) = apply_formatted_yaml_at_range(&output, region, &formatted_yaml)
         {
             output = replaced;
         } else {

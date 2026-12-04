@@ -741,7 +741,10 @@ pub fn format_as_hashpipe(
             ..Default::default()
         };
         if let Ok(formatted_yaml) = yaml_engine::format_yaml_with_config(&yaml_text, &yaml_config) {
+            // A bare prefix at the end of the preamble is a code comment.
+            // Emitting one for a final blank YAML line would lose it on reparse.
             let lines = formatted_yaml
+                .trim_end_matches([' ', '\t', '\r', '\n'])
                 .lines()
                 .map(|line| {
                     let line = line.trim_end_matches([' ', '\t']);

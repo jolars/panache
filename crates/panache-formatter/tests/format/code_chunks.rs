@@ -227,6 +227,15 @@ fn hashpipe_folded_block_scalar_formatting_is_idempotent() {
 }
 
 #[test]
+fn hashpipe_sequence_block_scalar_before_code_is_idempotent() {
+    let input = "```{python}\n#| options:\n#| - |+\n#|   x\n#|\n#|\nprint(1)\n```\n";
+    let output = format(input, Some(quarto_config()), None);
+
+    assert!(output.contains("#| options:\n#|   - |+\n#|     x\n"));
+    assert_eq!(format(&output, Some(quarto_config()), None), output);
+}
+
+#[test]
 fn hashpipe_yaml_wrap_accounts_for_comment_prefix_width() {
     let input = "```{r}\n#| fig-cap: This is a very long caption that should be truncated in the output to ensure that it does not take up too much space in the rendered document. The caption continues with more details about the figure and its significance in the context of the analysis being performed.\n```\n";
     let config = quarto_config();

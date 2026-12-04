@@ -1185,6 +1185,7 @@ golden_test_cases!(
     yaml_empty_metadata_before_rule,
     yaml_metadata_normalization,
     yaml_metadata_opening_blank_not_metadata,
+    yaml_sequence_block_scalar_indent,
     hugo_quoted_heading_shortcode,
     hugo_adjacent_quoted_shortcodes,
     hugo_multiline_shortcode_destinations,

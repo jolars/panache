@@ -893,11 +893,10 @@ finding specifies a different setting.
 
 ### Findings from the nightly audit
 
-- [ ] Preserve YAML block scalars in sequence items. The formatter indents the
-  sequence markers while leaving the scalar content at its original indent.
-  Pandoc accepts the input and rejects the resulting metadata. The first
-  nightly audit run reported four variants, including folded scalars and
-  explicit indentation indicators (`yaml-sequence-block-scalar-indent`).
+- [x] Preserve YAML block scalars in sequence items. Move the body with its
+  containing item or map entry while preserving its relative indentation,
+  including for folded scalars and explicit indentation indicators
+  (`yaml-sequence-block-scalar-indent`).
 
 ## Additional Markdown flavors
 

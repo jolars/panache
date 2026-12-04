@@ -64,8 +64,8 @@
 //! (`real/quarto_frontmatter_keywords`, `whitespace_normalization`,
 //! `non_ascii_scalar`, `quarto_landing_page`,
 //! `folded_description_performance`, `folded_description_short`).
-//! Block scalar (`|`/`>`) interior lines are left verbatim — rule 1
-//! needs a real block-scalar renderer to canonicalize them.
+//! Block scalar bodies inside sequences move with their containing item or map
+//! entry to preserve relative indentation.
 //! Multi-line flow input (containing `\n` between brackets) is still
 //! rejected by the in-tree parser, so the "multi-line input is
 //! sticky" behavior pretty_yaml shows is parked until the parser
@@ -293,6 +293,15 @@ mod tests {
             format_yaml("people:\n- name: Alice\n  age: 30\n- name: Bob\n", &opts),
             "people:\n  - name: Alice\n    age: 30\n  - name: Bob\n"
         );
+    }
+
+    #[test]
+    fn sequence_block_scalar_preserves_body_whitespace() {
+        let opts = YamlFormatOptions::default();
+        let input = "items:\n- |+\n  \tx  \n\n\n";
+        let expected = "items:\n  - |+\n    \tx  \n\n\n";
+        assert_eq!(format_yaml(input, &opts), expected);
+        assert_eq!(format_yaml(expected, &opts), expected);
     }
 
     #[test]

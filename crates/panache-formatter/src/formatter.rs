@@ -129,14 +129,11 @@ pub fn format_tree_with_formatted_code(
 
     let frontmatter_region = metadata::collect_yaml_frontmatter_region(tree);
     #[cfg(not(target_arch = "wasm32"))]
-    let frontmatter_yaml = frontmatter_region
-        .as_ref()
-        .map(|region| region.content.trim_end().to_string());
-
-    #[cfg(not(target_arch = "wasm32"))]
-    let formatted_yaml = if let Some(yaml_content) = frontmatter_yaml.clone() {
-        match crate::yaml_engine::format_yaml_with_config(&yaml_content, config) {
-            Ok(formatted) if formatted != yaml_content => Some((yaml_content, formatted)),
+    let formatted_yaml = if let Some(region) = &frontmatter_region
+        && !region.content.trim().is_empty()
+    {
+        match crate::yaml_engine::format_yaml_with_config(&region.content, config) {
+            Ok(formatted) if formatted != region.content => Some(formatted),
             _ => None,
         }
     } else {
@@ -144,25 +141,19 @@ pub fn format_tree_with_formatted_code(
     };
 
     #[cfg(target_arch = "wasm32")]
-    let formatted_yaml: Option<(String, String)> = None;
+    let formatted_yaml: Option<String> = None;
 
     let mut effective_config = config.clone();
     effective_config.math_signature_scope = resolve_math_signature_scope(tree, config);
     let mut output = Formatter::new(effective_config, formatted_code, range).format(tree);
 
-    if let Some((original_yaml, formatted_yaml)) = formatted_yaml {
+    if let (Some(region), Some(formatted_yaml)) = (frontmatter_region.as_ref(), formatted_yaml) {
         log::debug!(
             "Applying formatted YAML: {} bytes -> {} bytes",
-            original_yaml.len(),
+            region.content.len(),
             formatted_yaml.len()
         );
-        if let Some(region) = frontmatter_region.as_ref()
-            && let Some(replaced) = apply_formatted_yaml_at_range(
-                &output,
-                region,
-                &format!("{}\n", formatted_yaml.trim_end()),
-            )
-        {
+        if let Some(replaced) = apply_formatted_yaml_at_range(&output, region, &formatted_yaml) {
             output = replaced;
         } else {
             log::warn!("Skipping YAML apply: no valid frontmatter region range");

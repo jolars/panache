@@ -720,7 +720,8 @@ Output
 
 Panache normalizes YAML spacing and indentation. It wraps prose in plain YAML
 values and folded text blocks (`>`) using your document's wrapping mode. Literal
-text blocks (`|`) keep their line breaks.
+text blocks (`|`) keep their line breaks. Inside YAML lists, both kinds of text
+block keep their line breaks and move with the surrounding list entry.
 
 Input
 

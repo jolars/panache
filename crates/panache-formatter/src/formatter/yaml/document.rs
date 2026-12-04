@@ -36,9 +36,10 @@
 //! parent block-map's indent; rule 6 leaves already-wrapped containers
 //! in place when they fit, or rewraps via `replace_range` when the
 //! canonical single-line form would overflow). Flow containers with
-//! embedded comments stay verbatim; block-scalar (`|`/`>`) interior
-//! lines are preserved verbatim — rule 1 needs a real block-scalar
-//! renderer to canonicalize their indent.
+//! embedded comments stay verbatim. Block scalars inside sequences
+//! move with their containing item or map entry.
+
+use std::ops::Range;
 
 use panache_parser::SyntaxNode;
 use panache_parser::syntax::{SyntaxKind, SyntaxToken};
@@ -52,14 +53,23 @@ use crate::formatter::sentence_wrap::{self, ResolvedProfile};
 /// [`panache_parser::parser::yaml::parse_yaml_tree`], but any CST node
 /// works for the walk — we descend into it recursively.
 pub(super) fn render(root: &SyntaxNode, opts: &YamlFormatOptions) -> String {
-    let depths = precompute_line_depths(root);
+    let text = root.text().to_string();
+    let scalar_shifts = sequence_block_scalar_shifts(root, &text);
+    let indents = precompute_line_indents(root, &text, &scalar_shifts);
     let raw = walk_with_normalization(root);
-    let indented = apply_canonical_indents(&raw, &depths);
+    let indented = apply_canonical_indents(&raw, &indents);
     let flow_wrapped = apply_flow_wrap(indented, opts);
     let scalar_wrapped = apply_plain_scalar_wrap(flow_wrapped, opts);
-    let stripped = strip_trailing_whitespace_per_line(scalar_wrapped);
-    let collapsed = collapse_blank_line_runs(stripped);
-    normalize_trailing_newline(collapsed)
+    // Wrapping can change offsets before a scalar, so locate protected
+    // bodies in the wrapped buffer.
+    let tree = (!scalar_shifts.is_empty())
+        .then(|| panache_parser::parser::yaml::parse_yaml_tree(&scalar_wrapped))
+        .flatten();
+    let bodies = tree
+        .iter()
+        .flat_map(sequence_block_scalars)
+        .filter_map(|(scalar, _)| block_scalar_body(&scalar_wrapped, &scalar));
+    normalize_whitespace(&scalar_wrapped, bodies)
 }
 
 /// Recursive CST walk producing the raw output. Rules applied during
@@ -344,10 +354,79 @@ fn inner_flow_text(node: &SyntaxNode) -> String {
     inner.trim().to_string()
 }
 
-/// Precompute the canonical indent depth for each line in the CST's
-/// own text (one entry per `\n`-terminated line, plus a trailing entry
-/// for the final unterminated line). `None` means the line passes
-/// through verbatim (whitespace-only, or block-scalar interior).
+fn sequence_block_scalars(root: &SyntaxNode) -> impl Iterator<Item = (SyntaxNode, SyntaxNode)> {
+    root.descendants()
+        .filter(|node| node.kind() == SyntaxKind::YAML_SCALAR)
+        .filter_map(|scalar| {
+            if !scalar.first_token()?.text().starts_with(['|', '>']) {
+                return None;
+            }
+            let parent = scalar.parent()?;
+            let owner = match parent.kind() {
+                SyntaxKind::YAML_BLOCK_SEQUENCE_ITEM => parent,
+                SyntaxKind::YAML_BLOCK_MAP_KEY | SyntaxKind::YAML_BLOCK_MAP_VALUE
+                    if has_block_seq_ancestor(&parent) =>
+                {
+                    parent.parent()?
+                }
+                _ => return None,
+            };
+            Some((scalar, owner))
+        })
+}
+
+fn block_scalar_body(text: &str, scalar: &SyntaxNode) -> Option<Range<usize>> {
+    let start = usize::from(scalar.text_range().start());
+    let end = usize::from(scalar.text_range().end());
+    let start = start + text[start..end].find('\n')? + 1;
+    Some(start..end)
+}
+
+fn sequence_block_scalar_shifts(root: &SyntaxNode, text: &str) -> Vec<(Range<usize>, isize)> {
+    sequence_block_scalars(root)
+        .map(|(scalar, owner)| {
+            let owner_start = usize::from(owner.text_range().start());
+            let owner_col = text[..owner_start]
+                .rsplit('\n')
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .count();
+            let canonical_col = 2 * block_entry_depth(&scalar).saturating_sub(1);
+            let header_start = usize::from(scalar.text_range().start());
+            let header_line_start = text[..header_start].rfind('\n').map_or(0, |nl| nl + 1);
+            // A header on its own line also moves with the owner. On a
+            // shared line the usual indentation and spacing rules move it.
+            let end = usize::from(scalar.text_range().end());
+            let start = if header_line_start > owner_start {
+                // An anchor or tag can precede the header on a separate line.
+                scalar
+                    .parent()
+                    .into_iter()
+                    .flat_map(|parent| parent.children_with_tokens())
+                    .filter_map(|child| child.into_token())
+                    .filter(|token| {
+                        matches!(token.kind(), SyntaxKind::YAML_ANCHOR | SyntaxKind::YAML_TAG)
+                    })
+                    .map(|token| usize::from(token.text_range().start()))
+                    .map(|offset| text[..offset].rfind('\n').map_or(0, |nl| nl + 1))
+                    .find(|&line| line > owner_start && line < header_line_start)
+                    .unwrap_or(header_line_start)
+            } else {
+                block_scalar_body(text, &scalar).map_or(end, |body| body.start)
+            };
+            (start..end, canonical_col as isize - owner_col as isize)
+        })
+        .collect()
+}
+
+enum LineIndent {
+    Canonical(usize),
+    Shift(isize),
+    Preserve,
+}
+
+/// Precompute the indentation edit for each line in the CST.
 ///
 /// This is decoupled from the buffer so that rules 5 and 8 (which can
 /// shift per-line byte counts) don't invalidate rule 1's CST-offset
@@ -355,51 +434,57 @@ fn inner_flow_text(node: &SyntaxNode) -> String {
 /// lines in parallel — none of the in-walk rules add or remove `\n`
 /// for the lines they touch, so buffer line count matches CST line
 /// count.
-fn precompute_line_depths(root: &SyntaxNode) -> Vec<Option<usize>> {
-    let text = root.text().to_string();
+fn precompute_line_indents(
+    root: &SyntaxNode,
+    text: &str,
+    scalar_shifts: &[(Range<usize>, isize)],
+) -> Vec<LineIndent> {
     let mut out = Vec::new();
     let mut line_start = 0usize;
+    let mut scalar_shifts = scalar_shifts.iter().peekable();
     for line in text.split_inclusive('\n') {
-        let trimmed_start = line
-            .find(|c: char| c != ' ' && c != '\t')
-            .unwrap_or(line.len());
-        let depth = if trimmed_start == line.len() {
-            None
+        while scalar_shifts
+            .peek()
+            .is_some_and(|(span, _)| span.end <= line_start)
+        {
+            scalar_shifts.next();
+        }
+        let indent = if let Some((span, shift)) = scalar_shifts.peek()
+            && span.contains(&line_start)
+        {
+            LineIndent::Shift(*shift)
         } else {
-            canonical_indent_depth(root, line_start + trimmed_start)
+            line.find(|c| c != ' ' && c != '\t')
+                .and_then(|offset| canonical_indent_depth(root, line_start + offset))
+                .map_or(LineIndent::Preserve, |depth| {
+                    LineIndent::Canonical(2 * depth)
+                })
         };
-        out.push(depth);
+        out.push(indent);
         line_start += line.len();
     }
     out
 }
 
-/// STYLE.md rule 1: every content line is indented by `2 * depth`
-/// spaces, where `depth` counts the line's containing
-/// `YAML_BLOCK_MAP_ENTRY` + `YAML_BLOCK_SEQUENCE_ITEM` ancestors
-/// (root-level entries/items are depth 1 → 0-space indent). Depths are
-/// precomputed from CST text by [`precompute_line_depths`]; this pass
-/// iterates buffer lines in lockstep and rewrites only the leading-WS
-/// slice of each line. Block-scalar interior lines and whitespace-only
-/// lines (`depth == None`) pass through verbatim.
-fn apply_canonical_indents(raw: &str, depths: &[Option<usize>]) -> String {
+/// Apply the precomputed columns to the normalized buffer in line order.
+fn apply_canonical_indents(raw: &str, indents: &[LineIndent]) -> String {
     let mut out = String::with_capacity(raw.len());
     for (i, line) in raw.split_inclusive('\n').enumerate() {
-        let trimmed_start = line
-            .find(|c: char| c != ' ' && c != '\t')
-            .unwrap_or(line.len());
-        if trimmed_start == line.len() {
-            out.push_str(line);
-            continue;
-        }
-        match depths.get(i).copied().flatten() {
-            Some(depth) => {
-                for _ in 0..depth {
-                    out.push_str("  ");
-                }
-                out.push_str(&line[trimmed_start..]);
+        match *indents.get(i).unwrap_or(&LineIndent::Preserve) {
+            LineIndent::Canonical(spaces) => {
+                out.extend(std::iter::repeat_n(' ', spaces));
+                out.push_str(line.trim_start_matches([' ', '\t']));
             }
-            None => out.push_str(line),
+            // An unindented blank line has no indentation to shift.
+            LineIndent::Shift(shift) if !line.trim_end_matches(['\r', '\n']).is_empty() => {
+                let old_spaces = leading_spaces(line);
+                out.extend(std::iter::repeat_n(
+                    ' ',
+                    old_spaces.saturating_add_signed(shift),
+                ));
+                out.push_str(&line[old_spaces..]);
+            }
+            _ => out.push_str(line),
         }
     }
     out
@@ -497,62 +582,47 @@ fn scalar_value_opens_own_line(scalar: &SyntaxNode, scalar_start: usize) -> bool
         })
 }
 
-/// STYLE.md rule 10: strip trailing ASCII space + tab from every
-/// line. Applied uniformly, including inside `|`/`>` block scalars
-/// (pretty_yaml does the same; this trades semantic strictness in
-/// literal blocks for the "no trailing whitespace anywhere" invariant
-/// that the spec pins). `\r` is preserved so CRLF line endings round
-/// trip.
-fn strip_trailing_whitespace_per_line(buf: String) -> String {
-    if !buf.contains([' ', '\t']) {
-        return buf;
-    }
-    let mut out = String::with_capacity(buf.len());
-    for (i, line) in buf.split('\n').enumerate() {
-        if i > 0 {
-            out.push('\n');
+/// Apply whitespace rules outside sequence block scalar bodies. A blank
+/// line or trailing space inside a scalar can be part of its value.
+fn normalize_whitespace(text: &str, bodies: impl Iterator<Item = Range<usize>>) -> String {
+    let mut bodies = bodies.peekable();
+    let mut out = String::with_capacity(text.len());
+    let mut line_start = 0;
+    let mut trailing_blank = None;
+    for line in text.split_inclusive('\n') {
+        while bodies.peek().is_some_and(|body| body.end <= line_start) {
+            bodies.next();
         }
-        out.push_str(line.trim_end_matches([' ', '\t']));
+        let in_body = bodies.peek().is_some_and(|body| body.contains(&line_start));
+        line_start += line.len();
+        if in_body {
+            out.push_str(line);
+            trailing_blank = None;
+            continue;
+        }
+
+        let (content, ending) = line
+            .strip_suffix('\n')
+            .map_or((line, ""), |content| (content, "\n"));
+        let content = content.trim_end_matches([' ', '\t']);
+        if matches!(content, "" | "\r") {
+            if out.is_empty() || trailing_blank.is_some() {
+                continue;
+            }
+            trailing_blank = Some(out.len());
+        } else {
+            trailing_blank = None;
+        }
+        out.push_str(content);
+        out.push_str(ending);
+    }
+    if let Some(start) = trailing_blank {
+        out.truncate(start);
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
     }
     out
-}
-
-/// STYLE.md rule 7: runs of multiple interior blank lines collapse to
-/// one max; leading blank lines are stripped entirely (mirroring
-/// rule 13's "no trailing blank lines" — preamble whitespace before the
-/// first content line is never meaningful). Applied after rule 10 so
-/// that whitespace-only "blank" lines (which rule 10 reduces to empty)
-/// participate uniformly. A blank line is an empty `""` slot in the
-/// `\n`-split (or `"\r"` for a CRLF-only line).
-fn collapse_blank_line_runs(buf: String) -> String {
-    let lines: Vec<&str> = buf.split('\n').collect();
-    let mut kept: Vec<&str> = Vec::with_capacity(lines.len());
-    let mut prev_blank = false;
-    let mut seen_content = false;
-    for line in lines {
-        let is_blank = line.is_empty() || line == "\r";
-        if is_blank && !seen_content {
-            continue;
-        }
-        if is_blank && prev_blank {
-            continue;
-        }
-        kept.push(line);
-        prev_blank = is_blank;
-        if !is_blank {
-            seen_content = true;
-        }
-    }
-    kept.join("\n")
-}
-
-/// STYLE.md rule 13: a successfully-formatted document ends with
-/// exactly one `\n`. Missing → add one; many → collapse to one.
-fn normalize_trailing_newline(mut buf: String) -> String {
-    let trimmed_len = buf.trim_end_matches('\n').len();
-    buf.truncate(trimmed_len);
-    buf.push('\n');
-    buf
 }
 
 /// STYLE.md rule 6: when a flow container's canonical single-line form

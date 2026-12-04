@@ -29,11 +29,10 @@ the load-bearing invariants.
    Multi-line plain / single-quoted / double-quoted scalar continuation lines
    indent at `2 * entry/item nesting depth` (one level deeper than the default ---
    the value column, not the key column), since the continuation belongs to the
-   value side of the entry. Block-scalar (`|`/`>`) interior lines are currently
-   preserved verbatim --- the indent sits inside one multi-line `YAML_SCALAR`
-   token and full canonicalization needs a real block-scalar renderer (tracked
-   separately; keeps pretty_yaml parity on already-canonical cases, diverges on
-   non-canonical block-scalar indent).
+   value side of the entry. Inside sequences, block scalar (`|` or `>`) bodies
+   shift by the same number of columns as their containing item or map entry.
+   This preserves relative indentation and explicit indentation indicators.
+   Outside sequences, block scalar body indentation is preserved as written.
 
 2. **Sequence items** indented +2 from the parent key (`categories:\n  - foo`,
    never `- foo` at parent column).
@@ -109,8 +108,9 @@ the load-bearing invariants.
 7. **Blank lines:** runs of multiple interior blank lines collapse to one max.
    Leading blank lines (before the first content line) are stripped entirely ---
    mirrors rule 13's no-trailing-blanks invariant; preamble whitespace at the
-   top of a frontmatter document is never meaningful. Cross-validated against
-   pretty_yaml on the `tests/fixtures/yaml_corpus/blank_lines/` cases.
+   top of a frontmatter document is never meaningful. Blank lines in sequence
+   block scalar bodies are preserved. Cross-validated against pretty_yaml on the
+   `tests/fixtures/yaml_corpus/blank_lines/` cases.
 
 8. **Inline comments:** exactly one space before `#`. Applies only to inline
    comments (comments with non-whitespace content earlier on the same line);
@@ -122,11 +122,9 @@ the load-bearing invariants.
 9. **Comment positions** (above key, inline, between keys): preserved. Comments
    are user-authored content.
 
-10. **Trailing whitespace** on every line: stripped. ASCII space and tab only
-    (CRLF round-trips because `\r` is preserved). Applies uniformly, including
-    inside `|`/`>` block scalars --- pretty_yaml does the same; this trades the
-    "trailing space carries semantics inside `|`" YAML-spec quirk for the "no
-    trailing whitespace anywhere" invariant.
+10. **Trailing whitespace** is stripped from ordinary lines. Only ASCII spaces
+    and tabs are removed. Sequence block scalar bodies preserve trailing
+    whitespace as part of the scalar value.
 
 11. **Empty scalars:** `key:` stays `key:`, never canonicalized to `key: null`
     or `key: ""`.
@@ -134,10 +132,10 @@ the load-bearing invariants.
 12. **Key order:** preserved. Frontmatter is content the user wrote; reordering
     would surprise.
 
-13. **Trailing document newline:** always exactly one `\n` at EOF. Missing
-    trailing newline → add one; multiple trailing newlines → collapse to one.
-    Cross-validated against pretty_yaml on the standard zero/one/many cases
-    (`tests/fixtures/yaml_corpus/document/empty.yaml`,
+13. **Trailing document newline:** add a missing final newline and collapse
+    extra trailing newlines. Preserve trailing lines that belong to a sequence
+    block scalar body. Cross-validated against pretty_yaml on the standard
+    zero/one/many cases (`tests/fixtures/yaml_corpus/document/empty.yaml`,
     `missing_trailing_newline.yaml`, `multiple_trailing_newlines.yaml`).
     Whitespace-only inputs (e.g. `"   "`) are out of scope for rule 13 alone ---
     pretty_yaml canonicalizes those more aggressively, and the divergence
