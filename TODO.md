@@ -821,8 +821,8 @@ finding specifies a different setting.
 - [ ] Preserve a Setext heading with indented heading text. Formatting emits a
   fenced code block and leaves the underline as prose
   (`setext-after-indented-prose`).
-- [ ] Keep a compact definition containing a leading HTML comment compact.
-  Inserting a blank line changes the definition body from `Plain` to `Para`
+- [x] Keep a compact definition containing a leading HTML comment compact.
+  Inserting a blank line changed the definition body from `Plain` to `Para`
   (`definition-list-leading-comment`).
 - [ ] Preserve a paragraph inside a quoted HTML div. Adding the missing quote
   marker turns the paragraph into indented code (`lazy-html-in-quote`).

@@ -595,6 +595,7 @@ golden_test_cases!(
     definition_list_bare_marker_body,
     definition_list_heading_content,
     definition_list_in_blockquote,
+    definition_list_leading_comment,
     definition_list_nested_second_term_indent,
     definition_list_nesting,
     definition_list_pandoc_loose_compact,

@@ -296,7 +296,9 @@ that would make the last definition loose.
 
 Tables and HTML comments stay inside the definition they belong to, including in
 Hugo documents. Panache adjusts the indentation of HTML that continues a
-definition so that later blocks remain in the same definition.
+definition so that later blocks remain in the same definition. In Pandoc
+Markdown, Panache keeps a definition compact when an HTML comment precedes its
+plain text.
 
 Input
 

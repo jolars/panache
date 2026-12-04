@@ -1,7 +1,9 @@
 use crate::config::{Flavor, WrapMode};
 use crate::formatter::indent_utils::{calculate_list_item_indent, is_alignable_marker};
 use crate::formatter::inline_layout::{self, WrapStrategy};
-use crate::syntax::{AstNode, DefinitionItem, FencedDiv, SyntaxKind, SyntaxNode};
+use crate::syntax::{
+    AstNode, DefinitionItem, FencedDiv, SyntaxKind, SyntaxNode, text_without_line_prefixes,
+};
 use panache_parser::parser::blocks::definition_lists::try_parse_definition_marker;
 use panache_parser::parser::blocks::headings::{try_parse_atx_heading, try_parse_setext_heading};
 use panache_parser::parser::blocks::horizontal_rules::try_parse_horizontal_rule;
@@ -15,6 +17,25 @@ use super::utils::is_block_element;
 
 fn is_literal_setext_underline(line: &str) -> bool {
     line.starts_with(['=', '-']) && try_parse_setext_heading(&["text\n", line], 0).is_some()
+}
+
+fn is_html_comment_block(block: &SyntaxNode) -> bool {
+    block.kind() == SyntaxKind::HTML_BLOCK_RAW
+        && text_without_line_prefixes(block)
+            .trim_start()
+            .starts_with("<!--")
+}
+
+fn plain_after_leading_definition_comments(definition: &SyntaxNode) -> Option<SyntaxNode> {
+    let mut blocks = definition
+        .children()
+        .filter(|block| block.kind() != SyntaxKind::BLANK_LINE);
+    if !is_html_comment_block(&blocks.next()?) {
+        return None;
+    }
+    blocks
+        .find(|block| !is_html_comment_block(block))
+        .filter(|block| block.kind() == SyntaxKind::PLAIN)
 }
 
 impl Formatter {
@@ -60,16 +81,21 @@ impl Formatter {
 
     pub(super) fn format_definition_item(&mut self, node: &SyntaxNode, indent: usize) {
         let is_compact_by_structure = DefinitionItem::cast(node.clone()).is_none_or(|item| {
-            item.is_compact() || {
-                let mut definitions = item.definitions();
-                definitions.next().is_some_and(|definition| {
-                    definitions.next().is_none()
-                        && definition
-                            .syntax()
-                            .children()
-                            .any(|block| self.continues_tight_definition(&block))
-                })
-            }
+            item.is_compact()
+                || (self.config.dialect() == panache_parser::Dialect::Pandoc
+                    && item.definitions().any(|definition| {
+                        plain_after_leading_definition_comments(definition.syntax()).is_some()
+                    }))
+                || {
+                    let mut definitions = item.definitions();
+                    definitions.next().is_some_and(|definition| {
+                        definitions.next().is_none()
+                            && definition
+                                .syntax()
+                                .children()
+                                .any(|block| self.continues_tight_definition(&block))
+                    })
+                }
         });
         let mut has_blank_between_term_and_first_definition = false;
         let mut seen_term = false;
@@ -155,6 +181,9 @@ impl Formatter {
 
     pub(super) fn format_definition(&mut self, node: &SyntaxNode, indent: usize) {
         let def_indent = indent + 4;
+        let plain_after_comments = (self.config.dialect() == panache_parser::Dialect::Pandoc)
+            .then(|| plain_after_leading_definition_comments(node))
+            .flatten();
         let saved_wrap = Self::reflow_would_promote_a_definition_term(node)
             .then(|| self.config.wrap.replace(WrapMode::Preserve));
         let wrap_mode = self.config.wrap.clone().unwrap_or(WrapMode::Reflow);
@@ -237,6 +266,14 @@ impl Formatter {
                 NodeOrToken::Token(tok) if tok.kind() == SyntaxKind::DEFINITION_MARKER => {}
                 NodeOrToken::Token(tok) if tok.kind() == SyntaxKind::WHITESPACE => {}
                 NodeOrToken::Node(n) => match n.kind() {
+                    SyntaxKind::HTML_BLOCK_RAW
+                        if plain_after_comments.as_ref().is_some_and(|plain| {
+                            n.text_range().start() < plain.text_range().start()
+                        }) =>
+                    {
+                        // The raw emitter removes the source's container prefixes.
+                        self.format_html_block_reindented(n, Some((0, def_indent)));
+                    }
                     SyntaxKind::CODE_BLOCK => {
                         if self.output.ends_with(":   ") {
                             let code =
@@ -274,6 +311,22 @@ impl Formatter {
                         }
                     }
                     SyntaxKind::PLAIN => {
+                        if plain_after_comments.as_ref() == Some(n)
+                            && !self.directive_tracker.is_formatting_ignored()
+                            && crate::directives::collect_inline_directives(n).is_empty()
+                        {
+                            let text = text_without_line_prefixes(n);
+                            if text.trim_start().starts_with("<!--") {
+                                // Keep the relative indent so the inline comment
+                                // does not become a second raw block.
+                                self.append_indented_literal(
+                                    &text,
+                                    &" ".repeat(def_indent),
+                                    def_indent,
+                                );
+                                continue;
+                            }
+                        }
                         if let Some((heading_line, remainder)) =
                             self.leading_atx_heading_with_remainder(n)
                         {
