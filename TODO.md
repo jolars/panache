@@ -244,12 +244,6 @@ analogue; do not re-audit them: call hierarchy, type hierarchy,
 
 ### Block parsing
 
-- [x] Pass the parsed MyST directive opener from document dispatch to the
-  container planner so it can reuse the opening-line decision.
-- [x] Skip the inline executable-code probe when both execution extensions are
-  disabled. Reuse code-span recognition from the inline IR during CST
-  emission, preserving attribute and delimiter behavior.
-
 #### Consolidate container boundary decisions
 
 Frame matching, multiline lookahead, and CST emission can interpret the same
