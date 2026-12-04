@@ -993,15 +993,17 @@ fn plan_reference<'a>(
         {
             return None;
         }
-        if commonmark_container
-            && first_spans.is_none()
-            && vitepress::frame_indent(tail, &raw[..raw.len() - tail.len()]).0 < 4
-            && (try_parse_horizontal_rule(tail.trim_start_matches([' ', '\t'])).is_some()
-                || options.extensions.raw_html
-                    && try_parse_html_block_start(tail.trim_start_matches([' ', '\t']), true)
-                        .is_some_and(|kind| !matches!(kind, HtmlBlockType::Type7)))
-        {
-            return None;
+        if commonmark_container && first_spans.is_none() {
+            let (columns, bytes) = vitepress::frame_indent(tail, &raw[..raw.len() - tail.len()]);
+            let content = &tail[bytes..];
+            if columns < 4
+                && (try_parse_horizontal_rule(content).is_some()
+                    || options.extensions.raw_html
+                        && try_parse_html_block_start(content, true)
+                            .is_some_and(|kind| !matches!(kind, HtmlBlockType::Type7)))
+            {
+                return None;
+            }
         }
         (!is_blank_line(tail)
             && (options.dialect != Dialect::CommonMark
@@ -3722,16 +3724,13 @@ pub(super) fn plan<'a>(
             task_content
         };
         let reference_content = if commonmark
-            && !vitepress_flavor
-            && list_columns > 0
             && remaining.trim_start_matches(' ').starts_with('\t')
-            && commonmark_list_indent(line, list_frame_start, list_columns) < 4
-        {
-            remaining.trim_start_matches([' ', '\t'])
-        } else if commonmark
-            && matches!(planner.frames.last(), Some(Frame::Quote(_)))
-            && remaining.trim_start_matches(' ').starts_with('\t')
-            && vitepress::frame_indent(remaining, &line[..line.len() - remaining.len()]).0 < 4
+            && ((!vitepress_flavor
+                && list_columns > 0
+                && commonmark_list_indent(line, list_frame_start, list_columns) < 4)
+                || (matches!(planner.frames.last(), Some(Frame::Quote(_)))
+                    && vitepress::frame_indent(remaining, &line[..line.len() - remaining.len()]).0
+                        < 4))
         {
             remaining.trim_start_matches([' ', '\t'])
         } else {
