@@ -32,6 +32,7 @@ use super::container_prefix::{
 };
 
 /// A directive's closer, checked in the frame where its opener appeared.
+#[derive(PartialEq, Eq)]
 pub(crate) struct DirectiveCloser {
     pub fence_char: u8,
     pub fence_count: usize,

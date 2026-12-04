@@ -355,6 +355,7 @@ fn plan<'a>(
     let mut blocks = Vec::new();
     let mut divs = Vec::new();
     let mut math = ParagraphMath::default();
+    let mut fence_lookahead = containers::FenceLookahead::default();
     let mut display_closers = containers::DisplayMathClosers::default();
     let mut jupyter_math = None::<JupyterMathLookahead>;
     let mut pos = 0;
@@ -492,6 +493,7 @@ fn plan<'a>(
                         outer_div_indent: divs.last().copied(),
                         html_closer_line,
                         display_closers: &mut display_closers,
+                        fence_lookahead: &mut fence_lookahead,
                         first_directive_open,
                     },
                     &mut blocks,
@@ -518,13 +520,17 @@ fn plan<'a>(
             && let Some(fence) = try_parse_fence_open(line, options.dialect)
             && fence_enabled(&fence, options)
             && (commonmark || fresh || (fence.fence_char != '~' && indent == 0))
-            && let Some(body) = plan_fence_body(
-                &StrippedLines::new(lines, pos, &prefix),
-                &fence,
-                options.dialect,
-                None,
-                |_, _, _| true,
-            )
+            && let Some(body) = if commonmark {
+                plan_fence_body(
+                    &StrippedLines::new(lines, pos, &prefix),
+                    &fence,
+                    options.dialect,
+                    None,
+                    |_, _, _| true,
+                )
+            } else {
+                fence_lookahead.take_root(lines, pos, &fence, options)
+            }
         {
             let start = pos;
             pos = body.end;
@@ -856,6 +862,7 @@ fn plan<'a>(
                     outer_div_indent: divs.last().copied(),
                     html_closer_line,
                     display_closers: &mut display_closers,
+                    fence_lookahead: &mut fence_lookahead,
                     first_directive_open: None,
                 },
                 &mut blocks,
@@ -885,6 +892,7 @@ fn plan<'a>(
                     outer_div_indent: divs.last().copied(),
                     html_closer_line,
                     display_closers: &mut display_closers,
+                    fence_lookahead: &mut fence_lookahead,
                     first_directive_open: None,
                 },
                 &mut blocks,
@@ -953,6 +961,7 @@ fn plan<'a>(
                     outer_div_indent: divs.last().copied(),
                     html_closer_line,
                     display_closers: &mut display_closers,
+                    fence_lookahead: &mut fence_lookahead,
                     first_directive_open: None,
                 },
                 &mut blocks,

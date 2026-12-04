@@ -293,7 +293,7 @@ lossless CST.
   the transition. Start with lazy quote lines that change list marker type
   and list boundaries following unfinished display math.
 
-- [ ] Reuse fence plans from Pandoc's parent-frame and lazy footnote and
+- [x] Reuse fence plans from Pandoc's parent-frame and lazy footnote and
   definition-body lookahead. Both run their own closer scans before dispatch
   plans the fence.
 

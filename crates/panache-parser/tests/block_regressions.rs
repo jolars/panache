@@ -7756,6 +7756,97 @@ fn quarto_hashpipe_options_use_each_lines_resolved_quote_prefix() {
 }
 
 #[test]
+fn pandoc_list_fence_can_open_in_the_parent_frame() {
+    use panache_parser::syntax::{AstNode, CodeBlock};
+
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for (source, parent) in [
+        ("- Item\n```text\npayload\n```\n", K::DOCUMENT),
+        (
+            "Intro.\n\n> - Item\n> ```text\n> payload\n> ```\n",
+            K::BLOCK_QUOTE,
+        ),
+    ] {
+        let tree = check(source, &options);
+        let code = tree.descendants().find_map(CodeBlock::cast).unwrap();
+        assert_eq!(code.syntax().parent().unwrap().kind(), parent, "{source}");
+        assert_eq!(code.code_source(), "payload\n", "{source}");
+    }
+}
+
+#[test]
+fn pandoc_tabbed_fences_keep_their_quote_depth() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for (source, depth) in [
+        ("- > - \n\t```text\n  ```\n", 1),
+        ("> > \n>\t```text\n```\n", 2),
+    ] {
+        let tree = check(source, &options);
+        let fence = tree
+            .descendants()
+            .find(|node| node.kind() == K::CODE_BLOCK)
+            .unwrap_or_else(|| panic!("missing fence in {source:?}"));
+        assert_eq!(fence.parent().unwrap().kind(), K::BLOCK_QUOTE, "{source:?}");
+        assert_eq!(
+            fence
+                .ancestors()
+                .filter(|node| node.kind() == K::BLOCK_QUOTE)
+                .count(),
+            depth,
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn pandoc_lazy_definition_fence_respects_container_boundaries() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for (source, kind, count) in [
+        (
+            "Term\n: Body\n  Second\n```text\n- Sibling\n    ```\n",
+            K::LIST,
+            1,
+        ),
+        (
+            "Term\n: Body\n  Second\n```text\n: Another definition\n    ```\n",
+            K::DEFINITION,
+            2,
+        ),
+        (
+            ":::: block\nTerm\n:   Body\n    Second\n```text\n:::\n    ```\n",
+            K::DIV_FENCE_CLOSE,
+            1,
+        ),
+    ] {
+        let tree = check(source, &options);
+        assert_eq!(
+            tree.descendants()
+                .filter(|node| node.kind() == kind)
+                .count(),
+            count,
+            "{source:?}"
+        );
+        assert!(
+            !tree
+                .descendants()
+                .any(|node| node.kind() == K::CODE_FENCE_OPEN),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn pandoc_short_tabbed_closer_puts_a_lazy_definition_fence_in_the_quote() {
+    let source = "> Term\n> :   Body\n>     Second\n> ```text\n>\t```\n";
+    let tree = check(source, &ParserOptions::for_flavor(Flavor::Pandoc));
+    let fence = tree
+        .descendants()
+        .find(|node| node.kind() == K::CODE_BLOCK)
+        .unwrap();
+    assert_eq!(fence.parent().unwrap().kind(), K::BLOCK_QUOTE);
+}
+
+#[test]
 fn pandoc_fenced_footnote_code_preserves_short_lazy_indent() {
     use panache_parser::syntax::{AstNode, CodeBlock};
 

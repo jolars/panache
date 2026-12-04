@@ -438,7 +438,7 @@ impl InfoString {
 }
 
 /// Information about a detected code fence opening.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FenceInfo {
     pub fence_char: char,
     pub fence_count: usize,
@@ -1129,6 +1129,12 @@ impl FenceBody {
             opening_indent: 0,
             prefixes: Vec::new(),
         }
+    }
+
+    pub(crate) fn relative_to(mut self, start: usize) -> Self {
+        self.end -= start;
+        self.closer = self.closer.map(|closer| closer - start);
+        self
     }
 
     pub(crate) fn closed(&self) -> bool {
