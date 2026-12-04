@@ -1,0 +1,9 @@
+[ Para [ Str "Intro" ]
+, BulletList [ [ Plain [ Str "Item" ] ] ]
+, BlockQuote
+    [ Para [ Str "Quoted" , Space , Str "intro" ]
+    , OrderedList
+        ( 3 , Decimal , Period )
+        [ [ Plain [ Str "Quoted" , Space , Str "item" ] ] ]
+    ]
+]

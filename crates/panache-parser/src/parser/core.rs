@@ -42,7 +42,7 @@ use super::blocks::indented_code::{
     emit_planned_indented_code_block, emit_vitepress_indented_code, vitepress_indented_code_end,
 };
 use super::blocks::line_blocks::{PreparedLineBlock, is_bare_marker, try_parse_line_block_start};
-use super::blocks::lists::{ListMarker, OpenListHint, marker_start_number, try_parse_list_marker};
+use super::blocks::lists::{ListMarker, OpenListHint, try_parse_list_marker};
 use super::blocks::metadata::{
     YamlContentOutcome, collect_yaml_content, emit_mmd_title_block, emit_pandoc_title_block,
     emit_yaml_block, find_yaml_block_closing_pos, is_metadata_open_delim, mmd_title_block_end,
@@ -863,16 +863,18 @@ fn plan<'a>(
         {
             continue;
         } else if indent < 4
-            && (fresh || commonmark)
+            && (fresh || commonmark || options.extensions.lists_without_preceding_blankline)
             && (matches!(marker, Some(b'-' | b'+' | b'*' | b'0'..=b'9'))
                 || options.extensions.fancy_lists
                     && matches!(marker, Some(b'#' | b'(' | b'a'..=b'z' | b'A'..=b'Z'))
                 || options.extensions.example_lists && matches!(marker, Some(b'(' | b'@')))
             && let Some(first) = try_parse_list_marker(line, options, OpenListHint::None)
             && (fresh
-                || !commonmark
-                || (marker_start_number(&first.marker).is_none_or(|start| start == 1)
-                    && !is_blank_line(&line[indent_bytes + first.marker_len..])))
+                || containers::list_interrupts_paragraph(
+                    &first,
+                    &content[first.marker_len..],
+                    options,
+                ))
             && plan_containers(
                 lines,
                 &mut pos,

@@ -553,7 +553,7 @@ fn pandoc_list_continues(
             .is_some_and(|next| markers_match(first, &next.marker, options.dialect))
 }
 
-fn list_interrupts_quote_paragraph(
+pub(super) fn list_interrupts_paragraph(
     marker: &ListMarkerMatch,
     tail: &str,
     options: &ParserOptions,
@@ -561,7 +561,7 @@ fn list_interrupts_quote_paragraph(
     if options.dialect == Dialect::CommonMark {
         marker_start_number(&marker.marker).is_none_or(|start| start == 1) && !is_blank_line(tail)
     } else {
-        false
+        options.extensions.lists_without_preceding_blankline
     }
 }
 
@@ -1383,7 +1383,7 @@ pub(super) fn plan<'a>(
                 if commonmark {
                     let (_, indent) = leading_indent(remaining);
                     let tail = &remaining[indent + next.marker_len..];
-                    list_interrupts_quote_paragraph(next, tail, options)
+                    list_interrupts_paragraph(next, tail, options)
                 } else {
                     matches!(planner.frames.get(matched), Some(Frame::Item { .. }))
                 }
@@ -2727,8 +2727,7 @@ pub(super) fn plan<'a>(
                         && marker(remaining, options).is_some_and(|next| {
                             let (_, indent) = leading_indent(remaining);
                             let tail = &remaining[indent + next.marker_len..];
-                            !list_interrupts_quote_paragraph(&next, tail, options)
-                                && !options.extensions.lists_without_preceding_blankline
+                            !list_interrupts_paragraph(&next, tail, options)
                         })))
             {
                 // Missing quote markers do not erase the indent of an
@@ -3185,9 +3184,15 @@ pub(super) fn plan<'a>(
                     break;
                 }
                 if !commonmark
-                    && matches!(planner.frames.last(), Some(Frame::Item { .. }))
-                    && list_columns > 0
-                    && pandoc_list_setext_indent(line, list_columns)
+                    && match planner.frames.last() {
+                        Some(Frame::Item { .. }) => {
+                            list_columns > 0 && pandoc_list_setext_indent(line, list_columns)
+                        }
+                        Some(Frame::Quote(_)) => {
+                            options.extensions.lists_without_preceding_blankline && indent == 0
+                        }
+                        _ => false,
+                    }
                     && try_parse_setext_heading(&["text\n", remaining], 0).is_some()
                     && planner.paragraph.text().lines().count() == 1
                     && !planner.paragraph.text().trim().is_empty()
@@ -3222,7 +3227,7 @@ pub(super) fn plan<'a>(
                     && matches!(planner.events.last(), Some(Event::Reference(..)));
                 if (!planner.paragraph.is_empty() || after_reference)
                     && (commonmark || (in_quote && !marked_quote_in_item))
-                    && !list_interrupts_quote_paragraph(&next, tail, options)
+                    && !list_interrupts_paragraph(&next, tail, options)
                 {
                     opener_as_text = true;
                     break;

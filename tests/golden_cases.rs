@@ -1403,6 +1403,7 @@ golden_test_cases!(
     pandoc_list_marker_after_pending_math,
     pandoc_quoted_lazy_list_type_change,
     pandoc_lazy_quote_list_transition,
+    pandoc_list_without_preceding_blankline,
     pandoc_unfinished_math_list_boundary,
     pandoc_display_math_list_markers,
     pandoc_quote_rule_after_lazy_html,

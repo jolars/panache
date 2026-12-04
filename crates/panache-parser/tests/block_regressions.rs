@@ -1767,6 +1767,44 @@ fn quarto_list_and_quote_options_preserve_cst() {
 }
 
 #[test]
+fn pandoc_list_interruption_respects_the_blank_line_extension() {
+    let mut options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for (input, owner) in [
+        ("Intro\n- Item\n", K::DOCUMENT),
+        ("> Intro\n> - Item\n", K::BLOCK_QUOTE),
+        ("> Intro\n> 3. Item\n", K::BLOCK_QUOTE),
+        ("> Intro\n- Item\n", K::DOCUMENT),
+    ] {
+        options.extensions.lists_without_preceding_blankline = false;
+        assert!(
+            !check(input, &options)
+                .descendants()
+                .any(|node| node.kind() == K::LIST),
+            "{input:?}"
+        );
+
+        options.extensions.lists_without_preceding_blankline = true;
+        let list = check(input, &options)
+            .descendants()
+            .find(|node| node.kind() == K::LIST)
+            .unwrap_or_else(|| panic!("expected a list in {input:?}"));
+        assert_eq!(list.parent().unwrap().kind(), owner, "{input:?}");
+    }
+}
+
+#[test]
+fn pandoc_list_interruption_preserves_quoted_setext_headings() {
+    let mut options = ParserOptions::for_flavor(Flavor::Pandoc);
+    options.extensions.lists_without_preceding_blankline = true;
+    let tree = check("> Intro\n> -\n", &options);
+    let quote = tree.first_child().unwrap();
+    assert_eq!(
+        quote.children().map(|node| node.kind()).collect::<Vec<_>>(),
+        [K::HEADING]
+    );
+}
+
+#[test]
 fn quarto_chained_container_edits_preserve_cst() {
     let options = ParserOptions::for_flavor(Flavor::Quarto);
     let mut text = format!(

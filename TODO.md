@@ -299,15 +299,20 @@ lossless CST.
   the transition. Start with lazy quote lines that change list marker type
   and list boundaries following unfinished display math.
 
+- [ ] Reuse fence plans from Pandoc's parent-frame and lazy footnote and
+  definition-body lookahead. Both run their own closer scans before dispatch
+  plans the fence.
+
+- [ ] Share closer and prefix planning for fenced math. Body containers,
+  alternating lists and quotes, and simple list and quote stacks still have
+  separate scan paths.
+
 ### Issues
 
 Note any known parser issues here.
 
-- [ ] Honor `lists-without-preceding-blankline` when a list interrupts prose.
-  With the extension enabled, Panache keeps `Intro` followed by `- Item` in
-  one paragraph, including when both lines have quote markers. Pandoc 3.14
-  opens a list in both cases with
-  `pandoc -f markdown+lists_without_preceding_blankline -t native`.
+- [x] Honor `lists-without-preceding-blankline` when a list interrupts prose at
+  the document root or on a marked line in a block quote.
 
 - [ ] Stop letting `pandoc_ast.rs` drift into a second-stage parser. Load-
   bearing byte-walkers (`split_html_block_by_tags`, `parse_pandoc_blocks`
