@@ -81,6 +81,7 @@ use super::super::blocks::vitepress_containers::{
     self as vitepress, Boundary, Leaf as VitePressLeaf, OpenContainer,
 };
 use super::super::diagnostics::Diagnostics;
+use super::super::inlines::inline_footnotes::try_parse_footnote_reference;
 use super::super::inlines::math::pending_jupyter_math;
 use super::super::inlines::sink::{InjectedMarker, MarkerInjectingSink};
 use super::super::utils::container_stack::{
@@ -2047,6 +2048,12 @@ pub(super) fn plan<'a>(
                 && planner.paragraph.text().lines().nth(1).is_none()
                 && try_parse_setext_heading(&[planner.paragraph.text(), remaining], 0).is_some();
             let active_body = matches!(unmatched, Some(Frame::Definition { .. } | Frame::Footnote));
+            // Pandoc ends a lazy footnote body at a line starting with a
+            // reference label. An indented line has matched the footnote frame.
+            let starts_note_reference = !commonmark
+                && matches!(unmatched, Some(Frame::Footnote))
+                && try_parse_footnote_reference(remaining.trim_start_matches(' '))
+                    .is_some_and(|(_, label)| !label.contains([' ', '\t']));
             let open_commonmark_definition = commonmark
                 && matched + 1 == planner.frames.len()
                 && matches!(unmatched, Some(Frame::Definition { .. }))
@@ -2487,6 +2494,7 @@ pub(super) fn plan<'a>(
                 || continues_after_special_block
                 || continues_after_pandoc_block)
                 && !is_blank_line(remaining)
+                && !starts_note_reference
                 && !planner.frames[matched..]
                     .iter()
                     .any(|frame| matches!(frame, Frame::Admonition { .. }))

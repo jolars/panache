@@ -680,6 +680,7 @@ golden_test_cases!(
     footnote_definition_list,
     footnote_definition_in_list_item,
     footnote_defs_consecutive_no_blanks,
+    footnote_reference_ends_lazy_definition,
     four_space_rule_bullet,
     four_space_rule_continuation,
     four_space_rule_ordered,
