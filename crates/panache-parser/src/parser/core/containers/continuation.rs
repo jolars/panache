@@ -48,7 +48,7 @@ impl DisplayMathClosers {
         display: OpenDisplayMath,
     ) -> Option<usize> {
         let (cursor, delimiter) = match display {
-            OpenDisplayMath::Dollars(2 | 3) => (&mut self.dollars, "$$"),
+            OpenDisplayMath::Dollars(_) => (&mut self.dollars, "$$"),
             OpenDisplayMath::SingleBrackets => (&mut self.single_brackets, r"\]"),
             OpenDisplayMath::DoubleBrackets => (&mut self.double_brackets, r"\\]"),
             _ => return None,
@@ -91,14 +91,21 @@ impl<'a> Planner<'a, '_> {
         remaining: &str,
         matched: usize,
         outer_div_indent: Option<usize>,
+        verified_tail: bool,
     ) -> bool {
         let options = self.options;
         let unmatched = &self.frames[matched..];
-        (unmatched.is_empty()
-            || options.dialect == Dialect::Pandoc
-                && unmatched
-                    .iter()
-                    .all(|frame| matches!(frame, Frame::Quote(_) | Frame::Item { .. })))
+        let lazy = options.dialect == Dialect::Pandoc
+            && unmatched.iter().all(|frame| {
+                matches!(frame, Frame::Quote(_) | Frame::Item { .. })
+                    || (verified_tail
+                        && matches!(unmatched.first(), Some(Frame::Quote(_)))
+                        && matches!(frame, Frame::List { .. }))
+            })
+            && (!verified_tail
+                || !matches!(unmatched.first(), Some(Frame::Quote(_)))
+                || marker(remaining, options).is_none());
+        (unmatched.is_empty() || lazy)
             && !(options.extensions.fenced_divs
                 && is_div_closing_fence(remaining)
                 && (outer_div_indent.is_some_and(|indent| {
@@ -133,7 +140,7 @@ impl<'a> Planner<'a, '_> {
             if list_transition.is_some()
                 || myst_close.is_some()
                 || is_blank_line(remaining)
-                || !self.math_can_hold_line(line, remaining, matched, outer_div_indent)
+                || !self.math_can_hold_line(line, remaining, matched, outer_div_indent, true)
                 || (matches!(self.frames.get(matched), Some(Frame::Item { .. }))
                     && marker(remaining, self.options).is_some())
             {

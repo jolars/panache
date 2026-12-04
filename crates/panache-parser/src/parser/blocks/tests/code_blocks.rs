@@ -1082,6 +1082,34 @@ fn nested_list_marker_can_be_display_math_within_the_same_item() {
 }
 
 #[test]
+fn list_markers_inside_pandoc_display_math_stay_literal() {
+    let mut brackets = single_backslash_math_options();
+    brackets.extensions.tex_math_double_backslash = true;
+    for (input, config) in [
+        ("> - $$\n>   - x% comment\ny$$\n", ParserOptions::default()),
+        ("> - $$$$\n>   - x\n>   $$$$\n", ParserOptions::default()),
+        (concat!("- ", r"\\\[", "\n  - x\n  \\]\n"), brackets),
+    ] {
+        let tree = parse_blocks_with_config(input, &config);
+        assert_eq!(tree.text().to_string(), input);
+        assert_eq!(
+            find_all(&tree, SyntaxKind::DISPLAY_MATH).len(),
+            1,
+            "{input:?}"
+        );
+        assert_eq!(find_all(&tree, SyntaxKind::LIST_ITEM).len(), 1, "{input:?}");
+    }
+}
+
+#[test]
+fn unfinished_math_preserves_inline_html_comment() {
+    let input = "- $$\n  <!-- comment\n  - hidden\n  -->\n";
+    let tree = parse_blocks(input);
+    assert_eq!(tree.text().to_string(), input);
+    assert_eq!(find_all(&tree, SyntaxKind::LIST_ITEM).len(), 1);
+}
+
+#[test]
 fn display_math_lookahead_cannot_cross_the_next_item() {
     for (input, options) in [
         ("- $$\n  - child\n- $$\n", ParserOptions::default()),

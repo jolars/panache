@@ -1404,6 +1404,7 @@ golden_test_cases!(
     pandoc_quoted_lazy_list_type_change,
     pandoc_lazy_quote_list_transition,
     pandoc_unfinished_math_list_boundary,
+    pandoc_display_math_list_markers,
     pandoc_quote_rule_after_lazy_html,
     pandoc_rule_after_bare_item,
     pandoc_lazy_quote_in_nested_list_div,

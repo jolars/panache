@@ -51,6 +51,11 @@ fn scan_bracket_delimiters(
                 } else if single && bytes[i..].starts_with(br"\[") {
                     state = Some(OpenDisplayMath::SingleBrackets);
                     i += 2;
+                } else if bytes[i] == b'\\'
+                    && let Some((len, ..)) =
+                        crate::parser::inlines::escapes::try_parse_escape(&line[i..])
+                {
+                    i += len;
                 } else {
                     i += 1;
                 }

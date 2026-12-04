@@ -1275,3 +1275,21 @@ fn quoted_item_lazy_deeper_marker_stays_in_item_text() {
         );
     }
 }
+
+#[test]
+fn lazy_bare_bullet_starts_list_beside_ordered_list() {
+    let input = "> 1. A\n2. B\n-\n";
+    let tree = parse_blocks(input);
+    assert_eq!(tree.text().to_string(), input);
+    let quote = tree
+        .children()
+        .find(|node| node.kind() == SyntaxKind::BLOCK_QUOTE)
+        .unwrap();
+    assert_eq!(
+        quote
+            .children()
+            .filter(|node| node.kind() == SyntaxKind::LIST)
+            .count(),
+        2
+    );
+}

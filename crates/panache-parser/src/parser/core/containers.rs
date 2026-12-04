@@ -1371,7 +1371,7 @@ pub(super) fn plan<'a>(
         if sibling.is_none()
             && new_list.is_none()
             && planner.math.holds(remaining, options)
-            && planner.math_can_hold_line(line, remaining, matched, outer_div_indent)
+            && planner.math_can_hold_line(line, remaining, matched, outer_div_indent, false)
             && !(try_parse_setext_heading(&["text\n", remaining], 0).is_some()
                 && (commonmark
                     || (planner.math.lines == 1 && planner.paragraph_kind == K::PARAGRAPH)))
@@ -1415,6 +1415,14 @@ pub(super) fn plan<'a>(
                 }
                 new_list = Some((remaining, next));
             } else if !interrupts {
+                if !commonmark && options.extensions.raw_html && opens_inline_comment(remaining) {
+                    let ops = container_ops(&planner.frames);
+                    let mut prefix =
+                        block_prefix(&ops, &planner.frames, false, outer_div_indent, options);
+                    prefix.lazy_blockquote_gobble = true;
+                    inline_comment_end =
+                        html_closers.find(&StrippedLines::new(lines, pos, &prefix), "-->");
+                }
                 if commonmark
                     && planner.paragraph_kind == K::PLAIN
                     && matches!(planner.frames.last(), Some(Frame::Item { .. }))
@@ -1876,6 +1884,7 @@ pub(super) fn plan<'a>(
         }
         if !commonmark
             && sibling.is_none()
+            && new_list.is_none()
             && matched < planner.frames.len()
             && remaining.starts_with(['=', '-'])
             && matches!(planner.frames.last(), Some(Frame::Item { .. }))

@@ -1,0 +1,3 @@
+[extensions]
+tex-math-single-backslash = true
+tex-math-double-backslash = true
