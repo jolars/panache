@@ -652,7 +652,7 @@ fn format_inline_node_with_options(
             let content = display_math.content();
 
             if display_math.has_unescaped_single_dollar_in_content() {
-                return node.text().to_string();
+                return text_without_line_prefixes(node);
             }
 
             let opening_value = display_math
