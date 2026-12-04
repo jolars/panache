@@ -874,6 +874,7 @@ golden_test_cases!(
     math_binary_relation_lhs_experimental,
     math_blockquote_experimental,
     math_lone_dollar_in_containers,
+    math_verbatim_command_payload,
     math_delimited_body_trailing_break_experimental,
     math_embedded_environment_experimental,
     issue_516_math_control_space_idempotency,

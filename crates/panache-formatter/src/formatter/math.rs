@@ -29,8 +29,8 @@ use std::borrow::Cow;
 use crate::config::{MathDelimiterStyle, MathMode};
 use crate::formatter::Formatter;
 use crate::syntax::{
-    DisplayMath, InlineMath, LatexCommand, MathContent, MathSubscript, MathSuperscript, SyntaxKind,
-    SyntaxNode, math_diagnostics,
+    DisplayMath, InlineMath, LatexCommand, MathCommand, MathContent, MathSubscript,
+    MathSuperscript, SyntaxKind, SyntaxNode, math_diagnostics,
 };
 use panache_parser::parser::math::{MathParseOptions, parse_math_content};
 use panache_parser::semantic::math::SignatureScope;
@@ -376,6 +376,7 @@ enum VerbatimReason {
     MissingNestedCommentLowering,
     UnescapedLoneDollar,
     UnprovenArgumentDomain,
+    VerbatimCommand,
 }
 
 impl VerbatimReason {
@@ -388,6 +389,7 @@ impl VerbatimReason {
             Self::MissingNestedCommentLowering => "missing-nested-comment-lowering",
             Self::UnescapedLoneDollar => "unescaped-lone-dollar",
             Self::UnprovenArgumentDomain => "unproven-argument-domain",
+            Self::VerbatimCommand => "verbatim-command",
         }
     }
 }
@@ -462,6 +464,20 @@ fn format_math_outcome(input: &str, opts: &MathFormatOptions) -> FormatMathOutco
             bookdown_equation_labels: opts.bookdown_equation_labels,
         },
     ));
+    if tree
+        .descendants()
+        .filter_map(MathCommand::cast)
+        .any(|command| {
+            command
+                .name_token()
+                .is_some_and(|token| token.text() == r"\verb")
+        })
+    {
+        return FormatMathOutcome {
+            output: None,
+            route: FormatRoute::Verbatim(VerbatimReason::VerbatimCommand),
+        };
+    }
     if !math_diagnostics(&tree).is_empty() {
         return FormatMathOutcome {
             output: None,

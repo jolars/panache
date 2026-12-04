@@ -57,6 +57,8 @@ Returned without a math-content rewrite, never reflowed:
    whitespace-only proven argument containing a comment, multiple environments
    in one punctuation segment, unbalanced ordinary delimiters, and mixed free
    segments containing a comment or authored `\\`.
+7. The content contains `\verb` or `\verb*`. The parser has no boundary for the
+   literal payload, where operators and spaces must stay as authored.
 
 Text-domain, unknown, unmatched, over-attached, and document-redefined command
 arguments are opaque preservation islands when the surrounding expression can
