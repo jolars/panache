@@ -30,10 +30,14 @@ pub(super) fn format_heading(node: &SyntaxNode, config: &FormatContext) -> Strin
                 .descendants_with_tokens()
                 .filter_map(NodeOrToken::into_token)
                 .any(|token| {
-                    token.kind() == SyntaxKind::HARD_LINE_BREAK && token.text().contains('\n')
+                    (token.kind() == SyntaxKind::HARD_LINE_BREAK && token.text().contains('\n'))
+                        || (token.kind() == SyntaxKind::NEWLINE
+                            && token.parent().is_some_and(|parent| {
+                                matches!(parent.kind(), SyntaxKind::EMPHASIS | SyntaxKind::STRONG)
+                            }))
                 }))
     {
-        // ATX syntax cannot hold a hard break within a heading. VitePress
+        // A line break inside emphasis would end an ATX heading. VitePress
         // also omits soft breaks from the anchor text.
         let text = text_without_line_prefixes(node);
         let text = text.trim_end_matches(['\r', '\n']);
