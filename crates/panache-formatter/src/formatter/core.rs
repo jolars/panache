@@ -1129,11 +1129,10 @@ pub(super) fn normalize_attribute_text(attr_text: &str, expand_unnumbered: bool)
                 classes.push(&inner[r.clone()])
             }
             AttrComponent::KeyValue { key, value, .. } => {
-                let value = strip_attr_value_quotes(&inner[value.clone()]);
                 key_values.push(format!(
-                    "{}=\"{}\"",
+                    "{}={}",
                     &inner[key.clone()],
-                    value.replace('"', "\\\"")
+                    quote_attribute_value(&inner[value.clone()])
                 ));
             }
         }
@@ -1153,14 +1152,30 @@ pub(super) fn normalize_attribute_text(attr_text: &str, expand_unnumbered: bool)
     out
 }
 
-fn strip_attr_value_quotes(raw: &str) -> &str {
-    match raw.as_bytes().first() {
-        Some(&q @ (b'"' | b'\'')) => {
-            let inner = &raw[1..];
-            inner.strip_suffix(q as char).unwrap_or(inner)
-        }
-        _ => raw,
+fn quote_attribute_value(raw: &str) -> String {
+    if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+        return raw.to_string();
     }
+
+    let value = raw
+        .strip_prefix('\'')
+        .and_then(|value| value.strip_suffix('\''))
+        .unwrap_or(raw);
+    let mut quoted = String::with_capacity(value.len() + 2);
+    let mut chars = value.chars();
+    quoted.push('"');
+    while let Some(ch) = chars.next() {
+        if ch == '"' {
+            quoted.push('\\');
+        }
+        quoted.push(ch);
+        if ch == '\\' {
+            // Copy an existing escape as a pair so its quote is not escaped twice.
+            quoted.push(chars.next().unwrap_or('\\'));
+        }
+    }
+    quoted.push('"');
+    quoted
 }
 
 /// Render a `SPAN_ATTRIBUTES` node, collapsing interior whitespace runs to a

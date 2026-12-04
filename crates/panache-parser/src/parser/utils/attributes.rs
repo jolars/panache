@@ -384,11 +384,14 @@ pub fn attribute_content_spans(content: &str) -> Option<AttributeSpans> {
             if pos < bytes.len() && (bytes[pos] == b'"' || bytes[pos] == b'\'') {
                 let quote = bytes[pos];
                 pos += 1; // opening quote
-                while pos < bytes.len() && bytes[pos] != quote {
+                while let Some(&byte) = bytes.get(pos) {
                     pos += 1;
-                }
-                if pos < bytes.len() {
-                    pos += 1; // closing quote
+                    if byte == quote {
+                        break;
+                    }
+                    if byte == b'\\' && pos < bytes.len() {
+                        pos += 1;
+                    }
                 }
             } else {
                 while pos < bytes.len() && !bytes[pos].is_ascii_whitespace() && bytes[pos] != b'}' {

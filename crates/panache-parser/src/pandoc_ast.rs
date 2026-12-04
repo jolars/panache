@@ -19,6 +19,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use crate::SyntaxNode;
+use crate::parser::inlines::escapes::try_parse_escape;
 use crate::parser::utils::attributes::decode_html_attr_entities;
 use crate::syntax::{
     AstNode, CodeBlock, ExampleListMarker, LinkDest, List, ListItem, ReferenceDefinition,
@@ -1944,9 +1945,7 @@ fn attr_node_is_structured(node: &SyntaxNode) -> bool {
 
 /// Build an `Attr` from an `ATTRIBUTE` node, reading structured `ATTR_*`
 /// children when the parser emitted them and otherwise reparsing the opaque
-/// `{...}` body. The structured path mirrors [`parse_attr_block`] semantics
-/// (only `.`-prefixed tokens are classes; values strip a `"` pair) so projector
-/// output is unchanged.
+/// `{...}` body.
 fn attr_from_attribute_node(attr_node: &SyntaxNode) -> Attr {
     if !attr_node_is_structured(attr_node) {
         let raw = attr_node.text().to_string();
@@ -1980,7 +1979,7 @@ fn read_bare_attr_children(node: &SyntaxNode) -> Attr {
                 if let Some(kv) = el.as_node() {
                     let key = attr_kv_child_text(kv, SyntaxKind::ATTR_KEY);
                     if !key.is_empty() {
-                        let value = strip_attr_value_quotes(&attr_kv_child_text(
+                        let value = read_pandoc_attribute_value(&attr_kv_child_text(
                             kv,
                             SyntaxKind::ATTR_VALUE,
                         ));
@@ -2001,12 +2000,20 @@ fn attr_kv_child_text(kv: &SyntaxNode, kind: SyntaxKind) -> String {
         .unwrap_or_default()
 }
 
-fn strip_attr_value_quotes(raw: &str) -> String {
-    if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
-        raw[1..raw.len() - 1].to_string()
-    } else {
-        raw.to_string()
+fn read_pandoc_attribute_value(raw: &str) -> String {
+    let unquoted = strip_any_quotes(raw);
+    let mut rest = unquoted.as_str();
+    let mut value = String::with_capacity(rest.len());
+    while let Some(ch) = rest.chars().next() {
+        if let Some((len, escaped, _)) = try_parse_escape(rest) {
+            value.push(escaped);
+            rest = &rest[len..];
+        } else {
+            value.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        }
     }
+    value
 }
 
 fn strip_any_quotes(raw: &str) -> String {

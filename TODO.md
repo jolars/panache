@@ -850,10 +850,10 @@ finding specifies a different setting.
   with a hard break (`backslash-space-hardbreak`).
 - [x] Preserve escaped quotes in fenced code attributes. An unescaped quote
   could invalidate the fence (`escaped-quote-fenced-attribute`).
-- [ ] Preserve escaped quotes in heading attribute values. Formatting truncates
+- [x] Preserve escaped quotes in heading attribute values. Formatting truncated
   the value at the escaped quote (`escaped-quote-heading-attribute`).
-- [ ] Preserve escaped quotes in inline code attribute values. Formatting
-  truncates the value at the escaped quote
+- [x] Preserve escaped quotes in inline code attribute values. Formatting
+  truncated the value at the escaped quote
   (`escaped-quote-inline-code-attribute`).
 - [x] Preserve literal TeX inside `\verb`. Math spacing changed the typeset
   output of `\verb|a+b|` (`math-verb-operators`).

@@ -1,0 +1,20 @@
+[ Header
+    1
+    ( "heading"
+    , []
+    , [ ( "title" , "a\"b" ) , ( "path" , "C:\\" ) ]
+    )
+    [ Str "Heading" ]
+, Para
+    [ Code
+        ( ""
+        , []
+        , [ ( "x" , "a\"b" )
+          , ( "y" , "a\"b" )
+          , ( "z" , "a\"b" )
+          , ( "quote" , "a'b" )
+          ]
+        )
+        "code"
+    ]
+]

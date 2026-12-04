@@ -632,6 +632,7 @@ golden_test_cases!(
     escapes,
     exec_code_in_list,
     code_fence_attribute_with_escaped_quote,
+    attribute_escaped_quotes_pandoc,
     fenced_code,
     fenced_code_indented_fence,
     fenced_code_quarto,

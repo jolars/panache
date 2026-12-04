@@ -1,0 +1,57 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..95
+  HEADING@0..46
+    ATX_HEADING_MARKER@0..1
+      ATX_HEADING_MARKER@0..1 "#"
+    WHITESPACE@1..2 " "
+    HEADING_CONTENT@2..9
+      TEXT@2..9 "Heading"
+    WHITESPACE@9..10 " "
+    ATTRIBUTE@10..45
+      TEXT@10..11 "{"
+      ATTR_KEY_VALUE@11..23
+        ATTR_KEY@11..16 "title"
+        TEXT@16..17 "="
+        ATTR_VALUE@17..23 "\"a\\\"b\""
+      WHITESPACE@23..24 " "
+      ATTR_ID@24..32 "#heading"
+      WHITESPACE@32..33 " "
+      ATTR_KEY_VALUE@33..44
+        ATTR_KEY@33..37 "path"
+        TEXT@37..38 "="
+        ATTR_VALUE@38..44 "\"C:\\\\\""
+      TEXT@44..45 "}"
+    NEWLINE@45..46 "\n"
+  BLANK_LINE@46..47
+    BLANK_LINE@46..47 "\n"
+  PARAGRAPH@47..95
+    INLINE_CODE@47..94
+      INLINE_CODE_MARKER@47..48 "`"
+      INLINE_CODE_CONTENT@48..52 "code"
+      INLINE_CODE_MARKER@52..53 "`"
+      ATTRIBUTE@53..94
+        TEXT@53..54 "{"
+        ATTR_KEY_VALUE@54..62
+          ATTR_KEY@54..55 "x"
+          TEXT@55..56 "="
+          ATTR_VALUE@56..62 "\"a\\\"b\""
+        WHITESPACE@62..64 "  "
+        ATTR_KEY_VALUE@64..72
+          ATTR_KEY@64..65 "y"
+          TEXT@65..66 "="
+          ATTR_VALUE@66..72 "'a\\\"b'"
+        WHITESPACE@72..73 " "
+        ATTR_KEY_VALUE@73..80
+          ATTR_KEY@73..74 "z"
+          TEXT@74..75 "="
+          ATTR_VALUE@75..80 "'a\"b'"
+        WHITESPACE@80..81 " "
+        ATTR_KEY_VALUE@81..93
+          ATTR_KEY@81..86 "quote"
+          TEXT@86..87 "="
+          ATTR_VALUE@87..93 "'a\\'b'"
+        TEXT@93..94 "}"
+    NEWLINE@94..95 "\n"
