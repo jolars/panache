@@ -18,6 +18,9 @@ fails the job. The summary records resolved baseline pairs and failures found
 with the rotating seed. Remove a baseline entry when its fix lands so a
 recurrence fails the job.
 
+A failed audit opens one GitHub issue with links to the run and its results when
+available. Later failures update the same issue and reopen it if closed.
+
 Semantic comparisons sample each seed and replay the [reduced
 cases](semantic-cases.jsonl) from the
 [TODO](../../TODO.md#semantic-preservation-audit). They compare cmark XML and

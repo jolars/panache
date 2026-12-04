@@ -16,6 +16,8 @@ jobs:
   audit:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      artifact-url: ${{ steps.artifact.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@v7
 
@@ -54,6 +56,7 @@ jobs:
           fi
 
       - name: Upload audit results
+        id: artifact
         if: ${{ !cancelled() && steps.scan.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7
         with:
@@ -61,3 +64,46 @@ jobs:
           path: ${{ runner.temp }}/panache-nightly-audit
           if-no-files-found: warn
           retention-days: 30
+
+  report-failure:
+    name: Report Failed Audit
+    needs: audit
+    if: ${{ failure() && needs.audit.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: nightly-audit-failure-issue
+      cancel-in-progress: false
+    steps:
+      - name: Create or update the audit failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUDIT_ARTIFACT_URL: ${{ needs.audit.outputs.artifact-url }}
+        run: |
+          set -euo pipefail
+          title='CI: nightly parser and formatter audit failed'
+          marker='<!-- panache-nightly-audit-failure -->'
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          body_file="$(mktemp)"
+          trap 'rm -f "$body_file"' EXIT
+          {
+            printf 'The nightly parser and formatter audit failed. See the [workflow run](%s) for the summary and logs.\n' "$run_url"
+            if [[ -n "$AUDIT_ARTIFACT_URL" ]]; then
+              printf '\n[Download the audit results](%s) for inputs and pass dumps.\n' "$AUDIT_ARTIFACT_URL"
+            fi
+            printf '\n%s\n' "$marker"
+          } > "$body_file"
+
+          issues_endpoint="repos/$GITHUB_REPOSITORY/issues"
+          matching_issues="$(gh api "$issues_endpoint" --method GET --paginate \
+            --raw-field state=all --raw-field 'creator=github-actions[bot]' --field per_page=100 \
+            --jq ".[] | select(.pull_request == null and ((.body // \"\") | contains(\"$marker\"))) | .number")"
+          read -r issue_number <<< "$matching_issues"
+          if [[ -n "$issue_number" ]]; then
+            gh api "$issues_endpoint/$issue_number" --method PATCH \
+              --raw-field state=open --field "body=@$body_file" --jq '.html_url'
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body_file"
+          fi
