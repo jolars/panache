@@ -6249,7 +6249,7 @@ pub(super) fn emit(
                 };
                 emit_raw_tex_block(builder, &window, start + range.end);
             }
-            Event::PandocHtml(block) => block.emit(builder, options),
+            Event::PandocHtml(block) => block.emit(builder, options, lines[0], diagnostics),
             Event::Html(block) => block.emit(builder),
         }
     }

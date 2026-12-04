@@ -1124,7 +1124,7 @@ fn parse_at(
                 }
             }
             Block::Html(block) => block.emit(&mut builder),
-            Block::PandocHtml(block) => block.emit(&mut builder, options),
+            Block::PandocHtml(block) => block.emit(&mut builder, options, input, &diagnostics),
             Block::HtmlClose(pos) => {
                 super::blocks::html_blocks::emit_standalone_close_tag(&mut builder, lines[pos]);
             }

@@ -244,11 +244,6 @@ analogue; do not re-audit them: call hierarchy, type hierarchy,
 
 ### Block parsing
 
-- [ ] Preserve diagnostics from lifted Pandoc HTML bodies and map their ranges
-  back to the original document, including container prefixes. For example,
-  malformed YAML with `title: [bad` reports an error at document root, but
-  the parser drops that error when the YAML block is inside a lifted
-  `<div>`.
 - [ ] Pass the parsed MyST directive opener from document dispatch to the
   container planner so it can reuse the opening-line decision.
 - [ ] Skip the inline executable-code probe when both execution extensions are

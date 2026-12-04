@@ -416,6 +416,42 @@ fn pandoc_lazy_metadata_maps_yaml_diagnostics_to_source() {
 }
 
 #[test]
+fn pandoc_lifted_html_maps_yaml_diagnostics_to_source() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for input in [
+        "Before\n\n<div>\n\n---\ntitle: [bad\n---\n\n</div>\n",
+        "Before\n\n- <div>\n\n  ---\n  title: [bad\n  ---\n\n  </div>\n",
+        "Before\n\n> <div>\n>\n> ---\n> title: [bad\n> ---\n>\n> </div>\n",
+        "Before\n\n- > <div>\n  >\n  > ---\n  > title: [bad\n  > ---\n  >\n  > </div>\n",
+        "Before\n\n<div>\n\n<div>\n\n---\ntitle: [bad\n---\n\n</div>\n\n</div>\n",
+        "Så\r\n\r\n> <!-- intro --><div>\r\n>\r\n> ---\r\n> title: [bad\r\n> ---\r\n>\r\n> </div>\r\n",
+        "<!-- intro --> text\n<div>\n---\ntitle: [bad\n---\n</div>\n",
+        "Before\n\n<div\n  id=\"x\">lead\n\n---\ntitle: [bad\n---\n\n</div>\n",
+        "[link]: /url\n\n<div>\n\n---\ntitle: [bad\n---\n\n</div>\n",
+    ] {
+        let root = if input.contains("\r\n") {
+            "---\r\ntitle: [bad\r\n---\r\n"
+        } else {
+            "---\ntitle: [bad\n---\n"
+        };
+        let (_, root_errors) = parse_with_errors(root, Some(options.clone()));
+        assert_eq!(root_errors.len(), 1);
+        let root_error = &root_errors[0];
+        let (tree, errors) = parse_with_errors(input, Some(options.clone()));
+        assert_eq!(tree.text(), input);
+        assert_eq!(errors.len(), 1, "{input}");
+        let delta = input.find("title:").unwrap() - root.find("title:").unwrap();
+        assert_eq!(
+            errors[0].range,
+            root_error.range + rowan::TextSize::try_from(delta).unwrap(),
+            "{input}"
+        );
+        assert_eq!(errors[0].source, root_error.source);
+        assert_eq!(errors[0].message, root_error.message);
+    }
+}
+
+#[test]
 fn pandoc_pipe_table_keeps_nested_and_lazy_markers_as_rows() {
     let options = ParserOptions::default();
     for input in [

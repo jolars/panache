@@ -2,13 +2,14 @@
 
 use std::collections::HashSet;
 
-use rowan::GreenNodeBuilder;
+use rowan::{GreenNodeBuilder, TextSize};
 
 use super::super::blocks::container_prefix::{ContainerPrefixLine, ContainerPrefixState};
 pub(super) use super::super::blocks::html_blocks::pandoc_html_block_start_is_valid as valid_start;
 use super::super::blocks::html_blocks::{HtmlSubparse, parse_html_block};
 use super::super::blocks::html_blocks::{html_block_cannot_interrupt, is_closing_marker};
 use super::super::blocks::tables::LineView;
+use super::super::diagnostics::{Diagnostics, SyntaxError};
 use super::super::utils::graft::graft_html_block_lift;
 use super::super::utils::helpers::is_blank_line;
 use super::{
@@ -44,7 +45,7 @@ pub(in crate::parser) fn parse_markdown(
     source: &str,
     options: &ParserOptions,
     kind: HtmlSubparse,
-) -> SyntaxNode {
+) -> (SyntaxNode, Vec<SyntaxError>) {
     let probe = match kind {
         HtmlSubparse::TrailingProbe => ContinuationProbe::FirstLine,
         HtmlSubparse::LiftedBody
@@ -55,14 +56,14 @@ pub(in crate::parser) fn parse_markdown(
         HtmlSubparse::LiftedListItemBody(closer) => Some(closer),
         _ => None,
     };
-    super::parse_at(
+    let (root, errors, _) = super::parse_at(
         source,
         options,
         super::ParseOrigin::Document,
         probe,
         list_item_html_closer,
-    )
-    .0
+    );
+    (root, errors)
 }
 
 type ResolveLabels<'a> = Box<dyn FnOnce(&ParserOptions) -> Option<PreparedHtml<'a>> + 'a>;
@@ -70,6 +71,9 @@ type ResolveLabels<'a> = Box<dyn FnOnce(&ParserOptions) -> Option<PreparedHtml<'
 pub(super) struct PreparedHtml<'a> {
     pub(super) end: usize,
     fragment: rowan::GreenNode,
+    source_start: &'a str,
+    // Ranges are relative to source_start in the original input.
+    errors: Vec<SyntaxError>,
     resolve_labels: Option<ResolveLabels<'a>>,
 }
 
@@ -80,7 +84,13 @@ impl PreparedHtml<'_> {
         ));
     }
 
-    pub(super) fn emit(mut self, builder: &mut GreenNodeBuilder<'static>, options: &ParserOptions) {
+    pub(super) fn emit(
+        mut self,
+        builder: &mut GreenNodeBuilder<'static>,
+        options: &ParserOptions,
+        document_start: &str,
+        diagnostics: &Diagnostics,
+    ) {
         // Pandoc HTML needs the shape of lifted Markdown during planning.
         // Resolve references in that fragment once the document's labels are known.
         if let Some(resolve) = self.resolve_labels.take()
@@ -91,7 +101,16 @@ impl PreparedHtml<'_> {
             && let Some(resolved) = resolve(options)
             && resolved.end == self.end
         {
-            self.fragment = resolved.fragment;
+            self = resolved;
+        }
+
+        if !self.errors.is_empty() {
+            let base = self.source_start.as_ptr() as usize - document_start.as_ptr() as usize;
+            let base = TextSize::try_from(base).unwrap();
+            for mut error in self.errors {
+                error.range += base;
+                diagnostics.push(error);
+            }
         }
 
         use rowan::WalkEvent;
@@ -238,6 +257,7 @@ fn prepare_with_closer<'a>(
     } else {
         K::HTML_BLOCK
     };
+    let diagnostics = Diagnostics::new();
     let mut builder = GreenNodeBuilder::new();
     builder.start_node(K::DOCUMENT.into());
     let end = parse_html_block(
@@ -249,6 +269,7 @@ fn prepare_with_closer<'a>(
             wrapper_kind,
             config: options,
             fusion,
+            diagnostics: &diagnostics,
         },
         first_line_content,
         None,
@@ -258,6 +279,8 @@ fn prepare_with_closer<'a>(
     (end > pos).then(|| PreparedHtml {
         end,
         fragment: builder.finish(),
+        source_start: lines[pos],
+        errors: diagnostics.take(),
         resolve_labels: None,
     })
 }
@@ -469,6 +492,9 @@ pub(super) fn prepare_body<'a>(
     Some(PreparedHtml {
         end,
         fragment,
+        // The normalized lines still borrow the original document's bytes.
+        source_start: first,
+        errors: inner.errors,
         resolve_labels,
     })
 }
