@@ -664,13 +664,10 @@ fn format_info_string(info_node: &SyntaxNode, info: &InfoString) -> String {
                 } else {
                     let mut attrs: Vec<String> =
                         classes.iter().skip(1).map(|c| format!(".{}", c)).collect();
-                    attrs.extend(info.attributes.iter().map(|(k, v)| {
-                        if let Some(val) = v {
-                            format!("{}=\"{}\"", k, val)
-                        } else {
-                            k.clone()
-                        }
-                    }));
+                    let attributes = format_attributes(&info.attributes, false);
+                    if !attributes.is_empty() {
+                        attrs.push(attributes);
+                    }
                     if attrs.is_empty() {
                         first_class.clone()
                     } else {

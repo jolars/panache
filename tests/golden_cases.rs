@@ -627,6 +627,7 @@ golden_test_cases!(
     escaped_bracket_math_in_link_238,
     escapes,
     exec_code_in_list,
+    code_fence_attribute_with_escaped_quote,
     fenced_code,
     fenced_code_indented_fence,
     fenced_code_quarto,
