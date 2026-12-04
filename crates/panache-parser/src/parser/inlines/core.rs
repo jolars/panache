@@ -415,6 +415,9 @@ fn parse_inline_range_impl(
     mode: InlineParseMode,
 ) -> usize {
     let Range { start, end } = range;
+    // Keep absolute plan offsets while preventing recognizers from consuming
+    // the closing delimiter or text owned by the enclosing range.
+    let text = &text[..end];
     let InlineParseMode {
         suppress_bare_uris,
         suppress_inner_links,
@@ -1059,6 +1062,7 @@ fn parse_inline_range_impl(
             let span = plans
                 .constructs
                 .code_span_at(pos)
+                .filter(|span| span.len <= rest.len())
                 .or_else(|| CodeSpanMatch::recognize(rest));
             if let Some(span) = span {
                 if pos > text_start {
@@ -1685,6 +1689,24 @@ mod tests {
     use super::*;
     use crate::syntax::{SyntaxKind, SyntaxNode};
     use rowan::GreenNode;
+
+    #[test]
+    fn overlapping_inline_constructs_round_trip() {
+        use crate::Flavor;
+
+        for (flavor, input) in [
+            (Flavor::Gfm, "_$_$"),
+            (Flavor::Gfm, "*[^*]"),
+            (Flavor::Mdsvex, "_{_}"),
+        ] {
+            let config = ParserOptions::for_flavor(flavor);
+            assert_eq!(
+                crate::parse(input, Some(config)).text(),
+                input,
+                "{flavor:?}"
+            );
+        }
+    }
 
     #[test]
     fn narrative_suffix_lookahead_does_not_recurse_through_later_citations() {
