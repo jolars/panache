@@ -248,6 +248,11 @@ CommonMark and GFM also allow an HTML block immediately after a list marker.
 When Panache adjusts the list's indentation, it keeps the raw HTML and its
 relative indentation.
 
+In Pandoc Markdown, a line can start a different list inside a block quote
+even when it omits the `>` marker. Panache keeps both lists in the quote when
+it adds the missing markers. If display math in an item is missing its closing
+delimiter, a following nested list marker can still start a list.
+
 Input
 
 :   ```markdown

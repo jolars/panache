@@ -1,0 +1,32 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..30
+  BLOCK_QUOTE@0..30
+    BLOCK_QUOTE_MARKER@0..1 ">"
+    WHITESPACE@1..2 " "
+    LIST@2..30
+      LIST_ITEM@2..20
+        LIST_MARKER@2..3 "-"
+        WHITESPACE@3..4 " "
+        PLAIN@4..7
+          TEXT@4..5 "$"
+          TEXT@5..6 "$"
+          NEWLINE@6..7 "\n"
+        LINE_PREFIX@7..8 ">"
+        LINE_PREFIX@8..9 " "
+        LIST@9..20
+          LIST_ITEM@9..20
+            WHITESPACE@9..11 "  "
+            LIST_MARKER@11..12 "-"
+            WHITESPACE@12..13 " "
+            PLAIN@13..20
+              TEXT@13..19 "Nested"
+              NEWLINE@19..20 "\n"
+      LIST_ITEM@20..30
+        LIST_MARKER@20..21 "-"
+        WHITESPACE@21..22 " "
+        PLAIN@22..30
+          TEXT@22..29 "Sibling"
+          NEWLINE@29..30 "\n"

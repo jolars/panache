@@ -5,7 +5,8 @@ mod continuation;
 
 use bodies::{body_blank_depth, body_column, definition_marker, definition_term};
 pub(super) use bodies::{footnote_marker, root_definition_term};
-use continuation::{FrameMatch, QuoteBlock, follows_closed_fence};
+pub(super) use continuation::DisplayMathClosers;
+use continuation::{FrameMatch, ListTransition, QuoteBlock, follows_closed_fence};
 
 use std::{borrow::Cow, cell::RefCell, ops::Range};
 
@@ -1144,18 +1145,21 @@ fn plan_reference<'a>(
     })
 }
 
-pub(super) struct Scope {
+pub(super) struct Scope<'c> {
     pub(super) outer_div_indent: Option<usize>,
     pub(super) html_closer_line: Option<usize>,
+    pub(super) display_closers: &'c mut DisplayMathClosers,
 }
 
 pub(super) fn plan<'a>(
-    lines: &'a [&'a str],
+    source_lines: &'a [&'a str],
+    start: usize,
     options: &ParserOptions,
     jupyter_lines: &RefCell<LookaheadCache>,
-    scope: Scope,
+    scope: Scope<'_>,
     html_probe: html::ContinuationProbe,
 ) -> Option<(usize, Vec<Event<'a>>)> {
+    let lines = &source_lines[start..];
     if lines.is_empty() {
         return None;
     }
@@ -1291,13 +1295,18 @@ pub(super) fn plan<'a>(
             mut remaining,
             mut prefixes,
             mut matched,
-            mut sibling,
+            list_transition,
             mut list_columns,
             mut list_frame_start,
             mut indented_quote_tail,
             tabbed_definition_indent,
             myst_close,
         } = planner.match_frames(line, after_marked_blank);
+        let (mut sibling, mut new_list) = match list_transition {
+            Some(ListTransition::Sibling(marker)) => (Some(marker), None),
+            Some(ListTransition::Start(marker)) => (None, Some((remaining, marker))),
+            None => (None, None),
+        };
 
         if inline_comment_end.is_some_and(|end| pos <= end) {
             planner.push_text(remaining, prefixes);
@@ -1360,46 +1369,65 @@ pub(super) fn plan<'a>(
         }
 
         if sibling.is_none()
+            && new_list.is_none()
             && planner.math.holds(remaining, options)
-            && !(options.extensions.fenced_divs
-                && is_div_closing_fence(remaining)
-                && (outer_div_indent.is_some_and(|indent| leading_indent(line).0 <= indent
-                    && remaining.len() == line.len())
-                    || planner.frames[..matched].iter().any(|frame| {
-                        matches!(frame, Frame::Div { indent, .. } if leading_indent(remaining).0 <= *indent)
-                    })))
+            && planner.math_can_hold_line(line, remaining, matched, outer_div_indent)
             && !(try_parse_setext_heading(&["text\n", remaining], 0).is_some()
-                && (commonmark || (planner.math.lines == 1 && planner.paragraph_kind == K::PARAGRAPH)))
-            && (matched == planner.frames.len()
-                || !commonmark
-                    && planner.frames[matched..]
-                        .iter()
-                        .all(|frame| matches!(frame, Frame::Quote(_) | Frame::Item { .. })))
-            && !(matched < planner.frames.len()
-                && !options.extensions.blank_before_header
-                && try_parse_atx_heading(remaining).is_some())
-            && !(commonmark && marker(remaining, options).is_some_and(|next| {
-                let (_, indent) = leading_indent(remaining);
-                list_interrupts_quote_paragraph(&next, &remaining[indent + next.marker_len..], options)
-            }))
-            && !(!commonmark
-                && matches!(planner.frames.get(matched), Some(Frame::Item { .. }))
-                && marker(remaining, options).is_some())
-            && !(matched < planner.frames.len()
-                && options.extensions.raw_html
-                && html::detect(remaining.trim_start(), false).is_some())
-            && (quote_prefix(remaining).is_none() || options.extensions.blank_before_blockquote)
+                && (commonmark
+                    || (planner.math.lines == 1 && planner.paragraph_kind == K::PARAGRAPH)))
         {
-            if commonmark
-                && planner.paragraph_kind == K::PLAIN
-                && matches!(planner.frames.last(), Some(Frame::Item { .. }))
-                && prefixes.iter().any(|part| matches!(part, Prefix::Quote(..)))
+            let candidate = marker(remaining, options);
+            let interrupts = candidate.as_ref().is_some_and(|next| {
+                if commonmark {
+                    let (_, indent) = leading_indent(remaining);
+                    let tail = &remaining[indent + next.marker_len..];
+                    list_interrupts_quote_paragraph(next, tail, options)
+                } else {
+                    matches!(planner.frames.get(matched), Some(Frame::Item { .. }))
+                }
+            });
+            if !commonmark
+                && !interrupts
+                && let Some(display) = planner.math.display
+                && matched == planner.frames.len()
+                && let Some(next) = candidate
+                && planner
+                    .frames
+                    .iter()
+                    .any(|frame| matches!(frame, Frame::Item { .. }))
             {
-                remaining = restore_trailing_indent(line, remaining, &mut prefixes);
+                // A child list marker can be literal in a display, but
+                // only when the closer belongs to the same paragraph.
+                if let Some(end) = scope
+                    .display_closers
+                    .next(source_lines, start + pos, display)
+                    .map(|end| end - start)
+                    && end < html_closer.unwrap_or(lines.len()).min(lines.len())
+                    && let Some(tail) =
+                        planner.plan_display_tail(&lines[pos + 1..end + 1], outer_div_indent)
+                {
+                    planner.push_text(remaining, prefixes);
+                    for (content, prefix) in tail {
+                        planner.push_text(content, prefix);
+                    }
+                    pos = end + 1;
+                    continue;
+                }
+                new_list = Some((remaining, next));
+            } else if !interrupts {
+                if commonmark
+                    && planner.paragraph_kind == K::PLAIN
+                    && matches!(planner.frames.last(), Some(Frame::Item { .. }))
+                    && prefixes
+                        .iter()
+                        .any(|part| matches!(part, Prefix::Quote(..)))
+                {
+                    remaining = restore_trailing_indent(line, remaining, &mut prefixes);
+                }
+                planner.push_text(remaining, prefixes);
+                pos += 1;
+                continue;
             }
-            planner.push_text(remaining, prefixes);
-            pos += 1;
-            continue;
         }
 
         let in_body = planner
@@ -1895,7 +1923,7 @@ pub(super) fn plan<'a>(
             continue;
         }
         let mut lazy_body_fence = false;
-        if sibling.is_none() && matched < planner.frames.len() {
+        if sibling.is_none() && new_list.is_none() && matched < planner.frames.len() {
             if is_blank_line(remaining) {
                 if !commonmark
                     && matches!(planner.frames[..matched].last(), Some(Frame::Quote(_)))
@@ -2061,32 +2089,6 @@ pub(super) fn plan<'a>(
                 planner.push_text(remaining, prefixes);
                 pos += 1;
                 continue;
-            }
-            if !commonmark
-                && sibling.is_none()
-                && marker(remaining, options).is_some()
-                && try_parse_horizontal_rule(remaining).is_none()
-            {
-                if matches!(planner.frames.get(matched), Some(Frame::Quote(_)))
-                    && matches!(
-                        planner.frames.get(matched.wrapping_sub(1)),
-                        Some(Frame::Item { .. })
-                    )
-                {
-                    planner.close_to(matched);
-                } else if let quotes @ 1.. = planner.frames[matched..]
-                    .iter()
-                    .take_while(|frame| matches!(frame, Frame::Quote(_)))
-                    .count()
-                    && let lists @ [Frame::List { .. }, Frame::Item { .. }, ..] =
-                        &planner.frames[matched + quotes..]
-                    && lists
-                        .iter()
-                        .all(|frame| matches!(frame, Frame::List { .. } | Frame::Item { .. }))
-                {
-                    matched += quotes;
-                    planner.close_to(matched);
-                }
             }
             let unmatched = planner.frames.get(matched);
             let after_commonmark_reference =
@@ -3119,9 +3121,15 @@ pub(super) fn plan<'a>(
             }
             let continues_existing_list = sibling.is_some();
             if let Some(mut next) = sibling.take().or_else(|| {
-                (indent < 4)
-                    .then(|| try_parse_list_marker(remaining, options, OpenListHint::None))
-                    .flatten()
+                new_list
+                    .take()
+                    .filter(|(tail, _)| tail.len() == remaining.len())
+                    .map(|(_, marker)| marker)
+                    .or_else(|| {
+                        (indent < 4)
+                            .then(|| try_parse_list_marker(remaining, options, OpenListHint::None))
+                            .flatten()
+                    })
             }) {
                 if matches!(next.marker, ListMarker::Ordered(_))
                     && is_quoted_pipe_table_header(&planner, remaining)

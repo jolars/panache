@@ -1600,6 +1600,8 @@ golden_test_cases!(
     quarto_quoted_list_chunk_indentation,
     pandoc_nested_quote_lazy_fence,
     pandoc_nested_quote_lazy_fence_marked_closer,
+    pandoc_lazy_quote_list_transition,
+    pandoc_unfinished_math_list_boundary,
     pandoc_quote_verse_after_reference,
     reference_footnotes,
     reference_images,

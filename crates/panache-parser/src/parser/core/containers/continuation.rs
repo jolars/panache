@@ -1,9 +1,10 @@
 //! Match the prefixes of open frames before dispatching a block.
 
 use super::{
-    Event, Frame, ListMarkerMatch, OpenListHint, Planner, Prefix, absorb_quote_indent, alpha_hint,
-    body_column, commonmark_list_indent, commonmark_quote_fence_padding, gobbled_indent_prefix_len,
-    is_blank_line, is_directive_closing_fence, leading_indent, markers_match,
+    Event, Frame, ListMarkerMatch, OpenDisplayMath, OpenListHint, Planner, Prefix,
+    absorb_quote_indent, alpha_hint, body_column, commonmark_list_indent,
+    commonmark_quote_fence_padding, gobbled_indent_prefix_len, html, is_blank_line,
+    is_directive_closing_fence, is_div_closing_fence, leading_indent, markers_match,
     pandoc_quote_dispatch_tail, quote_prefix, quote_prefix_with_indent, raw_blocks,
     restore_trailing_indent, try_parse_atx_heading, try_parse_horizontal_rule,
     try_parse_list_marker, try_parse_list_marker_at_indent, vitepress,
@@ -19,12 +20,51 @@ pub(super) struct FrameMatch<'a> {
     pub remaining: &'a str,
     pub prefixes: Vec<Prefix<'a>>,
     pub matched: usize,
-    pub sibling: Option<ListMarkerMatch>,
+    pub list_transition: Option<ListTransition>,
     pub list_columns: usize,
     pub list_frame_start: &'a str,
     pub indented_quote_tail: Option<&'a str>,
     pub tabbed_definition_indent: Option<usize>,
     pub myst_close: Option<(usize, &'a str, usize, u8)>,
+}
+
+pub(super) enum ListTransition {
+    Sibling(ListMarkerMatch),
+    Start(ListMarkerMatch),
+}
+
+#[derive(Default)]
+pub(in crate::parser::core) struct DisplayMathClosers {
+    dollars: Option<usize>,
+    single_brackets: Option<usize>,
+    double_brackets: Option<usize>,
+}
+
+impl DisplayMathClosers {
+    pub(super) fn next(
+        &mut self,
+        lines: &[&str],
+        pos: usize,
+        display: OpenDisplayMath,
+    ) -> Option<usize> {
+        let (cursor, delimiter) = match display {
+            OpenDisplayMath::Dollars(2 | 3) => (&mut self.dollars, "$$"),
+            OpenDisplayMath::SingleBrackets => (&mut self.single_brackets, r"\]"),
+            OpenDisplayMath::DoubleBrackets => (&mut self.double_brackets, r"\\]"),
+            _ => return None,
+        };
+        // Prefix bytes cannot contain these delimiters. First find the
+        // next possible close, then check whether its frame can claim it.
+        if cursor.is_none_or(|next| next < pos) {
+            *cursor = Some(
+                lines[pos..]
+                    .iter()
+                    .position(|line| is_blank_line(line) || line.contains(delimiter))
+                    .map_or(lines.len(), |offset| pos + offset),
+            );
+        }
+        cursor.filter(|&next| next < lines.len() && !is_blank_line(lines[next]))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,6 +85,65 @@ pub(super) fn follows_closed_fence(previous: Option<&Event<'_>>) -> bool {
 }
 
 impl<'a> Planner<'a, '_> {
+    pub(super) fn math_can_hold_line(
+        &self,
+        line: &str,
+        remaining: &str,
+        matched: usize,
+        outer_div_indent: Option<usize>,
+    ) -> bool {
+        let options = self.options;
+        let unmatched = &self.frames[matched..];
+        (unmatched.is_empty()
+            || options.dialect == Dialect::Pandoc
+                && unmatched
+                    .iter()
+                    .all(|frame| matches!(frame, Frame::Quote(_) | Frame::Item { .. })))
+            && !(options.extensions.fenced_divs
+                && is_div_closing_fence(remaining)
+                && (outer_div_indent.is_some_and(|indent| {
+                    leading_indent(line).0 <= indent && remaining.len() == line.len()
+                }) || self.frames[..matched].iter().any(|frame| {
+                    matches!(frame, Frame::Div { indent, .. } if leading_indent(remaining).0 <= *indent)
+                })))
+            && !(!unmatched.is_empty()
+                && ((!options.extensions.blank_before_header && try_parse_atx_heading(remaining).is_some())
+                    || options.extensions.raw_html && html::detect(remaining.trim_start(), false).is_some()))
+            && (options.extensions.blank_before_blockquote || quote_prefix(remaining).is_none())
+    }
+
+    /// Resolve all prefixes through a possible display closer before holding
+    /// a line that would otherwise open a list. A blank or a list transition
+    /// outside the current item ends the search.
+    pub(super) fn plan_display_tail(
+        &mut self,
+        lines: &[&'a str],
+        outer_div_indent: Option<usize>,
+    ) -> Option<Vec<(&'a str, Vec<Prefix<'a>>)>> {
+        let mut tail = Vec::new();
+        for &line in lines {
+            let FrameMatch {
+                remaining,
+                prefixes,
+                matched,
+                list_transition,
+                myst_close,
+                ..
+            } = self.match_frames(line, false);
+            if list_transition.is_some()
+                || myst_close.is_some()
+                || is_blank_line(remaining)
+                || !self.math_can_hold_line(line, remaining, matched, outer_div_indent)
+                || (matches!(self.frames.get(matched), Some(Frame::Item { .. }))
+                    && marker(remaining, self.options).is_some())
+            {
+                return None;
+            }
+            tail.push((remaining, prefixes));
+        }
+        Some(tail)
+    }
+
     /// Pandoc collects a quote's unmarked lines before parsing its blocks.
     /// A completed block can therefore be followed immediately by another
     /// block even when the new line supplies fewer quote markers.
@@ -251,7 +350,7 @@ impl<'a> Planner<'a, '_> {
         let mut remaining = line;
         let mut prefixes = Vec::new();
         let mut matched = 0;
-        let mut sibling = None;
+        let mut list_transition = None;
         let mut list_columns = 0;
         let mut list_frame_start = line;
         let mut indented_quote_tail = None;
@@ -281,55 +380,21 @@ impl<'a> Planner<'a, '_> {
                     };
                     let Some((mut prefix, tail)) = quote else {
                         if !commonmark
-                            && !matches!(self.frames[..matched].last(), Some(Frame::Item { .. }))
-                            && let Some(list_index) =
-                                (matched + 1..self.frames.len()).find(|&index| {
-                                    !matches!(
-                                        self.frames[index],
-                                        Frame::Quote(_) | Frame::Div { .. }
-                                    )
-                                })
-                            && let Frame::List {
-                                marker: first,
-                                indent: base,
-                            } = &self.frames[list_index]
+                            && let Some((owner, tail, transition)) = self.unmarked_quote_list(
+                                matched,
+                                remaining,
+                                indent,
+                                indent_bytes,
+                                after_marked_blank,
+                            )
                         {
-                            // Pandoc can gobble indentation on an unmarked
-                            // quote line before recognizing a sibling item.
-                            let lazy_sibling = (after_marked_blank || indent >= 4)
-                                && !self.frames[..matched]
-                                    .iter()
-                                    .any(|frame| matches!(frame, Frame::Item { .. }));
-                            let (candidate, columns) = if lazy_sibling {
-                                (&remaining[indent_bytes..], 0)
-                            } else {
-                                (remaining, indent)
-                            };
-                            let hint = if columns == *base {
-                                alpha_hint(first)
-                            } else {
-                                OpenListHint::None
-                            };
-                            let next = (columns.abs_diff(*base) <= 3
-                                && (indent < 4 || try_parse_horizontal_rule(candidate).is_none()))
-                            .then(|| try_parse_list_marker(candidate, options, hint))
-                            .flatten();
-                            if let Some(next) = next {
-                                let continues_list =
-                                    markers_match(first, &next.marker, options.dialect);
-                                if continues_list {
-                                    sibling = Some(next);
-                                    matched = list_index + 1;
-                                } else if lazy_sibling {
-                                    matched = list_index;
-                                } else {
-                                    break;
-                                }
-                                if lazy_sibling && indent_bytes > 0 {
-                                    prefixes.push(Prefix::Indent(&remaining[..indent_bytes]));
-                                    remaining = candidate;
-                                }
+                            let indent = &remaining[..remaining.len() - tail.len()];
+                            if !indent.is_empty() {
+                                prefixes.push(Prefix::Indent(indent));
                             }
+                            remaining = tail;
+                            matched = owner;
+                            list_transition = Some(transition);
                         }
                         break;
                     };
@@ -422,11 +487,12 @@ impl<'a> Planner<'a, '_> {
                         Some(Frame::Item { column, .. }) => *column,
                         _ => 4,
                     };
-                    sibling = (indent < item_column && indent < 4)
+                    let sibling = (indent < item_column && indent < 4)
                         .then(|| try_parse_list_marker(remaining, options, hint))
                         .flatten()
                         .filter(|next| markers_match(first, &next.marker, options.dialect));
-                    if sibling.is_some() {
+                    if let Some(next) = sibling {
+                        list_transition = Some(ListTransition::Sibling(next));
                         matched += 1;
                         break;
                     }
@@ -488,12 +554,79 @@ impl<'a> Planner<'a, '_> {
             remaining,
             prefixes,
             matched,
-            sibling,
+            list_transition,
             list_columns,
             list_frame_start,
             indented_quote_tail,
             tabbed_definition_indent,
             myst_close,
         }
+    }
+
+    fn unmarked_quote_list(
+        &self,
+        matched: usize,
+        remaining: &'a str,
+        indent: usize,
+        indent_bytes: usize,
+        after_marked_blank: bool,
+    ) -> Option<(usize, &'a str, ListTransition)> {
+        let parents = &self.frames[..matched];
+        if matches!(parents.last(), Some(Frame::Item { .. })) {
+            // The marker reached the item's content column. It starts a
+            // block beside the unmarked quote inside that item.
+            return Some((
+                matched,
+                remaining,
+                ListTransition::Start(marker(remaining, self.options)?),
+            ));
+        }
+
+        let list = matched
+            + self.frames[matched..]
+                .iter()
+                .position(|frame| !matches!(frame, Frame::Quote(_) | Frame::Div { .. }))?;
+        let Frame::List {
+            marker: first,
+            indent: base,
+        } = &self.frames[list]
+        else {
+            return None;
+        };
+        // Outside a list item Pandoc can gobble the indent when gathering
+        // unmarked quote lines. Keep those bytes in the selected prefix.
+        let gobble = (after_marked_blank || indent >= 4)
+            && !parents
+                .iter()
+                .any(|frame| matches!(frame, Frame::Item { .. }));
+        let (tail, columns) = if gobble {
+            (&remaining[indent_bytes..], 0)
+        } else {
+            (remaining, indent)
+        };
+        if columns.abs_diff(*base) > 3 {
+            return None;
+        }
+        let hint = if columns == *base {
+            alpha_hint(first)
+        } else {
+            OpenListHint::None
+        };
+        let next = try_parse_list_marker(tail, self.options, hint)?;
+        if markers_match(first, &next.marker, self.options.dialect) {
+            return Some((list + 1, tail, ListTransition::Sibling(next)));
+        }
+        if !gobble && columns >= 4 {
+            return None;
+        }
+        // A new list has no alphabetic hint from the old list.
+        let next = if hint == OpenListHint::None {
+            next
+        } else {
+            try_parse_list_marker(tail, self.options, OpenListHint::None)?
+        };
+        // The quote still owns the line. A change of marker type closes
+        // the old list and all its descendants before the next list opens.
+        Some((list, tail, ListTransition::Start(next)))
     }
 }

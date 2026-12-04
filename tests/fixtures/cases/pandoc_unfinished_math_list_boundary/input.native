@@ -1,0 +1,9 @@
+[ BlockQuote
+    [ BulletList
+        [ [ Plain [ Str "$$" ]
+          , BulletList [ [ Plain [ Str "Nested" ] ] ]
+          ]
+        , [ Plain [ Str "Sibling" ] ]
+        ]
+    ]
+]

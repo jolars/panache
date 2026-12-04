@@ -1062,6 +1062,49 @@ fn sibling_list_marker_interrupts_open_dollar_math_in_list_item() {
 }
 
 #[test]
+fn nested_list_marker_can_be_display_math_within_the_same_item() {
+    for (input, config) in [
+        ("- $$\n  - x\n$$\n- next\n", ParserOptions::default()),
+        (
+            "> - $$\n>   - x\n>   y$$\n- next\n",
+            ParserOptions::default(),
+        ),
+        (
+            "- \\[\n  - x\n  y\\]\n- next\n",
+            single_backslash_math_options(),
+        ),
+    ] {
+        let tree = parse_blocks_with_config(input, &config);
+        assert_eq!(tree.text().to_string(), input);
+        assert_eq!(find_all(&tree, SyntaxKind::DISPLAY_MATH).len(), 1);
+        assert_eq!(find_all(&tree, SyntaxKind::LIST_ITEM).len(), 2);
+    }
+}
+
+#[test]
+fn display_math_lookahead_cannot_cross_the_next_item() {
+    for (input, options) in [
+        ("- $$\n  - child\n- $$\n", ParserOptions::default()),
+        ("> - $$\n>   - child\n- $$\n", ParserOptions::default()),
+        ("- \\[\n  - child\n- \\]\n", single_backslash_math_options()),
+    ] {
+        let tree = parse_blocks_with_config(input, &options);
+        assert_eq!(tree.text().to_string(), input);
+        assert!(find_first(&tree, SyntaxKind::DISPLAY_MATH).is_none());
+        assert_eq!(find_all(&tree, SyntaxKind::LIST_ITEM).len(), 3);
+    }
+}
+
+#[test]
+fn nested_list_follows_display_math_closed_on_a_content_line() {
+    let input = "- $$\n  x$$\n  - child\n  $$\n";
+    let tree = parse_blocks(input);
+    assert_eq!(tree.text().to_string(), input);
+    assert_eq!(find_all(&tree, SyntaxKind::DISPLAY_MATH).len(), 1);
+    assert_eq!(find_all(&tree, SyntaxKind::LIST_ITEM).len(), 2);
+}
+
+#[test]
 fn commonmark_list_item_bracket_line_does_not_hold_item_open() {
     let input = "- text\n  \\[\n# Heading\n";
     let config = ParserOptions {

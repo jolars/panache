@@ -303,7 +303,7 @@ lossless CST.
   change should retire the duplicate scans or formatter inferences that
   handled the same decisions. [Performance guide](benches/PERFORMANCE.md)
 
-- [ ] **Apply the same approach to list and quote interruptions.** Once the
+- [x] **Apply the same approach to list and quote interruptions.** Once the
   fence slice passes, resolve whether a line continues the paragraph, opens
   a sibling item, or starts a block in an enclosing frame before committing
   the transition. Start with lazy quote lines that change list marker type

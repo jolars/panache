@@ -350,6 +350,7 @@ fn plan<'a>(
     let mut blocks = Vec::new();
     let mut divs = Vec::new();
     let mut math = ParagraphMath::default();
+    let mut display_closers = containers::DisplayMathClosers::default();
     let mut jupyter_math = None::<JupyterMathLookahead>;
     let mut pos = 0;
     let commonmark = options.dialect == Dialect::CommonMark;
@@ -484,6 +485,7 @@ fn plan<'a>(
                 containers::Scope {
                     outer_div_indent: divs.last().copied(),
                     html_closer_line,
+                    display_closers: &mut display_closers,
                 },
                 &mut blocks,
             )
@@ -846,6 +848,7 @@ fn plan<'a>(
                 containers::Scope {
                     outer_div_indent: divs.last().copied(),
                     html_closer_line,
+                    display_closers: &mut display_closers,
                 },
                 &mut blocks,
             )
@@ -871,6 +874,7 @@ fn plan<'a>(
                 containers::Scope {
                     outer_div_indent: divs.last().copied(),
                     html_closer_line,
+                    display_closers: &mut display_closers,
                 },
                 &mut blocks,
             )
@@ -937,6 +941,7 @@ fn plan<'a>(
                 containers::Scope {
                     outer_div_indent: divs.last().copied(),
                     html_closer_line,
+                    display_closers: &mut display_closers,
                 },
                 &mut blocks,
             )
@@ -982,14 +987,15 @@ fn plan_containers<'a>(
     options: &ParserOptions,
     html_probe: html::ContinuationProbe,
     jupyter_lines: &RefCell<super::blocks::jupyter::LookaheadCache>,
-    mut scope: containers::Scope,
+    mut scope: containers::Scope<'_>,
     blocks: &mut Vec<Block<'a>>,
 ) -> bool {
     scope.html_closer_line = scope
         .html_closer_line
         .and_then(|line| line.checked_sub(*pos));
     let Some((consumed, events)) = containers::plan(
-        &lines[*pos..],
+        lines,
+        *pos,
         options,
         jupyter_lines,
         scope,

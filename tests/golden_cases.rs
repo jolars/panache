@@ -1402,6 +1402,8 @@ golden_test_cases!(
     pandoc_nested_quote_lazy_fence_marked_closer,
     pandoc_list_marker_after_pending_math,
     pandoc_quoted_lazy_list_type_change,
+    pandoc_lazy_quote_list_transition,
+    pandoc_unfinished_math_list_boundary,
     pandoc_quote_rule_after_lazy_html,
     pandoc_rule_after_bare_item,
     pandoc_lazy_quote_in_nested_list_div,
