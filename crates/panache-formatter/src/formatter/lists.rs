@@ -679,6 +679,11 @@ impl Formatter {
             && self.fenced_div_depth == 0
             && !self.output.is_empty()
             && !self.output.ends_with("\n\n")
+            // Pandoc treats a blank after a tight definition as part of the list.
+            && !(self.config.dialect() == panache_parser::Dialect::Pandoc
+                && node.prev_sibling().is_some_and(|previous| {
+                    previous.kind() == SyntaxKind::DEFINITION_LIST
+                }))
             && !(self.config.dialect() == panache_parser::Dialect::CommonMark
                 && node.prev_sibling().is_some_and(|previous| {
                     previous.kind() == SyntaxKind::LIST

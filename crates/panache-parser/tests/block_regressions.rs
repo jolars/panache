@@ -8136,3 +8136,79 @@ fn commonmark_tabbed_list_reference_after_heading() {
         .unwrap();
     assert_eq!(definition.parent().unwrap().kind(), K::LIST_ITEM);
 }
+
+#[test]
+fn pandoc_comment_trailing_prose_before_fence_with_blank() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let input = "<!-- Note --> description\n```python\na\n\nb\n```\n";
+    let tree = check(input, &options);
+    let fence = tree
+        .children()
+        .find(|node| node.kind() == K::CODE_BLOCK)
+        .unwrap_or_else(|| panic!("{tree:#?}"));
+    assert_eq!(fence.text(), "```python\na\n\nb\n```\n");
+}
+
+#[test]
+fn commonmark_list_reference_keeps_space_tab_order() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("- first\n\n  \t[r]: /url\n\n[r]\n", &options);
+    assert!(tree.descendants().any(|node| node.kind() == K::LINK));
+}
+
+#[test]
+fn pandoc_outdented_bare_bullet_starts_sibling_list() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("1. one\n2. two\n-\n\n    code\n", &options);
+    let lists: Vec<_> = tree
+        .children()
+        .filter(|node| node.kind() == K::LIST)
+        .collect();
+    assert_eq!(lists.len(), 2, "{tree:#?}");
+    assert_eq!(lists[1].text(), "-\n\n    code\n");
+}
+
+#[test]
+fn pandoc_outdented_list_follows_definition_list() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    let tree = check("Term\n\n:   definition\n- first\n- second\n", &options);
+    let list = tree.last_child().unwrap();
+    assert_eq!(list.kind(), K::LIST, "{tree:#?}");
+    assert_eq!(list.text(), "- first\n- second\n");
+}
+
+#[test]
+fn pandoc_rule_after_footnote_definition_list_is_not_a_table() {
+    let options = ParserOptions::for_flavor(Flavor::Pandoc);
+    for rule in ["***", "---"] {
+        let input = format!("> [^f]: a\n>\n>     :   definition\n>\n>     {rule}\n");
+        let tree = check(&input, &options);
+        let note = tree
+            .descendants()
+            .find(|node| node.kind() == K::FOOTNOTE_DEFINITION)
+            .unwrap();
+        assert!(
+            note.children()
+                .any(|node| node.kind() == K::DEFINITION_LIST),
+            "{tree:#?}"
+        );
+        assert!(
+            note.children()
+                .any(|node| node.kind() == K::HORIZONTAL_RULE),
+            "{tree:#?}"
+        );
+    }
+}
+
+#[test]
+fn commonmark_setext_dashes_after_list_reference_are_literal() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for (line, kind) in [("---", K::PLAIN), ("***", K::HORIZONTAL_RULE)] {
+        let tree = check(&format!("> -    [r]: /url\n>       {line}\n"), &options);
+        let item = tree
+            .descendants()
+            .find(|node| node.kind() == K::LIST_ITEM)
+            .unwrap();
+        assert_eq!(item.last_child().unwrap().kind(), kind, "{tree:#?}");
+    }
+}

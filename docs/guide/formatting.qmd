@@ -287,6 +287,10 @@ Each definition starts with `:` followed by three spaces. When a definition
 contains several blocks, Panache separates them with blank lines and indents
 continuation blocks by four spaces.
 
+In Pandoc Markdown, an outdented bullet or ordered list can follow a definition
+list on the next line. Panache keeps that boundary without adding a blank line
+that would make the last definition loose.
+
 Tables and HTML comments stay inside the definition they belong to, including in
 Hugo documents. Panache adjusts the indentation of HTML that continues a
 definition so that later blocks remain in the same definition.

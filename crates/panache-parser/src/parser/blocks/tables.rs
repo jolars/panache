@@ -562,6 +562,17 @@ pub(crate) fn is_caption_followed_by_table(
     table_grid_starts_at(lines, pos)
 }
 
+/// Resolve caption/definition ambiguity only when an enabled table parser
+/// accepts the lines after the caption.
+pub(crate) fn caption_opens_table(window: &StrippedLines<'_, '_>, options: &ParserOptions) -> bool {
+    options.extensions.table_captions
+        && is_caption_followed_by_table(window, window.pos())
+        && ((options.extensions.grid_tables && prepare_grid_table(window).is_some())
+            || prepare_dash_table_at(window, options, DashTableKind::Multiline).is_some()
+            || prepare_dash_table_at(window, options, DashTableKind::Simple).is_some()
+            || (options.extensions.pipe_tables && prepare_pipe_table(window, options).is_some()))
+}
+
 fn table_grid_starts_at(lines: &(impl LineView + ?Sized), pos: usize) -> bool {
     if pos >= lines.line_count() {
         return false;

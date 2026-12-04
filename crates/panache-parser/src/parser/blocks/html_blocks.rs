@@ -1145,9 +1145,8 @@ fn parse_raw_html_block_with_trailing(
         return next;
     }
 
-    // Trailing prose can continue up to the first blank line in its frame.
-    // Looking beyond that line reparses unrelated blocks, including later
-    // comments whose split would recursively reparse the same suffix.
+    // Stop at the first prose blank. A backtick fence can interrupt the
+    // prose, and the probe needs its closer to recognize that interruption.
     let mut parts = vec![trailing];
     let mut prefixes = vec![ContainerPrefixLine::default()];
     let mut line_ends = vec![trailing.len()];
@@ -1179,7 +1178,12 @@ fn parse_raw_html_block_with_trailing(
             parts.push(inner);
             prefixes.push(line_prefix);
             line_ends.push(line_ends.last().unwrap() + inner.len());
-            if block.closes_on(inner, config) {
+            if matches!(block, TrailingBlock::Prose)
+                && inner.starts_with('`')
+                && let Some(fence) = TrailingBlock::code_fence(inner, config)
+            {
+                block = TrailingBlock::Code(fence);
+            } else if block.closes_on(inner, config) {
                 break;
             }
         }

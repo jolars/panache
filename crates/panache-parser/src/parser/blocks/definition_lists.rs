@@ -2,7 +2,7 @@ use crate::options::ParserOptions;
 use crate::syntax::SyntaxKind;
 use rowan::GreenNodeBuilder;
 
-use crate::parser::blocks::container_prefix::FrameVerdict;
+use crate::parser::blocks::container_prefix::{FrameVerdict, StrippedLines};
 use crate::parser::utils::container_stack::{leading_indent, leading_indent_from};
 use crate::parser::utils::helpers::strip_newline;
 use crate::parser::utils::inline_emission;
@@ -115,7 +115,7 @@ pub(crate) fn emit_definition_marker(
     builder.token(SyntaxKind::DEFINITION_MARKER.into(), &marker.to_string());
 }
 
-use crate::parser::blocks::tables::{LineView, is_caption_followed_by_table};
+use crate::parser::blocks::tables::{LineView, caption_opens_table};
 
 /// Blank lines a term may keep between itself and its first definition
 /// marker. Pandoc's `definitionListItem` reads the term, then `option False $
@@ -132,14 +132,12 @@ pub(in crate::parser) const MAX_BLANKS_BEFORE_DEFINITION: usize = 1;
 /// between two *definitions* of the same term are a different rule — the
 /// preceding body consumes them — and are not this lookahead's business.
 ///
-/// `lines` is absolute-indexed. Pass a [`StrippedLines`] rather than a raw
-/// slice whenever a container prefix is open: the marker test only accepts
-/// 0-3 leading spaces, so a raw `> : b` never matches and the term line above
-/// it would silently lose its definition body.
+/// `lines` uses absolute indices and strips open container prefixes before
+/// checking for a marker. A raw line such as `> : b` would hide the marker.
 pub(in crate::parser) fn next_line_is_definition_marker(
-    lines: &(impl LineView + ?Sized),
+    lines: &StrippedLines<'_, '_>,
     pos: usize,
-    table_captions_enabled: bool,
+    options: &ParserOptions,
 ) -> Option<usize> {
     let mut check_pos = pos + 1;
     let mut blank_count = 0;
@@ -171,8 +169,7 @@ pub(in crate::parser) fn next_line_is_definition_marker(
         };
         if let Some((marker, ..)) = found {
             if marker == ':'
-                && table_captions_enabled
-                && is_caption_followed_by_table(lines, check_pos)
+                && caption_opens_table(&lines.with_positions(check_pos, check_pos), options)
             {
                 return None;
             }
@@ -187,7 +184,7 @@ pub(in crate::parser) fn next_line_is_definition_marker(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::blocks::tables::is_caption_followed_by_table;
+    use crate::parser::blocks::container_prefix::ContainerPrefix;
 
     #[test]
     fn test_parse_definition_marker_colon() {
@@ -251,10 +248,13 @@ mod tests {
             "| --- | --- | --- |",
             "| 1   | 2   | 3   |",
         ];
-        assert!(is_caption_followed_by_table(&lines[..], 2));
-        assert_eq!(next_line_is_definition_marker(&lines[..], 0, true), None);
+        let prefix = ContainerPrefix::default();
+        let window = StrippedLines::new(&lines, 0, &prefix);
+        let mut options = ParserOptions::default();
+        assert_eq!(next_line_is_definition_marker(&window, 0, &options), None);
+        options.extensions.table_captions = false;
         assert_eq!(
-            next_line_is_definition_marker(&lines[..], 0, false),
+            next_line_is_definition_marker(&window, 0, &options),
             Some(1)
         );
     }

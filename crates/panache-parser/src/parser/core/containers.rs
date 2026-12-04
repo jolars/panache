@@ -1731,6 +1731,7 @@ pub(super) fn plan<'a>(
             && !planner.paragraph.text().trim().is_empty()
             && planner.paragraph.text().lines().count() == 1
             && try_parse_setext_heading(&["text\n", remaining], 0).is_some()
+            && marker(remaining, options).is_none()
         {
             // Pandoc collects a lazy underline at the start of the item line.
             matched = planner.frames.len();
@@ -3138,7 +3139,15 @@ pub(super) fn plan<'a>(
                 {
                     planner.push_text("", std::mem::take(&mut prefixes));
                 }
-                planner.flush();
+                if matches!(
+                    planner.frames.as_slice(),
+                    [.., Frame::DefinitionList, Frame::DefinitionItem]
+                ) {
+                    // The preceding definition body has already ended.
+                    planner.close_to(planner.frames.len() - 2);
+                } else {
+                    planner.flush();
+                }
                 let mut item_line = remaining;
                 let continuing_list = matches!(planner.frames.last(), Some(Frame::List { .. }));
                 let body_owns_indent = planner.frames.iter().any(|frame| {
@@ -5300,6 +5309,11 @@ pub(super) fn plan<'a>(
         } else if !definition_opener
             && (!commonmark || commonmark_list_indent(line, list_frame_start, list_columns) < 4)
             && try_parse_horizontal_rule(remaining).is_some()
+            // Removing a reference definition can leave an underline as
+            // paragraph text. Other thematic breaks still interrupt it.
+            && !(commonmark
+                && matches!(planner.events.last(), Some(Event::Reference(..)))
+                && try_parse_setext_heading(&["text\n", remaining], 0).is_some())
         {
             if !commonmark && !opened_item && !opened_body && !planner.paragraph.is_empty() {
                 if prefixes.len() > 1
@@ -5413,13 +5427,15 @@ pub(super) fn plan<'a>(
                 .map_or(0, |i| i + 1);
             let mut indent = prefixes.split_off(indent_start);
             planner.structural_prefixes(prefixes);
+            if matches!(planner.frames.last(), Some(Frame::Item { .. }))
+                || reference_content != remaining
+            {
+                planner.structural_prefixes(std::mem::take(&mut indent));
+            }
             if reference_content != remaining {
                 planner.events.push(Event::Whitespace(
                     &remaining[..remaining.len() - reference_content.len()],
                 ));
-            }
-            if matches!(planner.frames.last(), Some(Frame::Item { .. })) {
-                planner.structural_prefixes(std::mem::take(&mut indent));
             }
             let end = pos + reference.consumed_lines;
             planner.advance_vitepress_preamble(lines, pos, end);

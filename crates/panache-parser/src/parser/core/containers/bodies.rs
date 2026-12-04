@@ -7,7 +7,7 @@ use super::{
 };
 use crate::parser::blocks::definition_lists::next_line_is_definition_marker;
 use crate::parser::blocks::reference_links::try_parse_footnote_marker;
-use crate::parser::blocks::tables::is_caption_followed_by_table;
+use crate::parser::blocks::tables::caption_opens_table;
 
 pub(in crate::parser::core) fn footnote_marker(
     line: &str,
@@ -54,21 +54,14 @@ pub(super) fn definition_term(
         && try_parse_definition_marker(next.trim_start_matches([' ', '\t'])).is_some_and(
             |(marker, ..)| {
                 marker != ':'
-                    || !options.extensions.table_captions
-                    || !is_caption_followed_by_table(
-                        &StrippedLines::new(lines, pos, &prefix),
-                        pos + 1,
-                    )
+                    || !caption_opens_table(&StrippedLines::new(lines, pos + 1, &prefix), options)
             },
         )
     {
         return Some(0);
     }
-    let blanks = next_line_is_definition_marker(
-        &StrippedLines::new(lines, pos, &prefix),
-        pos,
-        options.extensions.table_captions,
-    )?;
+    let blanks =
+        next_line_is_definition_marker(&StrippedLines::new(lines, pos, &prefix), pos, options)?;
     let marker_line = lines[pos + 1 + blanks];
     let quote_depth = prefix.bq_depth();
     if (blanks > 0
@@ -100,8 +93,7 @@ pub(super) fn definition_marker(
     let marker = try_parse_definition_marker(line)?;
     if marker.0 == ':' && options.extensions.table_captions {
         let prefix = ContainerPrefix::from_ops(&container_ops(frames), true);
-        let window = StrippedLines::new(lines, pos, &prefix);
-        if is_caption_followed_by_table(&window, pos) {
+        if caption_opens_table(&StrippedLines::new(lines, pos, &prefix), options) {
             return None;
         }
     }
