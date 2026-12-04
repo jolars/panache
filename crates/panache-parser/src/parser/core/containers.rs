@@ -1458,24 +1458,39 @@ pub(super) fn plan<'a>(
         }
 
         if options.extensions.fenced_divs
-            && remaining.trim_start_matches(' ').starts_with(':')
-            && is_div_closing_fence(remaining)
-            && let Some(depth) = (0..planner.frames.len()).rfind(|&depth| {
-                matches!(planner.frames[depth], Frame::Div { indent, .. } if leading_indent(remaining).0 <= indent)
-                    && (depth < matched
-                        || depth > matched
-                            && sibling.is_none()
-                            && (depth == matched + 1 || !commonmark)
-                            && planner.frames[matched..depth]
-                                .iter()
-                                .all(|frame| matches!(frame, Frame::Quote(_))))
+            && remaining.trim_start_matches([' ', '\t']).starts_with(':')
+            && let Some((depth, closing)) = (0..planner.frames.len()).rev().find_map(|depth| {
+                let Frame::Div { indent, .. } = planner.frames[depth] else {
+                    return None;
+                };
+                let lazy_quote = depth > matched
+                    && sibling.is_none()
+                    && (depth == matched + 1 || !commonmark)
+                    && planner.frames[matched..depth]
+                        .iter()
+                        .all(|frame| matches!(frame, Frame::Quote(_)));
+                if depth >= matched && !lazy_quote {
+                    return None;
+                }
+                // Pandoc strips space and tabs on an unmarked quote line
+                // before testing the div closer against the opener's column.
+                let closing = if lazy_quote && !commonmark {
+                    remaining.trim_start_matches([' ', '\t'])
+                } else {
+                    remaining
+                };
+                (leading_indent(closing).0 <= indent && is_div_closing_fence(closing))
+                    .then_some((depth, closing))
             })
         {
             let unstripped = restore_trailing_indent(line, remaining, &mut prefixes);
-            let indent = &unstripped[..unstripped.len() - remaining.len()];
+            let indent = &unstripped[..unstripped.len() - closing.len()];
             if planner.paragraph.is_empty()
                 || matches!(planner.frames.last(), Some(Frame::Quote(_)))
-                || depth < matched && prefixes.iter().any(|prefix| matches!(prefix, Prefix::Quote(..)))
+                || depth < matched
+                    && prefixes
+                        .iter()
+                        .any(|prefix| matches!(prefix, Prefix::Quote(..)))
             {
                 planner.flush();
                 planner.structural_prefixes(prefixes);
@@ -1486,11 +1501,14 @@ pub(super) fn plan<'a>(
             let source = planner.div_source();
             planner.frames.pop();
             if matches!(source, DivSource::ListItem { .. })
-                || planner.frames.last().is_some_and(|frame| body_column(frame).is_some())
+                || planner
+                    .frames
+                    .last()
+                    .is_some_and(|frame| body_column(frame).is_some())
             {
                 planner.events.push(Event::CloseDiv(unstripped, ""));
             } else {
-                planner.events.push(Event::CloseDiv(remaining, indent));
+                planner.events.push(Event::CloseDiv(closing, indent));
             }
             pos += 1;
             continue;
@@ -2242,11 +2260,12 @@ pub(super) fn plan<'a>(
             let only_unmatched_quotes = planner.frames[matched..]
                 .iter()
                 .all(|frame| matches!(frame, Frame::Quote(_)));
+            let after_quote_div =
+                !commonmark && matches!(planner.events.last(), Some(Event::CloseDiv(..)));
             let lazy_quote_after_block = (after_pandoc_block
                 || after_html
-                || !commonmark
-                    && (after_quote_table
-                        || matches!(planner.events.last(), Some(Event::CloseDiv(..)))))
+                || !commonmark && after_quote_table
+                || after_quote_div)
                 && only_unmatched_quotes
                 && {
                     let tail = remaining.trim_start_matches([' ', '\t']);
@@ -2254,6 +2273,7 @@ pub(super) fn plan<'a>(
                         || (options.extensions.line_blocks
                             && try_parse_line_block_start(tail).is_some())
                         || (after_quote_table && try_parse_atx_heading(tail).is_some())
+                        || (after_quote_div && is_quote_prose(tail, options, false))
                 };
             let lazy_div_body = !commonmark
                 && !is_blank_line(remaining)

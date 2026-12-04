@@ -1,0 +1,5 @@
+[ BlockQuote
+    [ Div ( "" , [ "tip" ] , [] ) [ Para [ Str "text" ] ]
+    , Para [ Str "last" ]
+    ]
+]

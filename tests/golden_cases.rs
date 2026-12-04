@@ -539,6 +539,7 @@ golden_test_cases!(
     blockquote_lazy_line_folds,
     blockquote_lazy_fence_payload,
     blockquote_in_fenced_div_idempotency_310,
+    blockquote_lazy_fenced_div_closer,
     blockquote_list_blanks,
     blockquote_list_blockquote,
     blockquote_list_preserve,
