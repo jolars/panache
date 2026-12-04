@@ -1,0 +1,52 @@
+{"flavor": "commonmark", "case": "link-title", "input": "[x](u '\"q\"')\n"}
+{"flavor": "commonmark", "case": "fence-info", "input": "~~~ a`\nx\n~~~\n"}
+{"flavor": "commonmark", "case": "quote-list-tightness", "input": "- > x\n- y\n"}
+{"flavor": "commonmark", "case": "structural-list-tightness", "input": "- x\n  ```\n  y\n  ```\n- z\n"}
+{"flavor": "commonmark", "case": "nested-emphasis", "input": "*_x_*\n"}
+{"flavor": "commonmark", "case": "hard-break-indented-heading", "input": "x  \n    # y\n"}
+{"flavor": "commonmark", "case": "hard-break-indented-blockquote", "input": "x  \n    > y\n"}
+{"flavor": "commonmark", "case": "hard-break-literal-backslash", "input": "x\\  \ny\n"}
+{"flavor": "commonmark", "case": "multiline-setext-emphasis", "input": "*x\ny*\n=\n"}
+{"flavor": "commonmark", "case": "punctuated-reference", "input": "[x*]: /u\n\n[x*]\n"}
+{"flavor": "commonmark", "case": "caret-reference", "input": "[^x]: /u\n\n[^x]\n"}
+{"flavor": "commonmark", "case": "def-followed-by-ordered-marker", "input": "[x]: /u\n2. y\n"}
+{"flavor": "commonmark", "case": "def-followed-by-underline", "input": "[x]: /u\n---\n"}
+{"flavor": "commonmark", "case": "def-followed-by-indented-heading", "input": "[x]: /u\n    # y\n"}
+{"flavor": "commonmark", "case": "multiline-code-span", "input": "`x\n y`\n"}
+{"flavor": "commonmark", "case": "literal-code-tab", "input": "`x\ty`\n"}
+{"flavor": "commonmark", "case": "multiline-code-span-containers", "input": "> `x\n y`\n", "preset": "preserve"}
+{"flavor": "pandoc", "case": "multiline-code-span-containers", "input": "> `x\n y`\n"}
+{"flavor": "pandoc", "case": "punctuated-reference", "input": "[x*]: /u\n\n[x*]\n"}
+{"flavor": "pandoc", "case": "footnote-no-blank", "input": "[^a]: x\n[^a]\n"}
+{"flavor": "pandoc", "case": "hashtag-after-order-setext", "input": "1. x\n=\n"}
+{"flavor": "pandoc", "case": "quoted-indented-marker", "input": "> x\n    > y\n"}
+{"flavor": "pandoc", "case": "empty-metadata", "input": "---\n---\n"}
+{"flavor": "pandoc", "case": "empty-fancy-list-item", "input": "- x\nA.\n"}
+{"flavor": "pandoc", "case": "setext-after-indented-prose", "input": "    x\n===\n"}
+{"flavor": "pandoc", "case": "definition-list-leading-comment", "input": "x\n: <!-- c -->\n    y\n"}
+{"flavor": "pandoc", "case": "lazy-html-in-quote", "input": "> <div>\n     x\n> </div>\n"}
+{"flavor": "pandoc", "case": "indented-raw-html", "input": "  <video>x</video>\n"}
+{"flavor": "pandoc", "case": "indented-pre-tab", "input": "-\t<pre>\n\tx\n\t</pre>\n"}
+{"flavor": "pandoc", "case": "atx-heading-multiline-code", "input": "# `x\ny`\n"}
+{"flavor": "pandoc", "case": "atx-heading-multiline-title", "input": "# [x](u \"a\nb\")\n"}
+{"flavor": "pandoc", "case": "inline-attribute-heading", "input": "# `x`{#id}\n"}
+{"flavor": "pandoc", "case": "joined-list-definition", "input": "> - x\n: y\n"}
+{"flavor": "pandoc", "case": "trailing-emphasis-whitespace", "input": "*x *\n"}
+{"flavor": "pandoc", "case": "backslash-space-hardbreak", "input": "x\\  \ny\n", "preset": "preserve"}
+{"flavor": "pandoc", "case": "escaped-quote-fenced-attribute", "input": "```{.a x=\"a\\\"b\"}\nx\n```\n"}
+{"flavor": "pandoc", "case": "escaped-quote-heading-attribute", "input": "# h {x=\"a\\\"b\"}\n"}
+{"flavor": "pandoc", "case": "escaped-quote-inline-code-attribute", "input": "`k`{x=\"a\\\"b\"}\n"}
+{"flavor": "pandoc", "case": "math-verb-operators", "input": "Math $\\verb|a+b|$\n"}
+{"flavor": "commonmark", "case": "commonmark-semantic-heading", "preset": "semantic", "input": "a\n    -\n"}
+{"flavor": "commonmark", "case": "commonmark-semantic-heading2", "preset": "semantic", "input": "a\n    =\n"}
+{"flavor": "commonmark", "case": "commonmark-quote-lazy-list", "preset": "preserve", "input": "> - a\n    - b\nc\n"}
+{"flavor": "commonmark", "case": "commonmark-quote-lazy-list2", "preset": "preserve", "input": "> - a\n\t- b\nc\n"}
+{"flavor": "pandoc", "case": "list-empty-before-table2", "preset": "default", "input": "-\n---\nx\n---\n"}
+{"flavor": "pandoc", "case": "tab-table-min", "preset": "default", "input": "| A |\n\t| -- |\n"}
+{"flavor": "pandoc", "case": "comment-to-block2", "preset": "default", "input": " <!-- -->\nx\n"}
+{"flavor": "pandoc", "case": "html-list-boundary2", "preset": "default", "input": "<div>\na\n</div>\n    + a\n"}
+{"flavor": "pandoc", "case": "div-nested-metadata", "preset": "default", "input": "::: a\n\n---\nx: y\n---\n:::\n"}
+{"flavor": "pandoc", "case": "metadata-dots2", "preset": "default", "input": "---\n...\n"}
+{"flavor": "pandoc", "case": "quote-lazy-table-min", "preset": "default", "input": ">\n| A |\n| -- |\n"}
+{"flavor": "pandoc", "case": "inline-link-attribute-heading", "input": "# [x](u){#id}\n"}
+{"flavor": "pandoc", "case": "inline-image-attribute-heading", "input": "# ![x](u){#id}\n"}

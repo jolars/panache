@@ -81,6 +81,10 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: python3 -m unittest discover -s .github/smoke-test
 
+      - name: Test nightly audit scanner
+        if: matrix.os == 'ubuntu-latest'
+        run: python3 -B -m unittest discover -s .github/nightly-audit
+
   docs:
     name: Build Documentation
     if: github.event_name != 'schedule'

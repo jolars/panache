@@ -1,0 +1,63 @@
+name: Nightly Parser and Formatter Audit
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "25 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: "v1-rust-nightly-audit"
+
+      - name: Build Panache
+        run: cargo build --locked --release
+
+      - name: Install reference parsers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmark pandoc
+
+      - name: Scan generated cases
+        id: scan
+        run: |
+          python3 -B .github/nightly-audit/scan.py \
+            --panache-bin target/release/panache \
+            --results-dir "$RUNNER_TEMP/panache-nightly-audit" \
+            --semantics
+
+      - name: Publish audit summary
+        if: ${{ !cancelled() && steps.scan.outcome != 'skipped' }}
+        run: |
+          summary="$RUNNER_TEMP/panache-nightly-audit/summary.md"
+          if [[ -f "$summary" ]]; then
+            cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'The scan stopped before completing the audit.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload audit results
+        if: ${{ !cancelled() && steps.scan.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-audit-results
+          path: ${{ runner.temp }}/panache-nightly-audit
+          if-no-files-found: warn
+          retention-days: 30

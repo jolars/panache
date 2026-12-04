@@ -740,6 +740,157 @@ for initial implementation.
   again on the second. Confirmed on `20c50f1e`, before the restricted-marker
   outdent fix.
 
+## Semantic preservation audit
+
+The audit at `b87abfc3` confirmed 39 minimized differences between the reference
+parse of the original input and of Panache's first formatted pass. It used cmark
+0.31.2 for CommonMark and Pandoc 3.14 for Pandoc Markdown. On `e9f0a6d2`, 10
+cases preserved their reference output and 29 still differed. The [exact inputs
+and case names](.github/nightly-audit/semantic-cases.jsonl) are replayed by the
+nightly audit. Use the named flavor and default formatting settings unless the
+finding specifies a different setting.
+
+### CommonMark
+
+- [x] Preserve link titles that contain double quotes when converting the title
+  delimiters. The invalid output rendered the whole link as text
+  (`link-title`).
+- [x] Preserve tilde fences when a backtick in the info string would make a
+  backtick fence invalid (`fence-info`).
+- [ ] Keep a list with a blockquote item and a plain sibling tight. Inserting a
+  blank line adds a paragraph wrapper to the plain item
+  (`quote-list-tightness`).
+- [ ] Keep a list with a fenced code block inside one item tight. Inserting a
+  blank line wraps text in both items in paragraphs
+  (`structural-list-tightness`).
+- [x] Preserve nested emphasis. Formatting `*_x_*` emitted `**x**`, which cmark
+  reads as strong emphasis (`nested-emphasis`).
+- [ ] Preserve indented `#` text after a hard break. Dedenting it creates a
+  heading and leaves a literal backslash in the paragraph
+  (`hard-break-indented-heading`). The same input changes structure in a
+  Jupyter Markdown cell.
+- [ ] Preserve indented `>` text after a hard break. Dedenting it creates a
+  blockquote and leaves a literal backslash in the paragraph
+  (`hard-break-indented-blockquote`).
+- [ ] Preserve the hard break when a literal backslash precedes the two spaces
+  that mark it (`hard-break-literal-backslash`).
+- [x] Keep a multiline Setext heading when its emphasis spans physical lines.
+  ATX conversion split the heading into a heading and prose
+  (`multiline-setext-emphasis`).
+- [x] Preserve punctuation in shortcut references so `[x*]` still resolves to
+  its definition (`punctuated-reference`).
+- [ ] Resolve caret-prefixed shortcut labels in CommonMark. Escaping both
+  `[^x]: /u` and `[^x]` turns the link and definition into prose
+  (`caret-reference`).
+- [ ] Keep the prose `2. y` after a reference definition from becoming an
+  ordered list when the formatter inserts a blank line
+  (`def-followed-by-ordered-marker`).
+- [ ] Keep the prose `---` after a reference definition from becoming a thematic
+  break (`def-followed-by-underline`).
+- [ ] Keep indented `#` prose after a reference definition from becoming a
+  heading (`def-followed-by-indented-heading`).
+- [ ] Preserve the literal text of a multiline code span. Formatting adds a
+  space to the content read by cmark (`multiline-code-span`).
+- [ ] Decide whether default tab normalization should apply to literal code
+  spans. It changes tab bytes to spaces. The preserve setting retains the
+  tab (`literal-code-tab`).
+- [ ] Preserve a multiline code span's content inside a blockquote with
+  `wrap = "preserve"`. Adding the missing quote marker removes a space from
+  the span (`multiline-code-span-containers`).
+
+### Pandoc
+
+- [ ] Preserve a multiline code span's content inside a blockquote. Joining the
+  lines adds a space to the span (`multiline-code-span-containers`).
+- [x] Preserve punctuation in shortcut references so `[x*]` still resolves to
+  its definition (`punctuated-reference`).
+- [x] Resolve a footnote reference immediately after its definition. Formatting
+  treated the reference as part of the definition, dropping the note
+  (`footnote-no-blank`).
+- [ ] Preserve a Setext heading whose text starts with an ordered list marker.
+  ATX conversion places the heading inside an ordered list
+  (`hashtag-after-order-setext`).
+- [ ] Preserve the indented code block next to a blockquote. A line containing
+  an indented `>` is folded into the quote's paragraph
+  (`quoted-indented-marker`).
+- [x] Preserve empty YAML metadata. Inserting a blank line produced two thematic
+  breaks (`empty-metadata`).
+- [ ] Preserve an empty alphabetic ordered list immediately after a bullet list.
+  The marker `A.` gets folded into the bullet text
+  (`empty-fancy-list-item`).
+- [ ] Preserve a Setext heading with indented heading text. Formatting emits a
+  fenced code block and leaves the underline as prose
+  (`setext-after-indented-prose`).
+- [ ] Keep a compact definition containing a leading HTML comment compact.
+  Inserting a blank line changes the definition body from `Plain` to `Para`
+  (`definition-list-leading-comment`).
+- [ ] Preserve a paragraph inside a quoted HTML div. Adding the missing quote
+  marker turns the paragraph into indented code (`lazy-html-in-quote`).
+- [ ] Preserve indented inline HTML inside its paragraph. Dedenting `<video>`
+  changes the inline tags to raw blocks (`indented-raw-html`).
+- [ ] Preserve literal spaces inside a `<pre>` block in a tab-indented list.
+  Changing the list marker's padding inserts spaces into the raw content
+  (`indented-pre-tab`).
+- [ ] Preserve a multiline code span in an ATX heading. Formatting splits it
+  into a heading and a paragraph and changes the generated heading ID
+  (`atx-heading-multiline-code`).
+- [ ] Preserve a multiline link title in an ATX heading. Formatting splits it
+  into a heading and a paragraph, loses the link, and changes the generated
+  ID (`atx-heading-multiline-title`).
+- [ ] Keep the ID attached to the inline construct inside an ATX heading.
+  Inserting a space before its attributes moves the ID to the heading for
+  inline code, links, and images (`inline-attribute-heading`,
+  `inline-link-attribute-heading`, `inline-image-attribute-heading`).
+- [ ] Preserve a paragraph following a quoted list. Formatting makes the text
+  beginning with `:` part of the list item (`joined-list-definition`).
+- [ ] Preserve a trailing space within emphasis. Pandoc keeps it as part of the
+  emphasized content (`trailing-emphasis-whitespace`).
+- [ ] Preserve a nonbreaking space and soft break produced by a backslash
+  followed by spaces. With `wrap = "preserve"`, formatting replaces them
+  with a hard break (`backslash-space-hardbreak`).
+- [x] Preserve escaped quotes in fenced code attributes. An unescaped quote
+  could invalidate the fence (`escaped-quote-fenced-attribute`).
+- [ ] Preserve escaped quotes in heading attribute values. Formatting truncates
+  the value at the escaped quote (`escaped-quote-heading-attribute`).
+- [ ] Preserve escaped quotes in inline code attribute values. Formatting
+  truncates the value at the escaped quote
+  (`escaped-quote-inline-code-attribute`).
+- [x] Preserve literal TeX inside `\verb`. Math spacing changed the typeset
+  output of `\verb|a+b|` (`math-verb-operators`).
+
+### Additional cases from the idempotency audit
+
+- [ ] CommonMark semantic wrapping can dedent `-` or `=` and turn prose into a
+  Setext heading (`commonmark-semantic-heading`,
+  `commonmark-semantic-heading2`).
+- [ ] CommonMark preserve mode can promote a literal `-` in a lazy blockquote
+  continuation to a nested list. Both tabs and spaces trigger the change
+  (`commonmark-quote-lazy-list`, `commonmark-quote-lazy-list2`).
+- [ ] GFM display math inside a list or quote can become prose or nested list
+  content on the second pass. For example, `- $$\n  a% b\n  +c\n  $$\n`
+  exposes `+ c` as a list marker after the formatter changes the
+  indentation.
+- [ ] Pandoc can lose a table inside an empty list item. After two passes,
+  `-\n---\nx\n---\n` becomes a thematic break and code
+  (`list-empty-before-table2`).
+- [ ] Pandoc can read a tabbed line as part of a line block. Dedenting it
+  exposes a pipe-table delimiter and changes the block type
+  (`tab-table-min`).
+- [ ] Pandoc can change an indented inline HTML comment into an HTML block
+  (`comment-to-block2`).
+- [ ] Pandoc can change indented code after a closing HTML div into a list
+  (`html-list-boundary2`).
+- [x] Preserve indentation and quote markers in Pandoc display math containing a
+  lone dollar. Successive passes duplicated the container prefixes
+  (`d1fc4584`).
+- [x] Preserve YAML metadata and its separating blank line inside a Pandoc
+  fenced div. The second pass otherwise read it as a table
+  (`div-nested-metadata`).
+- [x] Keep an empty metadata block closed by `...` from becoming punctuation in
+  the document body (`metadata-dots2`).
+- [x] Recognize a Pandoc pipe table in a lazy blockquote before formatting
+  supplies the missing quote markers (`quote-lazy-table-min`).
+
 ## Additional Markdown flavors
 
 ### mdsvex / Svelte-flavored Markdown
