@@ -1,66 +1,10 @@
 # Panache TODO
 
-This document tracks implementation status for Panache's features.
-
-## Code hygiene
-
-- [x] Remove stale `too_many_arguments` overrides on `ChunkOptionEntry::new` and
-  `reparse_region`.
-- [x] Share a named line-start policy between `StreamingCoreSink` and
-  `TraversalBuilder`. Give the escape flags in `escape_special_chars` named
-  fields at the call sites.
-- [x] Move shared include-walk state into traversal structs for
-  `lint_loaded_document_with_includes` and the execution planner's
-  `collect`.
-- [x] Pass the existing `BracketResolution` to `commit_resolution` so callers
-  name the link text and suffix offsets.
-- [x] Remove stale Clippy overrides from the inline IR builder, external linter
-  runner, and Quarto schema serialization.
-- [x] Pass named context to HTML block parsing and lifting, and read definition
-  continuation indentation from the existing block context.
-- [x] Use slices and iterators in grid table loops, simplify private Pandoc AST
-  variant names, and name the inline code span's attribute pair.
-
-The WASM formatter's positional signature is used by the playground. Treat
-changes to that signature as JavaScript API changes.
-
 ## Language Server
 
 ### Issues
 
-- [x] Reference links - Rename labels in `[text][ref]`, `![alt][ref]`, and their
-  `[ref]: url` definitions.
-
 ### Performance
-
-Start with the [incremental-editing gap](#cost-ceilings), which already has
-benchmarks and a recorded discrepancy to reproduce.
-
-- [x] **Investigate first-open latency.** Rotating all six opening orders across
-  48 fresh processes per binary isolated a shared first-analysis penalty in
-  the lazy Quarto schema loader. Decode schema fields directly to avoid
-  buffering nested subtrees: median first-open diagnostics fell from 10.54
-  to 8.80 ms (16.5%), with later opens unchanged within noise. The original
-  33 ms maximum did not recur. See the [benchmark and remaining
-  candidates](benches/README.md#quarto-first-open-latency).
-
-- [ ] **Measure responsiveness under realistic editing load.** The q2 track
-  replaces one roughly 6 KB document and waits for diagnostics after every
-  change. Add workloads with rapid ranged edits, overlapping diagnostic and
-  navigation requests, larger documents, and many open chapters with shared
-  includes. Measure median and tail latency, main-thread stalls,
-  cancellation behavior, and time to fresh diagnostics after typing stops.
-  Reuse the existing LSP benchmarks to separate edit application, parsing,
-  and diagnostic publication costs.
-
-### Memory
-
-- [x] Stop interning labels in the definition-index build. Salsa 0.28 reclaims
-  the low-durability labels produced by edits, so the old interner was
-  bounded rather than an unbounded leak. It still retained needless
-  database-wide state and copied every key again when producing the owned
-  index. Build the index on normalized owned strings directly;
-  `InternedPath` remains bounded by distinct files.
 
 ### Code Actions
 
@@ -246,9 +190,6 @@ analogue; do not re-audit them: call hierarchy, type hierarchy,
 
 Note any known parser issues here.
 
-- [x] Honor `lists-without-preceding-blankline` when a list interrupts prose at
-  the document root or on a marked line in a block quote.
-
 - [ ] Stop letting `pandoc_ast.rs` drift into a second-stage parser. Load-
   bearing byte-walkers (`split_html_block_by_tags`, `parse_pandoc_blocks`
   and the refs/heading-id reparse helpers) re-tokenize source the CST should
@@ -261,13 +202,6 @@ Note any known parser issues here.
   projector to recompute it. Each bucket below is its own bounded step,
   verified against pandoc-native + CommonMark (both must stay byte-identical
   or improve).
-
-- [x] Fix the CST placement of a restricted ordered marker after an outdented
-  mixed-style list. Reproducer (with `\n` denoting newlines):
-  `+ outer\n  1. nested\n    1) deep\n  2. following\n`. The trailing
-  `2. following` now belongs to a `Plain` block of the outer bullet item,
-  matching Pandoc. Parser and formatter fixtures pin this placement, with
-  focused parser tests for quoted and deeper variants.
 
 ### Incremental Parsing
 
