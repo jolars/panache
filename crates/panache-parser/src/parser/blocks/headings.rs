@@ -279,11 +279,11 @@ pub(crate) fn emit_setext_heading_text(
         None
     };
 
-    let (text_content, attr_text, space_before_attrs) =
+    let (text_content, attr_text, space_before_attrs, space_after_attrs) =
         if let Some((_attrs, text_before, start_brace_pos)) = trailing_attrs {
             let space = &text_trimmed[text_before.len()..start_brace_pos];
             let raw_attrs = &text_trimmed[start_brace_pos..];
-            (text_before, Some(raw_attrs), space)
+            (text_before, Some(raw_attrs), space, "")
         } else if config.extensions.mmd_header_identifiers {
             if let Some((_normalized, start_bracket_pos, end_bracket_pos)) =
                 try_parse_mmd_header_identifier_with_pos(text_trimmed)
@@ -291,12 +291,13 @@ pub(crate) fn emit_setext_heading_text(
                 let text_before = trim_end_spaces_tabs(&text_trimmed[..start_bracket_pos]);
                 let space = &text_trimmed[text_before.len()..start_bracket_pos];
                 let raw_attrs = &text_trimmed[start_bracket_pos..end_bracket_pos];
-                (text_before, Some(raw_attrs), space)
+                let trailing = &text_trimmed[end_bracket_pos..];
+                (text_before, Some(raw_attrs), space, trailing)
             } else {
-                (text_trimmed, None, "")
+                (text_trimmed, None, "", "")
             }
         } else {
-            (text_trimmed, None, "")
+            (text_trimmed, None, "", "")
         };
 
     emit_heading_content(builder, text_content, attr_text.is_none(), config);
@@ -307,6 +308,10 @@ pub(crate) fn emit_setext_heading_text(
 
     if let Some(attr_text) = attr_text {
         emit_attribute_node(builder, attr_text);
+    }
+
+    if !space_after_attrs.is_empty() {
+        builder.token(SyntaxKind::WHITESPACE.into(), space_after_attrs);
     }
 
     if !text_newline_str.is_empty() {
@@ -851,6 +856,13 @@ mod tests {
     fn test_setext_with_trailing_spaces() {
         let lines = vec!["Heading", "=======   "];
         assert_eq!(try_parse_setext_heading(&lines, 0), Some((1, '=')));
+    }
+
+    #[test]
+    fn multimarkdown_setext_heading_preserves_whitespace_after_id() {
+        let input = "Title [id] \t\r\n========\r\n";
+        let config = ParserOptions::for_flavor(Flavor::MultiMarkdown);
+        assert_eq!(crate::parse(input, Some(config)).text(), input);
     }
 
     #[test]
