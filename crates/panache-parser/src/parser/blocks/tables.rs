@@ -523,16 +523,11 @@ pub(crate) fn is_caption_followed_by_table(
 
     let mut pos = caption_pos + 1;
 
-    let inside_container = |i: usize| {
-        let line = lines.line(i);
-        line.trim().is_empty() || lines.frame_verdict(i).reaches_frame()
-    };
-
     while pos < lines.line_count()
         && !lines.line(pos).trim().is_empty()
         && !lines.ends_container_lines(pos)
     {
-        if !inside_container(pos) {
+        if !lines.starts_in_frame(pos) {
             return false;
         }
         if try_parse_table_separator(lines.line(pos)).is_some() {
@@ -541,21 +536,14 @@ pub(crate) fn is_caption_followed_by_table(
         pos += 1;
     }
 
-    if pos < lines.line_count() && lines.line(pos).trim().is_empty() {
+    while pos < lines.line_count() && lines.line(pos).trim().is_empty() {
         if lines.ends_container_lines(pos) {
             return false;
         }
         pos += 1;
-        if pos < lines.line_count() && !lines.starts_in_frame(pos) {
-            return false;
-        }
     }
 
-    if pos < lines.line_count() && !inside_container(pos) {
-        return false;
-    }
-
-    if pos < lines.line_count() && lines.ends_container_lines(pos) {
+    if pos >= lines.line_count() || !lines.starts_in_frame(pos) || lines.ends_container_lines(pos) {
         return false;
     }
 
@@ -641,7 +629,7 @@ fn find_caption_before_table(
     dispatch: usize,
 ) -> Option<(usize, usize)> {
     let mut end = table_start;
-    if end > dispatch && lines.line(end - 1).trim().is_empty() {
+    while end > dispatch && lines.line(end - 1).trim().is_empty() {
         end -= 1;
     }
     if end <= dispatch
@@ -1190,8 +1178,10 @@ pub(crate) fn prepare_dash_table_at(
         && is_table_caption_start(first)
         && is_caption_followed_by_table(&view, start)
     {
-        let (_, end) = caption_range_starting_at(&view, start)?;
-        let body = end + usize::from(end < view.line_count() && view.line(end).trim().is_empty());
+        let (_, mut body) = caption_range_starting_at(&view, start)?;
+        while body < view.line_count() && view.line(body).trim().is_empty() {
+            body += 1;
+        }
         let table = prepare(&window.with_positions(body, start), true)?;
         return (table.caption_before.is_some_and(|(pos, _)| pos == start)).then_some(table);
     }

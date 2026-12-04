@@ -1003,6 +1003,7 @@ golden_test_cases!(
     multiline_table_no_blank_rows,
     multiline_table_caption,
     multiline_table_caption_after,
+    table_caption_after_multiple_blank_lines,
     multiline_table_headerless,
     multiline_table_headerless_single_column,
     multiline_table_inline_formatting,
