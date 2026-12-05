@@ -737,7 +737,7 @@ finding specifies a different setting.
 - [ ] Decide whether default tab normalization should apply to literal code
   spans. It changes tab bytes to spaces. The preserve setting retains the
   tab (`literal-code-tab`).
-- [ ] Preserve a multiline code span's content inside a blockquote with
+- [x] Preserve a multiline code span's content inside a blockquote with
   `wrap = "preserve"`. Adding the missing quote marker removes a space from
   the span (`multiline-code-span-containers`).
 

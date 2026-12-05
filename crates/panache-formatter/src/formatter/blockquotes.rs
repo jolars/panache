@@ -1,7 +1,9 @@
 use crate::config::WrapMode;
 use crate::formatter::Formatter;
 use crate::formatter::core::BlockquoteContext;
-use crate::formatter::preserve::{preserve_lines, preserve_lines_unprefixed};
+use crate::formatter::preserve::{
+    lazy_code_quote_prefixes, preserve_lines, preserve_lines_unprefixed,
+};
 use crate::formatter::utils::is_block_element;
 use crate::syntax::{Alert, AstNode, HtmlBlock, MystDirective, SyntaxKind, SyntaxNode};
 
@@ -81,7 +83,26 @@ impl Formatter {
                         WrapMode::Semantic => self.semantic_lines_for_paragraph(child),
                     };
                     self.guard_reference_definition_start(&mut lines);
+                    let mut literal_prefixes = if wrap_mode == WrapMode::Preserve
+                        && self.config.dialect() == panache_parser::Dialect::CommonMark
+                    {
+                        lazy_code_quote_prefixes(child, depth)
+                    } else {
+                        Vec::new()
+                    }
+                    .into_iter()
+                    .peekable();
                     for (index, line) in lines.iter().enumerate() {
+                        if literal_prefixes
+                            .peek()
+                            .is_some_and(|(line, _)| *line == index)
+                        {
+                            let (_, prefix) = literal_prefixes.next().unwrap();
+                            self.output.push_str(&prefix);
+                            self.output.push_str(line);
+                            self.output.push('\n');
+                            continue;
+                        }
                         if matches!(wrap_mode, WrapMode::Preserve) && line.is_empty() {
                             self.output.push_str(&blank_prefix);
                         } else {

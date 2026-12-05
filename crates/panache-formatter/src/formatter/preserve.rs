@@ -5,7 +5,9 @@
 //! prose whitespace. Verbatim content retains its original bytes.
 
 use super::FormatContext;
-use crate::syntax::{LinkDestUrl, SyntaxKind, SyntaxNode, text_without_line_prefixes};
+use crate::syntax::{
+    BlockQuote, CodeSpan, LinkDestUrl, ListItem, SyntaxKind, SyntaxNode, text_without_line_prefixes,
+};
 use rowan::NodeOrToken;
 use rowan::ast::AstNode;
 
@@ -41,6 +43,91 @@ pub(super) fn preserve_lines_normalized(node: &SyntaxNode, config: &FormatContex
 /// leading whitespace.
 pub(super) fn preserve_lines_unprefixed(node: &SyntaxNode, config: &FormatContext) -> Vec<String> {
     lines_with_prefix(node, config, LinePrefix::Drop, false)
+}
+
+/// Return source prefixes on lazy physical lines inside code spans, indexed by
+/// their line within the paragraph. Adding a missing marker makes CommonMark
+/// discard indentation it otherwise includes in the code span.
+pub(super) fn lazy_code_quote_prefixes(node: &SyntaxNode, depth: usize) -> Vec<(usize, String)> {
+    code_span_continuations(node)
+        .into_iter()
+        .filter(|continuation| continuation.quote_depth() < depth)
+        .map(|continuation| (continuation.line, continuation.prefix))
+        .collect()
+}
+
+struct CodeSpanContinuation {
+    line: usize,
+    prefix: String,
+    starts_with_padding: bool,
+}
+
+impl CodeSpanContinuation {
+    fn quote_depth(&self) -> usize {
+        self.prefix.bytes().filter(|&byte| byte == b'>').count()
+    }
+}
+
+fn code_span_continuations(node: &SyntaxNode) -> Vec<CodeSpanContinuation> {
+    let mut prefixes = Vec::new();
+    let mut line = 0;
+    let mut source_prefix = String::new();
+    let mut in_code_continuation = false;
+    for token in node
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+    {
+        if token.kind() == SyntaxKind::LINE_PREFIX {
+            if in_code_continuation {
+                source_prefix.push_str(token.text());
+            }
+            continue;
+        }
+        for part in token.text().split_inclusive('\n') {
+            if in_code_continuation {
+                prefixes.push(CodeSpanContinuation {
+                    line,
+                    prefix: std::mem::take(&mut source_prefix),
+                    starts_with_padding: part.starts_with([' ', '\t']),
+                });
+            }
+            let ends_line = part.ends_with('\n');
+            in_code_continuation = ends_line && token.kind() == SyntaxKind::INLINE_CODE_CONTENT;
+            line += usize::from(ends_line);
+        }
+    }
+    prefixes
+}
+
+/// A list can change the source columns of its descendants. Copy the enclosing
+/// layout when those columns determine the literal whitespace of quoted code.
+pub(super) fn has_indented_quoted_code_in_list(node: &SyntaxNode) -> bool {
+    node.descendants().filter_map(CodeSpan::cast).any(|code| {
+        let span = code.syntax();
+        let quote_depth = span
+            .ancestors()
+            .filter(|ancestor| BlockQuote::can_cast(ancestor.kind()))
+            .count();
+        if quote_depth == 0
+            || !span
+                .ancestors()
+                .any(|ancestor| ListItem::can_cast(ancestor.kind()))
+        {
+            return false;
+        }
+        let ends_in_list = span
+            .ancestors()
+            .find(|ancestor| {
+                BlockQuote::can_cast(ancestor.kind()) || ListItem::can_cast(ancestor.kind())
+            })
+            .is_some_and(|ancestor| ListItem::can_cast(ancestor.kind()));
+        code_span_continuations(span).iter().any(|continuation| {
+            let missing_quote = continuation.quote_depth() < quote_depth;
+            (missing_quote && !continuation.prefix.is_empty())
+                || (continuation.starts_with_padding && (missing_quote || ends_in_list))
+                || continuation.prefix.contains('\t')
+        })
+    })
 }
 
 /// Containers rebuild their own prefixes while literal content keeps its

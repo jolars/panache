@@ -5,6 +5,7 @@ use panache_parser::parser::blocks::horizontal_rules::try_parse_horizontal_rule;
 use rowan::NodeOrToken;
 
 use super::code_blocks::list_ends_in_unclosed_fence;
+use super::preserve::has_indented_quoted_code_in_list;
 use super::utils::is_block_element;
 
 impl Formatter {
@@ -12,7 +13,24 @@ impl Formatter {
         for element in node.children_with_tokens() {
             match element {
                 NodeOrToken::Node(child) if self.should_process_top_level_node(&child) => {
-                    self.format_node_sync(&child, indent);
+                    if self.config.wrap == Some(crate::config::WrapMode::Preserve)
+                        && self.config.dialect() == panache_parser::Dialect::CommonMark
+                        && matches!(child.kind(), SyntaxKind::BLOCK_QUOTE | SyntaxKind::LIST)
+                        && has_indented_quoted_code_in_list(&child)
+                    {
+                        self.consecutive_blank_lines = 0;
+                        self.output.push_str(&child.text().to_string());
+                        if !self.output.ends_with('\n') {
+                            self.output.push('\n');
+                        }
+                        for directive in child.descendants().filter_map(|node| {
+                            crate::directives::extract_directive_from_node(&node)
+                        }) {
+                            self.directive_tracker.process_directive(&directive);
+                        }
+                    } else {
+                        self.format_node_sync(&child, indent);
+                    }
                 }
                 NodeOrToken::Token(token) => match token.kind() {
                     SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE => {}
