@@ -199,59 +199,11 @@ executable code block and used in another executable block or an inline
 expression, the linter sees both the definition and the use.
 :::
 
-Under the Quarto flavor, inline analysis supports `` `r expression` ``,
-`` `{r} expression` ``, `` `{python} expression` ``, and
-`` `{julia} expression` ``. R Markdown supports the classic R form. These follow
-the `rmarkdown-inline-code` and `quarto-inline-code` extension settings.
-Ordinary code spans and escaped examples using extra backticks or doubled braces
-are excluded.
-
-Under the Quarto flavor, executable chunks and inline expressions share a lint
-context for each language. Displayed fences such as ```` ```r ```` and
-```` ```{.r} ````, and chunks with a literal `eval: false` (or `eval=FALSE`),
-are each linted independently. Their assignments cannot satisfy references in
-executable code or conflict with its definitions. They still receive diagnostics
-and fixes. Hashpipe options override options in the fence header.
-Expression-valued options such as `eval: !expr false` leave the chunk in the
-executable context. Options such as `echo: false` and `include: false` hide
-output but leave the chunk in the executable context. Panache uses explicit cell
-options for this grouping; it does not evaluate option expressions or infer
-runtime changes to defaults.
-
-Under the Quarto flavor, external linters also analyze code from `include`
-shortcodes in inclusion order. Nested include paths resolve relative to the main
-document; paths starting with `/` resolve from the project root. Repeated
-includes contribute code at each occurrence. An include that is missing,
-unreadable, or cyclic prevents external analysis of that execution context and
-produces an include diagnostic instead.
-
-Panache uses known parent documents when linting a partial directly. It
-discovers parents among the project's render targets and the documents selected
-for the current lint command. Without a known parent, the partial is analyzed on
-its own. Diagnostics point to the file containing the code. A finding specific
-to a parent names that parent in a note; identical findings from several parents
-are combined.
-
 `lint --fix` edits only the command's target files, including files selected by
 a directory scan. Findings in other included files are reported but do not
 modify those files. A fix in shared source is available only when every known
 execution context and repeated occurrence agrees on its edits, even with
-`--unsafe-fixes`. Fixes spanning source files are omitted. With
-`--stdin-filename`, include resolution uses that filename and the supplied input
-replaces its on-disk contents for analysis; fixes still write only to stdout.
-For every flavor, the stdin filename also supplies the document directory for
-external linter configuration and relative command and argument paths. ESLint
-and Clippy use isolated temporary directories instead. Without a stdin filename,
-relative linter commands resolve from Panache's working directory, including
-commands for ESLint and Clippy.
-
-Panache bypasses the lint cache when a contributing external linter may read
-configuration outside Panache's tracked inputs, including Ruff's project
-configuration and ESLint's command or argument overrides. This includes a
-partial whose own Panache configuration does not enable the parent's linter.
-Arity, Fatou, and Badness can reuse cached results with `--no-config` and the
-preset executable. The unmodified ESLint preset also disables configuration
-lookup.
+`--unsafe-fixes`.
 
 ::: {.callout-note}
 For a code block nested in a block quote or list item, an autofix that would add
@@ -312,22 +264,9 @@ Line accuracy
     reports an inconsistent column after an initial blank line.
 
 Auto-fixes
-:   Supported for external linters that return fix edits with mappable ranges
-    (currently `arity`, `fatou`, `badness`, `jarl`, `ruff`, and `eslint`). Fixes
-    that the linter marks as unsafe (`arity`, `fatou`, `badness`, `jarl`,
-    `ruff`) are only applied under `--unsafe-fixes`. Requires badness 0.14+ for
-    LaTeX (earlier versions lack JSON output and are skipped). Jarl's legacy
-    `content`/`start`/`end` fixes (0.5), `content`/`range` fixes (0.6), and
-    `edits`/`safety` fixes (0.7) are recognized by JSON shape, without inferring
-    a version. Legacy single-edit shapes (0.5 and 0.6 output) require
-    `--unsafe-fixes`; those releases do not serialize safety with the fix. The
-    modern edits shape preserves Jarl's explicit safety. Additional metadata is
-    accepted, but conflicting shapes are rejected. Multi-edit fixes are mapped
-    atomically: if any edit cannot be mapped or edits overlap, no part of the
-    fix is offered. Unrecognized shapes, mapping failures and overlaps retain
-    the diagnostic and add a visible explanatory note. Decoder errors and fix
-    JSON in notes are limited to 256 characters each (with an ellipsis when
-    truncated) to keep CLI and LSP diagnostics readable.
+:   Supported for external linters that return fix edits with mappable ranges.
+    Fixes that the linter marks as unsafe are only applied under
+    `--unsafe-fixes`.
 
 ### Where External Linters Run
 
