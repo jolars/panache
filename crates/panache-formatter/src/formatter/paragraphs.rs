@@ -4,15 +4,26 @@ use crate::syntax::{
     AstNode, HugoShortcode, InlineExecutable, LinkDestUrl, SyntaxKind, SyntaxNode, SyntaxToken,
 };
 use panache_parser::parser::blocks::headings::try_parse_atx_heading;
+use panache_parser::parser::blocks::lists::starts_with_ordered_list_marker;
 use std::borrow::Cow;
 
-pub(super) fn escape_block_marker_after_hard_break<'a>(
+pub(super) fn escape_prose_block_marker<'a>(
     token: &SyntaxToken,
     text: Cow<'a, str>,
     config: &FormatContext,
 ) -> Cow<'a, str> {
     let trimmed = text.trim_start_matches([' ', '\t']);
-    if !trimmed.starts_with(['#', '>']) || config.dialect() != Dialect::CommonMark {
+    if config.dialect() != Dialect::CommonMark {
+        return text;
+    }
+    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 && ordered_marker_after_reference(token, trimmed, digits, config) {
+        let delimiter = text.len() - trimmed.len() + digits;
+        let mut escaped = text.into_owned();
+        escaped.insert(delimiter, '\\');
+        return Cow::Owned(escaped);
+    }
+    if !trimmed.starts_with(['#', '>']) {
         return text;
     }
 
@@ -47,6 +58,35 @@ pub(super) fn escape_block_marker_after_hard_break<'a>(
     let mut escaped = text.into_owned();
     escaped.insert(offset, '\\');
     Cow::Owned(escaped)
+}
+
+fn ordered_marker_after_reference(
+    token: &SyntaxToken,
+    text: &str,
+    digits: usize,
+    config: &FormatContext,
+) -> bool {
+    if !matches!(text.as_bytes().get(digits), Some(b'.' | b')')) {
+        return false;
+    }
+    // A delimiter immediately followed by inline syntax cannot open a list.
+    if text.len() == digits + 1
+        && token
+            .next_token()
+            .is_some_and(|next| !next.text().starts_with([' ', '\t', '\r', '\n']))
+    {
+        return false;
+    }
+    // A blank line after the definition can turn this prose into a list.
+    // Escape before wrapping so the extra character counts toward line width.
+    token.parent().is_some_and(|paragraph| {
+        matches!(paragraph.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN)
+            && paragraph.first_token().as_ref() == Some(token)
+            && paragraph
+                .prev_sibling()
+                .is_some_and(|previous| previous.kind() == SyntaxKind::REFERENCE_DEFINITION)
+            && starts_with_ordered_list_marker(text, &config.parser_options())
+    })
 }
 
 /// Container indentation is separate from whitespace inside opaque content.

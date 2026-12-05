@@ -125,9 +125,7 @@ fn collect(
                         std::borrow::Cow::Borrowed(token.text())
                     };
                     let source = if token.kind() == SyntaxKind::TEXT {
-                        super::paragraphs::escape_block_marker_after_hard_break(
-                            &token, source, config,
-                        )
+                        super::paragraphs::escape_prose_block_marker(&token, source, config)
                     } else {
                         source
                     };

@@ -1155,6 +1155,7 @@ golden_test_cases!(
     raw_tex_commands,
     raw_tex_in_blockquote,
     reference_definition_attached_title_commonmark,
+    commonmark_definition_followed_by_ordered_marker,
     reflow_list_continuation_example_marker,
     reflow_wrap_block_markers,
     reflow_wrap_pause_like_text,

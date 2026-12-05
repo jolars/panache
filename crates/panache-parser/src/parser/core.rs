@@ -370,6 +370,8 @@ fn plan<'a>(
             standalone_display && try_parse_setext_heading(&["text\n", line], 0).is_none();
         let paragraph = !after_display && matches!(blocks.last(), Some(Block::Paragraph(..)));
         let fresh = !paragraph;
+        // CommonMark removes reference definitions from the open paragraph.
+        let after_reference = commonmark && matches!(blocks.last(), Some(Block::Reference(..)));
         if fresh {
             math.clear();
             jupyter_math = None;
@@ -810,9 +812,7 @@ fn plan<'a>(
             && fresh
             && (commonmark
                 || !matches!(blocks.last(), Some(Block::PandocHtml(_) | Block::RawTex(_))))
-            // In CommonMark a reference definition is removed from the
-            // paragraph. Indented text can still continue that paragraph.
-            && !(commonmark && matches!(blocks.last(), Some(Block::Reference(..))))
+            && !after_reference
             && !is_blank_line(line)
         {
             if options.flavor == Flavor::VitePress {
@@ -884,7 +884,7 @@ fn plan<'a>(
                     && matches!(marker, Some(b'#' | b'(' | b'a'..=b'z' | b'A'..=b'Z'))
                 || options.extensions.example_lists && matches!(marker, Some(b'(' | b'@')))
             && let Some(first) = try_parse_list_marker(line, options, OpenListHint::None)
-            && (fresh
+            && ((fresh && !(after_reference && matches!(first.marker, ListMarker::Ordered(_))))
                 || containers::list_interrupts_paragraph(
                     &first,
                     &content[first.marker_len..],

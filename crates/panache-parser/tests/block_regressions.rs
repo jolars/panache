@@ -19,6 +19,22 @@ fn check_fragment(input: &str, options: &ParserOptions) -> SyntaxNode {
 }
 
 #[test]
+fn commonmark_reference_definition_obeys_ordered_list_interruption_rules() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for (tail, expected) in [
+        ("2. y\n", K::PARAGRAPH),
+        ("3) y\n", K::PARAGRAPH),
+        ("1.\n", K::PARAGRAPH),
+        ("1. y\n", K::LIST),
+        ("\n2. y\n", K::LIST),
+    ] {
+        let tree = check(&format!("[x]: /u\n{tail}"), &options);
+        assert_eq!(tree.first_child().unwrap().kind(), K::REFERENCE_DEFINITION);
+        assert_eq!(tree.last_child().unwrap().kind(), expected, "{tail:?}");
+    }
+}
+
+#[test]
 fn commonmark_quote_references_resolve_across_tab_indentation() {
     let options = ParserOptions::for_flavor(Flavor::CommonMark);
     for (definition, destination) in [

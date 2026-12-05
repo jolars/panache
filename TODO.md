@@ -724,7 +724,7 @@ finding specifies a different setting.
 - [x] Resolve caret-prefixed shortcut labels in CommonMark. Escaping both
   `[^x]: /u` and `[^x]` turns the link and definition into prose
   (`caret-reference`).
-- [ ] Keep the prose `2. y` after a reference definition from becoming an
+- [x] Keep the prose `2. y` after a reference definition from becoming an
   ordered list when the formatter inserts a blank line
   (`def-followed-by-ordered-marker`).
 - [ ] Keep the prose `---` after a reference definition from becoming a thematic
