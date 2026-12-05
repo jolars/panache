@@ -89,11 +89,6 @@ configure an external formatter and make sure its command is available on your
 Code](configure.qmd#configure-linting-and-embedded-code) for setup and the
 [formatter presets](../reference/formatter-presets.qmd) for supported tools.
 
-In CommonMark and GFM, Panache preserves indentation inside HTML blocks,
-including a multiline tag's closing `>` on its own line. Tabs in a `<pre>`
-block's content stay intact when Panache reformats an enclosing list or
-blockquote.
-
 ### Ignore Directives
 
 Use HTML comments to leave the formatting in part of your document untouched.
@@ -241,31 +236,6 @@ Bullet lists use `-`, with two spaces of indentation for each nesting level.
 Panache removes blank lines between items when each item contains just one
 paragraph.
 
-In CommonMark, you can put a list marker on a line of its own. Once that item
-contains a block of content, later blocks stay in the item if they have the
-indentation that item requires, even after a blank line.
-
-A bare GFM list marker can introduce an indented pipe table. Panache places the
-table header after the marker and aligns the remaining rows beneath it.
-
-In CommonMark and GitHub-Flavored Markdown (GFM), a nested ordered list can
-start at any number if it immediately follows a heading or horizontal rule. If
-it follows paragraph text, it must start at `1` or have a blank line before it.
-A nested list marker with no content stays part of the current paragraph.
-
-In Pandoc Markdown, enable `lists-without-preceding-blankline` to let a list
-start immediately after a paragraph. Inside a block quote, put a `>` marker on
-the list line to keep the list in the quote.
-
-CommonMark and GFM also allow an HTML block immediately after a list marker.
-When Panache adjusts the list's indentation, it keeps the raw HTML and its
-relative indentation.
-
-In Pandoc Markdown, a line can start a different list inside a block quote even
-when it omits the `>` marker. Panache keeps both lists in the quote when it adds
-the missing markers. If display math in an item is missing its closing
-delimiter, a following nested list marker can still start a list.
-
 Input
 
 :   ```markdown
@@ -296,16 +266,6 @@ Each definition starts with `:` followed by three spaces. When a definition
 contains several blocks, Panache separates them with blank lines and indents
 continuation blocks by four spaces.
 
-In Pandoc Markdown, an outdented bullet or ordered list can follow a definition
-list on the next line. Panache keeps that boundary without adding a blank line
-that would make the last definition loose.
-
-Tables and HTML comments stay inside the definition they belong to, including in
-Hugo documents. Panache adjusts the indentation of HTML that continues a
-definition so that later blocks remain in the same definition. In Pandoc
-Markdown, Panache keeps a definition compact when an HTML comment precedes its
-plain text.
-
 Input
 
 :   ```markdown
@@ -328,12 +288,6 @@ inside the quote follow the chosen wrapping mode.
 Panache keeps the blank line between a list and a block quote that follows it.
 To put a quote inside a list item, indent its `>` markers to line up with the
 item's text.
-
-In CommonMark and GFM, a quote ends the list item if it's indented less than the
-item's text, even without a blank line. A quote inside a list item can sit next
-to a sibling item without a blank line, keeping the list tight. Inside a list
-item, Panache keeps the blank line between a quote and a following paragraph so
-the paragraph stays outside the quote.
 
 Input
 
@@ -542,12 +496,6 @@ styles, and indentation settings.
 Panache keeps link text and destinations as they are. It normalizes spacing and
 quotation marks around titles and attributes.
 
-In CommonMark, a reference label can start with `^`. Panache preserves links
-such as `[^example]` and their definitions when footnotes are disabled.
-
-In CommonMark and GFM, Panache preserves reference-style images inside links,
-such as README badges written as `[![Build][badge]][workflow]`.
-
 Input
 
 :   ```markdown
@@ -596,18 +544,6 @@ Output
 In the MyST flavor, Panache formats directive options and separates them from
 the body with a blank line. It formats Markdown content in directives it
 recognizes, such as admonitions and figures.
-
-Panache leaves the bodies of unknown directives as you've written them. It also
-preserves literal content, such as code, math, and `eval-rst` blocks, and keeps
-each `toctree` entry on its own line. Literal content keeps its internal
-indentation, as well as any indentation from the directive's opening fence, even
-inside lists and block quotes.
-
-For fenced code within Markdown bodies, Panache preserves lines that contain
-only whitespace. If a code block has no closing fence, Panache keeps its content
-and indentation. It lengthens directive fences when needed to enclose formatted
-code blocks or nested directives, keeping the opening and closing fences the
-same length.
 
 Input
 
