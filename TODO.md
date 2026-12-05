@@ -711,7 +711,7 @@ finding specifies a different setting.
   heading and leaves a literal backslash in the paragraph
   (`hard-break-indented-heading`). The same input changes structure in a
   Jupyter Markdown cell.
-- [ ] Preserve indented `>` text after a hard break. Dedenting it creates a
+- [x] Preserve indented `>` text after a hard break. Dedenting it creates a
   blockquote and leaves a literal backslash in the paragraph
   (`hard-break-indented-blockquote`).
 - [x] Preserve the hard break when a literal backslash precedes the two spaces

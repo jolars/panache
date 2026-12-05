@@ -184,7 +184,7 @@ fn inline_token_text<'a>(
     let text = if spacing.collapse_newlines && token.kind() == SyntaxKind::NEWLINE {
         Cow::Borrowed(" ")
     } else if token.kind() == SyntaxKind::TEXT {
-        let text = super::paragraphs::escape_heading_after_hard_break(
+        let text = super::paragraphs::escape_block_marker_after_hard_break(
             token,
             smart_token_text(token, config),
             config,

@@ -1067,7 +1067,7 @@ fn process_node_recursive(
                 }
                 SyntaxKind::EMPHASIS_MARKER | SyntaxKind::STRONG_MARKER => {}
                 SyntaxKind::TEXT => {
-                    let smart_text = super::paragraphs::escape_heading_after_hard_break(
+                    let smart_text = super::paragraphs::escape_block_marker_after_hard_break(
                         &t,
                         smart_token_text(&t, config),
                         config,

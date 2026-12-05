@@ -6,18 +6,17 @@ use crate::syntax::{
 use panache_parser::parser::blocks::headings::try_parse_atx_heading;
 use std::borrow::Cow;
 
-pub(super) fn escape_heading_after_hard_break<'a>(
+pub(super) fn escape_block_marker_after_hard_break<'a>(
     token: &SyntaxToken,
     text: Cow<'a, str>,
     config: &FormatContext,
 ) -> Cow<'a, str> {
     let trimmed = text.trim_start_matches([' ', '\t']);
-    if !trimmed.starts_with('#') || config.dialect() != Dialect::CommonMark {
+    if !trimmed.starts_with(['#', '>']) || config.dialect() != Dialect::CommonMark {
         return text;
     }
 
-    // Dropping prose padding after a forced break can expose a literal hash
-    // run as an interrupting heading. A hash next to inline syntax is safe.
+    // Dropping prose padding after a hard break can expose a block marker.
     let follows_hard_break = std::iter::successors(token.prev_token(), SyntaxToken::prev_token)
         .find(|previous| {
             !matches!(
@@ -26,15 +25,22 @@ pub(super) fn escape_heading_after_hard_break<'a>(
             )
         })
         .is_some_and(|previous| previous.kind() == SyntaxKind::HARD_LINE_BREAK);
-    let Some(level) = try_parse_atx_heading(trimmed).filter(|_| follows_hard_break) else {
+    if !follows_hard_break {
         return text;
-    };
-    if trimmed.len() == level
-        && token
-            .next_token()
-            .is_some_and(|next| !next.text().starts_with([' ', '\t', '\r', '\n']))
-    {
-        return text;
+    }
+
+    if trimmed.starts_with('#') {
+        let Some(level) = try_parse_atx_heading(trimmed) else {
+            return text;
+        };
+        // A hash run immediately followed by inline syntax cannot open a heading.
+        if trimmed.len() == level
+            && token
+                .next_token()
+                .is_some_and(|next| !next.text().starts_with([' ', '\t', '\r', '\n']))
+        {
+            return text;
+        }
     }
 
     let offset = text.len() - trimmed.len();

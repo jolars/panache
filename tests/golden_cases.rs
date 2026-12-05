@@ -173,7 +173,7 @@ fn commonmark_literal_backslashes_before_a_hard_break() {
 }
 
 #[test]
-fn commonmark_indented_heading_text_after_hard_break() {
+fn commonmark_indented_block_markers_after_hard_break() {
     let flavor = Flavor::CommonMark;
     for (input, content) in [
         ("x  \n    # y\n", r"\# y"),
@@ -184,6 +184,13 @@ fn commonmark_indented_heading_text_after_hard_break() {
         ("> x  \n>     ### y\n", r"\### y"),
         ("*x  \n    # y*\n", r"\# y*"),
         ("[x  \n    # y](url)\n", r"\# y](url)"),
+        ("x  \n    > y\n", r"\> y"),
+        ("x\\\n\t>>y\n", r"\>>y"),
+        ("x  \r\n    >\r\n", r"\>"),
+        ("- x  \n      > y\n", r"\> y"),
+        ("> x  \n>     > y\n", r"\> y"),
+        ("*x  \n    > y*\n", r"\> y*"),
+        ("[x  \n    > y](url)\n", r"\> y](url)"),
     ] {
         for wrap in [
             WrapMode::Reflow,
