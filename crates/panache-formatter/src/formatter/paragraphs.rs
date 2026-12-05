@@ -23,6 +23,20 @@ pub(super) fn escape_prose_block_marker<'a>(
         escaped.insert(delimiter, '\\');
         return Cow::Owned(escaped);
     }
+    // A blank line after the definition exposes a literal underline as a rule.
+    let dashes = trimmed.trim_end_matches([' ', '\t', '\r', '\n']);
+    if dashes.starts_with("---")
+        && dashes.bytes().all(|byte| byte == b'-')
+        && std::iter::successors(token.next_token(), SyntaxToken::next_token)
+            .find(|next| next.kind() != SyntaxKind::WHITESPACE)
+            .is_none_or(|next| next.kind() == SyntaxKind::NEWLINE)
+        && starts_paragraph_after_reference(token)
+    {
+        let offset = text.len() - trimmed.len();
+        let mut escaped = text.into_owned();
+        escaped.insert(offset, '\\');
+        return Cow::Owned(escaped);
+    }
     if !trimmed.starts_with(['#', '>']) {
         return text;
     }
@@ -79,13 +93,17 @@ fn ordered_marker_after_reference(
     }
     // A blank line after the definition can turn this prose into a list.
     // Escape before wrapping so the extra character counts toward line width.
+    starts_paragraph_after_reference(token)
+        && starts_with_ordered_list_marker(text, &config.parser_options())
+}
+
+fn starts_paragraph_after_reference(token: &SyntaxToken) -> bool {
     token.parent().is_some_and(|paragraph| {
         matches!(paragraph.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN)
             && paragraph.first_token().as_ref() == Some(token)
             && paragraph
                 .prev_sibling()
                 .is_some_and(|previous| previous.kind() == SyntaxKind::REFERENCE_DEFINITION)
-            && starts_with_ordered_list_marker(text, &config.parser_options())
     })
 }
 

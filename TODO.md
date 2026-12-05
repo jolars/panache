@@ -727,7 +727,7 @@ finding specifies a different setting.
 - [x] Keep the prose `2. y` after a reference definition from becoming an
   ordered list when the formatter inserts a blank line
   (`def-followed-by-ordered-marker`).
-- [ ] Keep the prose `---` after a reference definition from becoming a thematic
+- [x] Keep the prose `---` after a reference definition from becoming a thematic
   break (`def-followed-by-underline`).
 - [ ] Keep indented `#` prose after a reference definition from becoming a
   heading (`def-followed-by-indented-heading`).

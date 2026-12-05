@@ -8228,3 +8228,17 @@ fn commonmark_setext_dashes_after_list_reference_are_literal() {
         assert_eq!(item.last_child().unwrap().kind(), kind, "{tree:#?}");
     }
 }
+
+#[test]
+fn commonmark_setext_dashes_after_root_reference_are_literal() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    for (separator, line, kind) in [
+        ("", "---", K::PARAGRAPH),
+        ("", "  ----", K::PARAGRAPH),
+        ("", "- - -", K::HORIZONTAL_RULE),
+        ("\n", "---", K::HORIZONTAL_RULE),
+    ] {
+        let tree = check(&format!("[r]: /url\n{separator}{line}\n"), &options);
+        assert_eq!(tree.last_child().unwrap().kind(), kind, "{tree:#?}");
+    }
+}
