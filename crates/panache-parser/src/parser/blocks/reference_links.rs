@@ -15,6 +15,7 @@
 //!     as long as they're indented.
 //! ```
 
+use crate::options::{Dialect, ParserOptions};
 use rowan::GreenNodeBuilder;
 
 /// Try to parse a reference definition starting at the current position.
@@ -40,9 +41,9 @@ use rowan::GreenNodeBuilder;
 /// ```
 pub fn try_parse_reference_definition(
     text: &str,
-    dialect: crate::options::Dialect,
+    dialect: Dialect,
 ) -> Option<(usize, String, String, Option<String>)> {
-    try_parse_reference_definition_with_mode(text, true, dialect, false)
+    try_parse_reference_definition_with_mode(text, true, dialect)
 }
 
 /// Multimarkdown-flavored variant: tolerates trailing content after the title
@@ -50,18 +51,25 @@ pub fn try_parse_reference_definition(
 /// the MMD code path then keep collecting attribute-continuation lines.
 pub fn try_parse_reference_definition_lax(
     text: &str,
-    dialect: crate::options::Dialect,
+    dialect: Dialect,
 ) -> Option<(usize, String, String, Option<String>)> {
-    try_parse_reference_definition_with_mode(text, false, dialect, false)
+    try_parse_reference_definition_with_mode(text, false, dialect)
 }
 
 fn try_parse_reference_definition_with_mode(
     text: &str,
     strict_eol: bool,
-    dialect: crate::options::Dialect,
-    hugo_shortcodes: bool,
+    dialect: Dialect,
 ) -> Option<(usize, String, String, Option<String>)> {
-    let spans = reference_definition_spans(text, strict_eol, dialect, hugo_shortcodes)?;
+    let mut unclosed_inline_title = false;
+    let spans = scan_reference_definition(
+        text,
+        strict_eol,
+        dialect,
+        false,
+        false,
+        &mut unclosed_inline_title,
+    )?;
     let label = text[spans.indent + 1..spans.label_close].to_string();
     let url = if spans.url_is_angle {
         text[spans.url.start + 1..spans.url.end - 1].to_string()
@@ -110,10 +118,9 @@ pub(crate) struct ReferenceSpans {
 pub(crate) fn reference_definition_spans(
     text: &str,
     strict_eol: bool,
-    dialect: crate::options::Dialect,
-    hugo_shortcodes: bool,
+    options: &ParserOptions,
 ) -> Option<ReferenceSpans> {
-    probe_reference_definition(text, strict_eol, dialect, hugo_shortcodes).0
+    probe_reference_definition(text, strict_eol, options).0
 }
 
 /// Report when an unclosed title starts on the destination line and prevents
@@ -121,15 +128,15 @@ pub(crate) fn reference_definition_spans(
 pub(in crate::parser) fn probe_reference_definition(
     text: &str,
     strict_eol: bool,
-    dialect: crate::options::Dialect,
-    hugo_shortcodes: bool,
+    options: &ParserOptions,
 ) -> (Option<ReferenceSpans>, bool) {
     let mut unclosed_inline_title = false;
     let spans = scan_reference_definition(
         text,
         strict_eol,
-        dialect,
-        hugo_shortcodes,
+        options.dialect,
+        options.extensions.hugo_shortcodes,
+        options.extensions.footnotes,
         &mut unclosed_inline_title,
     );
     (spans, unclosed_inline_title)
@@ -141,7 +148,7 @@ enum LabelPrefix {
     Invalid,
 }
 
-fn scan_label_prefix(text: &str) -> LabelPrefix {
+fn scan_label_prefix(text: &str, dialect: Dialect, footnotes: bool) -> LabelPrefix {
     let leading_spaces = text.chars().take_while(|&c| c == ' ').count();
     if leading_spaces > 3 {
         return LabelPrefix::Invalid;
@@ -153,7 +160,7 @@ fn scan_label_prefix(text: &str) -> LabelPrefix {
         return LabelPrefix::Invalid;
     }
 
-    if bytes.len() >= 2 && bytes[1] == b'^' {
+    if bytes.get(1) == Some(&b'^') && (dialect == Dialect::Pandoc || footnotes) {
         return LabelPrefix::Invalid;
     }
 
@@ -220,21 +227,28 @@ fn scan_label_prefix(text: &str) -> LabelPrefix {
     }
 }
 
-pub(in crate::parser) fn can_start_reference_definition(text: &str) -> bool {
-    !matches!(scan_label_prefix(text), LabelPrefix::Invalid)
+pub(in crate::parser) fn can_start_reference_definition(
+    text: &str,
+    options: &ParserOptions,
+) -> bool {
+    !matches!(
+        scan_label_prefix(text, options.dialect, options.extensions.footnotes),
+        LabelPrefix::Invalid
+    )
 }
 
 fn scan_reference_definition(
     text: &str,
     strict_eol: bool,
-    dialect: crate::options::Dialect,
+    dialect: Dialect,
     hugo_shortcodes: bool,
+    footnotes: bool,
     unclosed_inline_title: &mut bool,
 ) -> Option<ReferenceSpans> {
     let LabelPrefix::Complete {
         leading_spaces,
         close,
-    } = scan_label_prefix(text)
+    } = scan_label_prefix(text, dialect, footnotes)
     else {
         return None;
     };

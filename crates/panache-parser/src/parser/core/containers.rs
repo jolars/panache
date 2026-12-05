@@ -780,7 +780,7 @@ fn plan_reference<'a>(
     frames: &[Frame],
     options: &ParserOptions,
 ) -> Option<PlannedReference<'a>> {
-    if !can_start_reference_definition(first) {
+    if !can_start_reference_definition(first, options) {
         return None;
     }
     let ops = container_ops(frames);
@@ -795,14 +795,7 @@ fn plan_reference<'a>(
     let strip_prefix = quoted || in_list;
     let commonmark_container = strip_prefix && options.dialect == Dialect::CommonMark;
     let strict_eol = !options.extensions.mmd_link_attributes;
-    let spans_for = |text: &str| {
-        reference_definition_spans(
-            text,
-            strict_eol,
-            options.dialect,
-            options.extensions.hugo_shortcodes,
-        )
-    };
+    let spans_for = |text: &str| reference_definition_spans(text, strict_eol, options);
     let starts_title = |tail: &str| {
         tail.trim_start_matches([' ', '\t'])
             .starts_with(['"', '\'', '('])
@@ -898,12 +891,8 @@ fn plan_reference<'a>(
             if commonmark_container && !lazy_title && first_spans.is_none() {
                 // A destination can start on a marked continuation line.
                 // Its title may then start (or finish) on a lazy line.
-                let (spans, unclosed_inline_title) = probe_reference_definition(
-                    &source,
-                    strict_eol,
-                    options.dialect,
-                    options.extensions.hugo_shortcodes,
-                );
+                let (spans, unclosed_inline_title) =
+                    probe_reference_definition(&source, strict_eol, options);
                 lazy_title = unclosed_inline_title
                     || spans
                         .filter(|spans| spans.title.is_none())
@@ -928,7 +917,7 @@ fn plan_reference<'a>(
         // Check geometrically while the label or title is incomplete. Once
         // the destination is known, only a title can extend the definition.
         if starts.len().is_power_of_two() {
-            if !can_start_reference_definition(&source) {
+            if !can_start_reference_definition(&source, options) {
                 return None;
             }
             if !strict_eol {
@@ -2065,10 +2054,7 @@ pub(super) fn plan<'a>(
             let unmatched = planner.frames.get(matched);
             let after_commonmark_reference =
                 commonmark && matches!(planner.events.last(), Some(Event::Reference(..)));
-            if after_commonmark_reference
-                && remaining.starts_with('[')
-                && !remaining.starts_with("[^")
-            {
+            if after_commonmark_reference && remaining.starts_with('[') {
                 lazy_reference =
                     plan_reference(remaining, &lines[pos + 1..], &planner.frames, options);
             }
@@ -2623,8 +2609,7 @@ pub(super) fn plan<'a>(
                                 && reference_definition_spans(
                                     remaining,
                                     !options.extensions.mmd_link_attributes,
-                                    options.dialect,
-                                    options.extensions.hugo_shortcodes,
+                                    options,
                                 )
                                 .is_some()))
                     || (!commonmark
@@ -5465,7 +5450,6 @@ pub(super) fn plan<'a>(
                                 || try_parse_setext_heading(&[remaining, underline], 0).is_none()
                         })
                 }))
-            && !remaining.trim_start().starts_with("[^")
             && !reference_indented
             && let Some(reference) = lazy_reference.or_else(|| {
                 plan_reference(

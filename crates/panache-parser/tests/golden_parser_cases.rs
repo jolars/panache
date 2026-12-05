@@ -1582,6 +1582,7 @@ golden_test_cases!(
     refdef_after_list_item_line,
     reference_definition_attached_title_commonmark,
     reference_definition_attached_title_pandoc,
+    commonmark_caret_reference,
     reference_definition_inside_blockquote,
     reference_definition_label_with_escaped_bracket,
     reference_definition_multiline_destination,

@@ -846,6 +846,9 @@ impl Formatter {
         let Some((_, label, _, _)) = try_parse_reference_definition(&text, dialect) else {
             return;
         };
+        if self.config.parser_extensions.footnotes && label.starts_with('^') {
+            return;
+        }
         let mut colon = text.len() - text.trim_start_matches(' ').len() + label.len() + 2;
         for line in lines {
             if colon < line.len() {

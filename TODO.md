@@ -779,7 +779,7 @@ finding specifies a different setting.
   (`multiline-setext-emphasis`).
 - [x] Preserve punctuation in shortcut references so `[x*]` still resolves to
   its definition (`punctuated-reference`).
-- [ ] Resolve caret-prefixed shortcut labels in CommonMark. Escaping both
+- [x] Resolve caret-prefixed shortcut labels in CommonMark. Escaping both
   `[^x]: /u` and `[^x]` turns the link and definition into prose
   (`caret-reference`).
 - [ ] Keep the prose `2. y` after a reference definition from becoming an

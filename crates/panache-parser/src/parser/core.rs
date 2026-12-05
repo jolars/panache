@@ -184,13 +184,7 @@ fn is_quote_prose(text: &str, options: &ParserOptions, paragraph_open: bool) -> 
             && (paragraph_open
                 || !(options.extensions.reference_links
                     && content.starts_with('[')
-                    && reference_definition_spans(
-                        text,
-                        true,
-                        options.dialect,
-                        options.extensions.hugo_shortcodes,
-                    )
-                    .is_some()));
+                    && reference_definition_spans(text, true, options).is_some()));
     }
     columns < 4
         && !content.starts_with(['>', ':'])
@@ -615,7 +609,6 @@ fn plan<'a>(
             && indent < 4
             && options.extensions.reference_links
             && marker == Some(b'[')
-            && !content.starts_with("[^")
             && (commonmark || !containers::root_definition_term(lines, pos, options))
             && let Some(spans) = reference_definition_spans(
                 source_span(
@@ -636,8 +629,7 @@ fn plan<'a>(
                             .count(),
                 ),
                 !options.extensions.mmd_link_attributes,
-                options.dialect,
-                options.extensions.hugo_shortcodes,
+                options,
             )
         {
             let setext_takes_precedence = !commonmark

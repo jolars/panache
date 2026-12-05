@@ -535,6 +535,9 @@ styles, and indentation settings.
 Panache keeps link text and destinations as they are. It normalizes spacing and
 quotation marks around titles and attributes.
 
+In CommonMark, a reference label can start with `^`. Panache preserves links
+such as `[^example]` and their definitions when footnotes are disabled.
+
 Input
 
 :   ```markdown
