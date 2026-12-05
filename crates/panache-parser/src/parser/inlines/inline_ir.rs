@@ -1717,7 +1717,7 @@ pub fn process_brackets(
             }
         };
 
-        let mut o = match find_active_opener(events, i) {
+        let o = match find_active_opener(events, i) {
             Some(o) => o,
             None => {
                 i += 1;
@@ -1725,20 +1725,16 @@ pub fn process_brackets(
             }
         };
 
-        let (open_end, is_image) = match &events[o] {
-            IrEvent::OpenBracket { end, is_image, .. } => (*end, *is_image),
+        let text_start = match &events[o] {
+            IrEvent::OpenBracket { end, .. } => *end,
             _ => unreachable!(),
         };
-        let text_start = open_end;
         let text_end = close_pos;
         let after_close = close_pos + 1;
 
         if let Some((suffix_end, dest, title)) =
             try_inline_suffix(text, after_close, hugo_shortcodes)
         {
-            if !is_image && is_commonmark {
-                deactivate_earlier_link_openers(events, o);
-            }
             commit_resolution(
                 events,
                 o,
@@ -1750,8 +1746,8 @@ pub fn process_brackets(
                     suffix_end,
                     kind: LinkKind::Inline { dest, title },
                 },
+                is_commonmark,
             );
-            mark_opener_resolved(events, o);
             i += 1;
             continue;
         }
@@ -1760,9 +1756,6 @@ pub fn process_brackets(
         if let Some((suffix_end, label_raw)) = &full_ref_suffix {
             let label_norm = normalize_label(label_raw);
             if label_resolves(&label_norm) {
-                if !is_image && is_commonmark {
-                    deactivate_earlier_link_openers(events, o);
-                }
                 commit_resolution(
                     events,
                     o,
@@ -1776,8 +1769,8 @@ pub fn process_brackets(
                             label: label_raw.clone(),
                         },
                     },
+                    is_commonmark,
                 );
-                mark_opener_resolved(events, o);
                 i += 1;
                 continue;
             }
@@ -1790,9 +1783,6 @@ pub fn process_brackets(
                 .map_or((false, after_close + 2), |end| (true, end));
 
         if is_collapsed && label_resolves(&link_text_norm) {
-            if !is_image && is_commonmark {
-                deactivate_earlier_link_openers(events, o);
-            }
             commit_resolution(
                 events,
                 o,
@@ -1804,17 +1794,14 @@ pub fn process_brackets(
                     suffix_end: collapsed_suffix_end,
                     kind: LinkKind::CollapsedReference,
                 },
+                is_commonmark,
             );
-            mark_opener_resolved(events, o);
             i += 1;
             continue;
         }
 
         let shortcut_suppressed = full_ref_suffix.is_some() || is_collapsed;
         if !shortcut_suppressed && label_resolves(&link_text_norm) {
-            if !is_image && is_commonmark {
-                deactivate_earlier_link_openers(events, o);
-            }
             commit_resolution(
                 events,
                 o,
@@ -1826,8 +1813,8 @@ pub fn process_brackets(
                     suffix_end: after_close,
                     kind: LinkKind::ShortcutReference,
                 },
+                is_commonmark,
             );
-            mark_opener_resolved(events, o);
             i += 1;
             continue;
         }
@@ -1867,7 +1854,6 @@ pub fn process_brackets(
         {
             *matched = true;
         }
-        let _ = &mut o;
         i += 1;
     }
 }
@@ -1899,16 +1885,41 @@ fn deactivate_earlier_link_openers(events: &mut [IrEvent], open_idx: usize) {
     }
 }
 
-fn mark_opener_resolved(events: &mut [IrEvent], open_idx: usize) {
-    if let IrEvent::OpenBracket { active, .. } = &mut events[open_idx] {
-        *active = false;
-    }
-}
-
-fn commit_resolution(events: &mut [IrEvent], open_idx: usize, resolved: BracketResolution) {
+fn commit_resolution(
+    events: &mut [IrEvent],
+    open_idx: usize,
+    resolved: BracketResolution,
+    is_commonmark: bool,
+) {
     let close_idx = resolved.close_event as usize;
-    if let IrEvent::OpenBracket { resolution, .. } = &mut events[open_idx] {
+    if is_commonmark
+        && matches!(
+            resolved.kind,
+            LinkKind::FullReference { .. } | LinkKind::CollapsedReference
+        )
+    {
+        // A consumed label cannot form another link or supply emphasis delimiters.
+        for event in &mut events[close_idx + 1..] {
+            let (start, end) = event.range();
+            if start >= resolved.suffix_end {
+                break;
+            }
+            *event = IrEvent::Text { start, end };
+        }
+    }
+    if let IrEvent::OpenBracket {
+        active,
+        is_image,
+        resolution,
+        ..
+    } = &mut events[open_idx]
+    {
+        let deactivate_links = is_commonmark && !*is_image;
         *resolution = Some(resolved);
+        *active = false;
+        if deactivate_links {
+            deactivate_earlier_link_openers(events, open_idx);
+        }
     }
     if let IrEvent::CloseBracket { matched, .. } = &mut events[close_idx] {
         *matched = true;

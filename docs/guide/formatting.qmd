@@ -544,6 +544,9 @@ quotation marks around titles and attributes.
 In CommonMark, a reference label can start with `^`. Panache preserves links
 such as `[^example]` and their definitions when footnotes are disabled.
 
+In CommonMark and GFM, Panache preserves reference-style images inside links,
+such as README badges written as `[![Build][badge]][workflow]`.
+
 Input
 
 :   ```markdown

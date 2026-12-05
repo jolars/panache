@@ -1383,6 +1383,7 @@ golden_test_cases!(
     line_ending_lf,
     gfm_image_inside_link_text,
     gfm_inline_image,
+    reference_image_inside_link_commonmark,
     image_inside_link_text_pandoc,
     link_in_link_reference_commonmark,
     link_inside_link_text_commonmark,

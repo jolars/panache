@@ -1013,6 +1013,7 @@ golden_test_cases!(
     line_ending_crlf,
     line_ending_lf,
     link_inside_link_text_commonmark,
+    reference_image_inside_link_gfm,
     links,
     lists_bullet,
     lists_code,

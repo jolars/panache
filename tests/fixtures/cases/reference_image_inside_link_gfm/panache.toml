@@ -1,0 +1,5 @@
+flavor = "gfm"
+
+[format]
+wrap = "sentence"
+smart-punctuation = "unicode"
