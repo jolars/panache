@@ -238,6 +238,16 @@ fn ordered_sublist_after_heading_preserves_commonmark_html() {
 }
 
 #[test]
+fn list_with_blockquote_preserves_commonmark_html() {
+    for flavor in [Flavor::CommonMark, Flavor::Gfm] {
+        assert_commonmark_html_preserved(
+            include_str!("fixtures/cases/list_with_blockquote_tightness_commonmark/input.md"),
+            flavor,
+        );
+    }
+}
+
+#[test]
 fn html_block_multiline_tag_closer_preserves_commonmark_html() {
     for flavor in [Flavor::CommonMark, Flavor::Gfm] {
         assert_commonmark_html_preserved(
@@ -733,6 +743,7 @@ golden_test_cases!(
     list_interrupts_paragraph_commonmark,
     blockquote_after_list_commonmark,
     blockquote_after_list_item_commonmark,
+    list_with_blockquote_tightness_commonmark,
     list_item_empty_marker_paragraph_commonmark,
     list_item_ordered_paragraph_continuation_commonmark,
     list_item_ordered_list_after_heading_commonmark,

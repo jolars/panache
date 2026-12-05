@@ -699,7 +699,7 @@ finding specifies a different setting.
   (`link-title`).
 - [x] Preserve tilde fences when a backtick in the info string would make a
   backtick fence invalid (`fence-info`).
-- [ ] Keep a list with a blockquote item and a plain sibling tight. Inserting a
+- [x] Keep a list with a blockquote item and a plain sibling tight. Inserting a
   blank line adds a paragraph wrapper to the plain item
   (`quote-list-tightness`).
 - [ ] Keep a list with a fenced code block inside one item tight. Inserting a

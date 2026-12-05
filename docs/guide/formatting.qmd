@@ -330,9 +330,10 @@ To put a quote inside a list item, indent its `>` markers to line up with the
 item's text.
 
 In CommonMark and GFM, a quote ends the list item if it's indented less than the
-item's text, even without a blank line. Inside a list item, Panache also keeps
-the blank line between a quote and a following paragraph so the paragraph stays
-outside the quote.
+item's text, even without a blank line. A quote inside a list item can sit next
+to a sibling item without a blank line, keeping the list tight. Inside a list
+item, Panache keeps the blank line between a quote and a following paragraph so
+the paragraph stays outside the quote.
 
 Input
 

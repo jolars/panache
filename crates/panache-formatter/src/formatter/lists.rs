@@ -773,17 +773,19 @@ impl Formatter {
                     .children()
                     .any(|item_child| item_child.kind() == SyntaxKind::LIST)
         });
-        let has_blockquote_children = list_children.iter().any(|child| {
-            child.kind() == SyntaxKind::LIST_ITEM
-                && child.children().any(|item_child| {
-                    item_child.kind() == SyntaxKind::BLOCK_QUOTE
-                        // Keep tight lists around quoted VitePress containers.
-                        && (!self.config.parser_extensions.vitepress_containers
-                            || !item_child
-                                .descendants()
-                                .any(|node| node.kind() == SyntaxKind::VITEPRESS_CONTAINER))
-                })
-        });
+        // In CommonMark, a blank between items changes how their paragraphs render.
+        let loosen_for_blockquote = self.config.dialect() == panache_parser::Dialect::Pandoc
+            && list_children.iter().any(|child| {
+                child.kind() == SyntaxKind::LIST_ITEM
+                    && child.children().any(|item_child| {
+                        item_child.kind() == SyntaxKind::BLOCK_QUOTE
+                            // Keep tight lists around quoted VitePress containers.
+                            && (!self.config.parser_extensions.vitepress_containers
+                                || !item_child
+                                    .descendants()
+                                    .any(|node| node.kind() == SyntaxKind::VITEPRESS_CONTAINER))
+                    })
+            });
         let has_blank_within_item = list_children.iter().any(|child| {
             if child.kind() != SyntaxKind::LIST_ITEM {
                 return false;
@@ -836,7 +838,7 @@ impl Formatter {
             })
         });
         let is_loose = has_blank_between_items
-            || has_blockquote_children
+            || loosen_for_blockquote
             || has_blank_within_item
             || has_structural_multi_block
             || has_trailing_blank_in_nested_list;
