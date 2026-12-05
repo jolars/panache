@@ -772,7 +772,7 @@ finding specifies a different setting.
 - [ ] Preserve indented `>` text after a hard break. Dedenting it creates a
   blockquote and leaves a literal backslash in the paragraph
   (`hard-break-indented-blockquote`).
-- [ ] Preserve the hard break when a literal backslash precedes the two spaces
+- [x] Preserve the hard break when a literal backslash precedes the two spaces
   that mark it (`hard-break-literal-backslash`).
 - [x] Keep a multiline Setext heading when its emphasis spans physical lines.
   ATX conversion split the heading into a heading and prose

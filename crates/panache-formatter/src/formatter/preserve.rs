@@ -131,11 +131,10 @@ fn collect(
                     current.clear();
                 }
                 SyntaxKind::HARD_LINE_BREAK => {
-                    if escaped_line_breaks {
-                        current.push('\\');
-                    } else {
-                        current.push_str(crate::utils::hard_break_marker(token.text()));
-                    }
+                    current.push_str(crate::utils::formatted_hard_break_marker(
+                        &token,
+                        escaped_line_breaks,
+                    ));
                     lines.push(std::mem::take(current));
                 }
                 SyntaxKind::INLINE_EXEC_CONTENT | SyntaxKind::HUGO_SHORTCODE_TEXT => {

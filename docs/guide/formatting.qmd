@@ -138,7 +138,8 @@ Output
 
 Panache preserves hard line breaks in every wrapping mode. In paragraphs, it
 writes them as a backslash at the end of the line, which is easier to see than
-two trailing spaces.
+two trailing spaces. Panache escapes a literal backslash immediately before a
+hard break to preserve both.
 
 ### Headings
 

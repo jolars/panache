@@ -1,5 +1,7 @@
 use crate::config::FormatterExtensions;
-use crate::syntax::{AstNode, Heading, SyntaxKind, SyntaxNode, text_without_line_prefixes};
+use crate::syntax::{
+    AstNode, Heading, SyntaxKind, SyntaxNode, SyntaxToken, text_without_line_prefixes,
+};
 use rowan::NodeOrToken;
 use std::collections::HashMap;
 
@@ -338,6 +340,22 @@ pub fn pandoc_slugify(text: &str) -> String {
 pub fn hard_break_marker(text: &str) -> &str {
     let marker = text.trim_end_matches(['\r', '\n']);
     if marker.ends_with('\\') { "\\" } else { marker }
+}
+
+pub(crate) fn formatted_hard_break_marker(token: &SyntaxToken, escaped_line_breaks: bool) -> &str {
+    let marker = hard_break_marker(token.text());
+    if !escaped_line_breaks || marker == "\\" {
+        return marker;
+    }
+    // Paired backslashes are escape tokens. A trailing backslash in a text
+    // token needs its own escape before the backslash that marks the break.
+    if token.prev_token().is_some_and(|previous| {
+        previous.kind() == SyntaxKind::TEXT && previous.text().ends_with('\\')
+    }) {
+        "\\\\"
+    } else {
+        "\\"
+    }
 }
 
 #[cfg(test)]

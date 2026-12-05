@@ -145,6 +145,34 @@ fn run_golden_case(case_name: &str) {
 }
 
 #[test]
+fn commonmark_literal_backslashes_before_a_hard_break() {
+    let flavor = Flavor::CommonMark;
+    for (before_spaces, before_break) in [(r"\", r"\\\"), (r"\\", r"\\\"), (r"\\\", r"\\\\\")] {
+        let input = format!("path{before_spaces}  \nnext\n");
+        let expected = format!("path{before_break}\nnext\n");
+        for (wrap, line_width) in [
+            (WrapMode::Reflow, 80),
+            (WrapMode::Reflow, 6),
+            (WrapMode::Preserve, 80),
+            (WrapMode::Sentence, 80),
+            (WrapMode::Semantic, 80),
+        ] {
+            let config = Config {
+                flavor,
+                extensions: Extensions::for_flavor(flavor),
+                formatter_extensions: FormatterExtensions::for_flavor(flavor),
+                wrap: Some(wrap.clone()),
+                line_width,
+                ..Default::default()
+            };
+            let output = format(&input, Some(config.clone()), None);
+            assert_eq!(output, expected, "{wrap:?}, width {line_width}");
+            assert_eq!(format(&output, Some(config), None), output);
+        }
+    }
+}
+
+#[test]
 fn formatter_preserves_html_closers_at_list_item_table_and_quote_boundaries() {
     use panache::format_with_tree;
     use panache_parser::parser::Parser;

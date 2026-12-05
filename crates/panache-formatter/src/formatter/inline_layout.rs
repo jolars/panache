@@ -987,10 +987,10 @@ impl<'a> TraversalBuilder<'a> {
 
     fn push_hard_line_break(&mut self, marker: &str) {
         self.set_pending_space(false);
-        self.flush_current(false);
         if !marker.is_empty() {
-            self.sink.emit_piece(marker.to_string(), false);
+            self.push_piece(marker);
         }
+        self.flush_current(false);
         self.sink.force_line_break();
         self.last_emitted_char = None;
         self.pending_soft_break_ea_prev = None;
@@ -1017,11 +1017,10 @@ fn process_node_recursive(
         match el {
             NodeOrToken::Token(t) => match t.kind() {
                 SyntaxKind::HARD_LINE_BREAK => {
-                    let marker = if config.formatter_extensions.escaped_line_breaks {
-                        "\\"
-                    } else {
-                        crate::utils::hard_break_marker(t.text())
-                    };
+                    let marker = crate::utils::formatted_hard_break_marker(
+                        &t,
+                        config.formatter_extensions.escaped_line_breaks,
+                    );
                     sink.push_hard_line_break(marker);
                 }
                 SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE | SyntaxKind::BLANK_LINE => {
