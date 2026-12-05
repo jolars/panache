@@ -843,7 +843,7 @@ finding specifies a different setting.
   `inline-link-attribute-heading`, `inline-image-attribute-heading`).
 - [ ] Preserve a paragraph following a quoted list. Formatting makes the text
   beginning with `:` part of the list item (`joined-list-definition`).
-- [ ] Preserve a trailing space within emphasis. Pandoc keeps it as part of the
+- [x] Preserve a trailing space within emphasis. Pandoc keeps it as part of the
   emphasized content (`trailing-emphasis-whitespace`).
 - [ ] Preserve a nonbreaking space and soft break produced by a backslash
   followed by spaces. With `wrap = "preserve"`, formatting replaces them

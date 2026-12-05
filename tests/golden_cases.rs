@@ -649,6 +649,7 @@ golden_test_cases!(
     emphasis,
     emphasis_complex,
     emphasis_nested_inlines,
+    pandoc_emphasis_trailing_space,
     adjacent_nested_emphasis_markers,
     setext_heading_with_multiline_emphasis,
     emphasis_preserve,

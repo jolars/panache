@@ -52,13 +52,13 @@ un_frig_gable
 
 - foo\*
 
-*foo*
+*foo *
 
 - foo \*
 
 \*\* bar\*\*
 
-**bar**
+**bar **
 
 \*\* bar \*\*
 
@@ -88,7 +88,7 @@ un_frig_gable
 
 ***foo** bar*
 
-**foo** *bar*\*\*
+**foo ***bar*\*\*
 
 ## Backslash Escapes
 
@@ -128,7 +128,7 @@ foo_bar_baz
 
 ## Complex Nesting
 
-***foo** bar **baz***
+***foo **bar **baz***
 
 ***foo* bar *baz***
 

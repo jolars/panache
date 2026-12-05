@@ -1,5 +1,5 @@
 use super::FormatContext;
-use crate::config::{MathDelimiterStyle, MathMode};
+use crate::config::{Dialect, MathDelimiterStyle, MathMode};
 use crate::formatter::Formatter;
 use crate::formatter::core::{normalize_attribute_text, normalize_span_attributes};
 use crate::formatter::math::{self, MathContext, MathFormatOptions};
@@ -429,7 +429,12 @@ fn format_inline_node_with_options(
                 format_attr
             )
         }
-        SyntaxKind::EMPHASIS => {
+        SyntaxKind::EMPHASIS | SyntaxKind::STRONG => {
+            let (marker_kind, marker) = if node.kind() == SyntaxKind::EMPHASIS {
+                (SyntaxKind::EMPHASIS_MARKER, emphasis_marker(node))
+            } else {
+                (SyntaxKind::STRONG_MARKER, "**")
+            };
             let mut content = String::new();
             for child in node.children_with_tokens() {
                 match child {
@@ -440,43 +445,20 @@ fn format_inline_node_with_options(
                             content.push_str(&format_inline_node_with_options(&n, config, spacing));
                         }
                     }
-                    NodeOrToken::Token(t) => {
-                        if t.kind() == SyntaxKind::LINE_PREFIX {
-                            continue;
-                        }
-                        if t.kind() != SyntaxKind::EMPHASIS_MARKER {
-                            content.push_str(inline_token_text(&t, spacing, config).as_ref());
-                        }
+                    NodeOrToken::Token(t)
+                        if t.kind() != marker_kind && t.kind() != SyntaxKind::LINE_PREFIX =>
+                    {
+                        content.push_str(&inline_token_text(&t, spacing, config));
                     }
+                    NodeOrToken::Token(_) => {}
                 }
             }
-            let content = content.trim();
-            let marker = emphasis_marker(node);
+            let content = if config.dialect() == Dialect::Pandoc {
+                content.trim_start()
+            } else {
+                content.trim()
+            };
             format!("{marker}{content}{marker}")
-        }
-        SyntaxKind::STRONG => {
-            let mut content = String::new();
-            for child in node.children_with_tokens() {
-                match child {
-                    NodeOrToken::Node(n) => {
-                        if n.kind() == SyntaxKind::DISPLAY_MATH {
-                            content.push_str(&n.text().to_string());
-                        } else {
-                            content.push_str(&format_inline_node_with_options(&n, config, spacing));
-                        }
-                    }
-                    NodeOrToken::Token(t) => {
-                        if t.kind() == SyntaxKind::LINE_PREFIX {
-                            continue;
-                        }
-                        if t.kind() != SyntaxKind::STRONG_MARKER {
-                            content.push_str(&inline_token_text(&t, spacing, config));
-                        }
-                    }
-                }
-            }
-            let content = content.trim();
-            format!("**{}**", content)
         }
         SyntaxKind::INLINE_HTML_SPAN => {
             let mut result = String::new();

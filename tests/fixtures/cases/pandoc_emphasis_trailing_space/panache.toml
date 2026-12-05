@@ -1,0 +1,4 @@
+flavor = "pandoc"
+
+[format]
+line-width = 15

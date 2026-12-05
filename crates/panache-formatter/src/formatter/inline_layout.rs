@@ -1158,8 +1158,12 @@ fn process_node_recursive(
                     atomic_links,
                     in_inline_footnote,
                 ),
-                SyntaxKind::EMPHASIS => {
-                    let marker = super::inline::emphasis_marker(&n);
+                SyntaxKind::EMPHASIS | SyntaxKind::STRONG => {
+                    let marker = if n.kind() == SyntaxKind::EMPHASIS {
+                        super::inline::emphasis_marker(&n)
+                    } else {
+                        "**"
+                    };
                     if node_starts_with_whitespace(&n) {
                         sink.set_pending_space(true);
                         sink.set_skip_next_leading_whitespace(true);
@@ -1175,31 +1179,15 @@ fn process_node_recursive(
                         in_inline_footnote,
                     );
                     sink.set_skip_next_leading_whitespace(false);
-                    let had_pending_space = sink.pending_space();
+                    let trailing_space = sink.pending_space();
+                    let keep_space_inside = config.dialect() == Dialect::Pandoc;
                     sink.set_pending_space(false);
-                    sink.push_piece(marker);
-                    sink.set_pending_space(had_pending_space);
-                }
-                SyntaxKind::STRONG => {
-                    if node_starts_with_whitespace(&n) {
-                        sink.set_pending_space(true);
-                        sink.set_skip_next_leading_whitespace(true);
+                    if trailing_space && keep_space_inside {
+                        // Keep the space and closing marker with the preceding word.
+                        sink.push_piece(" ");
                     }
-                    sink.push_piece("**");
-                    process_node_recursive(
-                        config,
-                        &n,
-                        sink,
-                        format_inline_fn,
-                        in_link_text,
-                        atomic_links,
-                        in_inline_footnote,
-                    );
-                    sink.set_skip_next_leading_whitespace(false);
-                    let had_pending_space = sink.pending_space();
-                    sink.set_pending_space(false);
-                    sink.push_piece("**");
-                    sink.set_pending_space(had_pending_space);
+                    sink.push_piece(marker);
+                    sink.set_pending_space(trailing_space && !keep_space_inside);
                 }
                 _ if UnresolvedReference::can_cast(n.kind()) => {
                     let reference =

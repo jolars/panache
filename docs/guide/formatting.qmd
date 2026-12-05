@@ -178,7 +178,9 @@ Output
 ### Emphasis and Strong
 
 Panache normally uses asterisks for emphasis and strong emphasis. It keeps
-underscores where converting them would merge adjacent emphasis markers.
+underscores where converting them would merge adjacent emphasis markers. In
+Pandoc Markdown, it keeps a trailing space before the closing marker because
+that space is part of the emphasized text.
 
 Input
 
