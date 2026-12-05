@@ -242,64 +242,6 @@ analogue; do not re-audit them: call hierarchy, type hierarchy,
 
 ## Parser
 
-### Block parsing
-
-#### Consolidate container boundary decisions
-
-Frame matching, multiline lookahead, and CST emission can interpret the same
-container prefix differently. The formatter sometimes has to recover which
-columns belong to the payload. Resolve the owning frame and the split between
-prefix and payload together. Keep the frame stack, deferred emission, and
-lossless CST.
-
-- [x] **Share the closer scan.** Document and container dispatch use the same
-  scanner with their own continuation rules. For an indented lazy backtick
-  fence in nested Pandoc quotes, the closer can select the owning quote.
-  Quoted Pandoc fences get their own indentation from the typed CST.
-
-- [x] **Pin fenced code boundaries.** Use the parser and formatter golden suites
-  to cover ordinary fences at the document root, in lists, and in block
-  quotes. Vary which lines carry quote markers, how the fence ends, and how
-  tabs cross the container indent. Include a quoted list with hashpipe YAML.
-  Check block structure against Pandoc native output and cmark HTML. The
-  nested quote fixtures pin both an unmarked closer in the outer quote and a
-  marked closer in the inner quote. [Inner quote
-  fixture](tests/fixtures/cases/pandoc_nested_quote_lazy_fence_marked_closer/input.md)
-
-- [x] **Share planning for ordinary fences.** Document and simple list and quote
-  dispatch share the fence plan. CommonMark accepts an unclosed fence up to
-  the owning frame's boundary. Pandoc requires a closer and can accept lazy
-  lines. Emission reuses the continuation prefixes for these fences.
-
-- [x] **Extend the plan to other container stacks.** Reuse the resolved prefix
-  for alternating lists and quotes, body containers, and VitePress fences.
-  Carry the prefix selected by lazy Pandoc quote ownership into emission.
-
-- [x] **Carry the prefix split through to formatting.** Preserve source prefix
-  bytes in the CST and expose the payload through typed code block helpers.
-  Account for a tab's remaining payload columns when it crosses a prefix
-  boundary. Remove the superseded closer scans and formatter indentation
-  inference covered by this path.
-
-- [ ] **Verify each slice.** Check CST losslessness, Pandoc and CommonMark
-  conformance, formatter idempotency, and equivalence between incremental
-  and full parses. Measure release parse throughput and editor latency. The
-  change should retire the duplicate scans or formatter inferences that
-  handled the same decisions. [Performance guide](benches/PERFORMANCE.md)
-
-- [x] **Apply the same approach to list and quote interruptions.** Once the
-  fence slice passes, resolve whether a line continues the paragraph, opens
-  a sibling item, or starts a block in an enclosing frame before committing
-  the transition. Start with lazy quote lines that change list marker type
-  and list boundaries following unfinished display math.
-
-- [x] Reuse fence plans from Pandoc's parent-frame and lazy footnote and
-  definition-body lookahead. Both run their own closer scans before dispatch
-  plans the fence.
-
-- [x] Share closer and prefix planning for fenced math across body containers,
-  alternating lists and quotes, and simple list and quote stacks.
-
 ### Issues
 
 Note any known parser issues here.
