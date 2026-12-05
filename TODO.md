@@ -729,7 +729,7 @@ finding specifies a different setting.
   (`def-followed-by-ordered-marker`).
 - [x] Keep the prose `---` after a reference definition from becoming a thematic
   break (`def-followed-by-underline`).
-- [ ] Keep indented `#` prose after a reference definition from becoming a
+- [x] Keep indented `#` prose after a reference definition from becoming a
   heading (`def-followed-by-indented-heading`).
 - [x] Preserve the literal text of a multiline code span in a top-level
   paragraph. Formatting added a space to the content read by cmark

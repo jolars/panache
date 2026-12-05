@@ -41,7 +41,8 @@ pub(super) fn escape_prose_block_marker<'a>(
         return text;
     }
 
-    // Dropping prose padding after a hard break can expose a block marker.
+    // Dropping prose padding can expose a block marker after a hard break
+    // or a heading marker immediately after a reference definition.
     let follows_hard_break = std::iter::successors(token.prev_token(), SyntaxToken::prev_token)
         .find(|previous| {
             !matches!(
@@ -50,7 +51,9 @@ pub(super) fn escape_prose_block_marker<'a>(
             )
         })
         .is_some_and(|previous| previous.kind() == SyntaxKind::HARD_LINE_BREAK);
-    if !follows_hard_break {
+    let heading_after_reference =
+        trimmed.starts_with('#') && starts_paragraph_after_reference(token);
+    if !follows_hard_break && !heading_after_reference {
         return text;
     }
 

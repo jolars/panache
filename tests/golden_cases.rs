@@ -1157,6 +1157,7 @@ golden_test_cases!(
     reference_definition_attached_title_commonmark,
     commonmark_definition_followed_by_ordered_marker,
     commonmark_definition_followed_by_underline,
+    commonmark_definition_followed_by_indented_heading,
     reflow_list_continuation_example_marker,
     reflow_wrap_block_markers,
     reflow_wrap_pause_like_text,
