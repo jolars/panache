@@ -157,8 +157,8 @@ commands. Important generated outputs include:
   in top-level `src/`.
 - `crates/panache-formatter` must remain dependency-lean. Do not move external
   process execution into it.
-- Add or update the smallest relevant formatter golden and documentation for
-  user-visible formatting changes.
+- Add or update the smallest relevant formatter golden for user-visible
+  formatting changes.
 
 ### YAML
 
@@ -190,8 +190,8 @@ commands. Important generated outputs include:
   presentation and position mapping.
 - Keep CLI diagnostics concise without regressing language-server mappings.
 - Reuse shared linter orchestration instead of duplicating flows.
-- Add focused lint tests, and synchronize documentation for user-visible
-  changes.
+- Add focused lint tests for new rules, and update existing tests when rule
+  behavior changes.
 - Keep rule explanations in `src/linter/rules/docs/` and executable examples in
   each rule's `examples()`. Regenerate the reference with `task docs:rules`.
 
