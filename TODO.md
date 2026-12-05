@@ -702,7 +702,7 @@ finding specifies a different setting.
 - [x] Keep a list with a blockquote item and a plain sibling tight. Inserting a
   blank line adds a paragraph wrapper to the plain item
   (`quote-list-tightness`).
-- [ ] Keep a list with a fenced code block inside one item tight. Inserting a
+- [x] Keep a list with a fenced code block inside one item tight. Inserting a
   blank line wraps text in both items in paragraphs
   (`structural-list-tightness`).
 - [x] Preserve nested emphasis. Formatting `*_x_*` emitted `**x**`, which cmark

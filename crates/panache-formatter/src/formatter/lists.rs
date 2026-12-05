@@ -2,7 +2,8 @@ use crate::config::{Flavor, WrapMode};
 use crate::formatter::indent_utils::{calculate_list_item_indent, is_alignable_marker};
 use crate::formatter::inline_layout::{self, WrapStrategy};
 use crate::syntax::{
-    AstNode, DefinitionItem, FencedDiv, SyntaxKind, SyntaxNode, text_without_line_prefixes,
+    AstNode, CodeBlock, DefinitionItem, FencedDiv, SyntaxKind, SyntaxNode,
+    text_without_line_prefixes,
 };
 use panache_parser::parser::blocks::definition_lists::try_parse_definition_marker;
 use panache_parser::parser::blocks::headings::{try_parse_atx_heading, try_parse_setext_heading};
@@ -826,12 +827,17 @@ impl Formatter {
             if block_children.len() < 2 {
                 return false;
             }
-            block_children.iter().any(|c| {
-                matches!(
-                    c.kind(),
-                    SyntaxKind::CODE_BLOCK | SyntaxKind::HORIZONTAL_RULE
-                ) || (c.kind() == SyntaxKind::HEADING
-                    && !super::headings::preserve_ordered_setext(c, &self.config))
+            block_children.into_iter().any(|block| match block.kind() {
+                SyntaxKind::CODE_BLOCK => {
+                    // A fence can interrupt a paragraph without loosening a CommonMark list.
+                    self.config.dialect() == panache_parser::Dialect::Pandoc
+                        || CodeBlock::cast(block).is_some_and(|code| code.opening_fence().is_none())
+                }
+                SyntaxKind::HORIZONTAL_RULE => true,
+                SyntaxKind::HEADING => {
+                    !super::headings::preserve_ordered_setext(&block, &self.config)
+                }
+                _ => false,
             })
         });
         let has_trailing_blank_in_nested_list = list_children.iter().any(|child| {
