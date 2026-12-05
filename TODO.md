@@ -707,7 +707,7 @@ finding specifies a different setting.
   (`structural-list-tightness`).
 - [x] Preserve nested emphasis. Formatting `*_x_*` emitted `**x**`, which cmark
   reads as strong emphasis (`nested-emphasis`).
-- [ ] Preserve indented `#` text after a hard break. Dedenting it creates a
+- [x] Preserve indented `#` text after a hard break. Dedenting it creates a
   heading and leaves a literal backslash in the paragraph
   (`hard-break-indented-heading`). The same input changes structure in a
   Jupyter Markdown cell.

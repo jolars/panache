@@ -4,6 +4,7 @@
 //! while normalizing emphasis markers and hard breaks and removing trailing
 //! prose whitespace. Verbatim content retains its original bytes.
 
+use super::FormatContext;
 use crate::syntax::{LinkDestUrl, SyntaxKind, SyntaxNode, text_without_line_prefixes};
 use rowan::NodeOrToken;
 use rowan::ast::AstNode;
@@ -26,45 +27,29 @@ use rowan::ast::AstNode;
 /// Container `LINE_PREFIX` tokens are kept, since most callers emit the
 /// block's own source indentation. Callers that rebuild the prefix themselves
 /// want [`preserve_lines_unprefixed`] instead.
-pub(super) fn preserve_lines(node: &SyntaxNode, escaped_line_breaks: bool) -> Vec<String> {
-    lines_with_prefix(node, escaped_line_breaks, LinePrefix::Keep, None)
+pub(super) fn preserve_lines(node: &SyntaxNode, config: &FormatContext) -> Vec<String> {
+    lines_with_prefix(node, config, LinePrefix::Keep, false)
 }
 
 /// Normalize prose punctuation while preserving executable source bytes.
-pub(super) fn preserve_lines_normalized(
-    node: &SyntaxNode,
-    config: &super::FormatContext,
-) -> Vec<String> {
-    lines_with_prefix(
-        node,
-        config.formatter_extensions.escaped_line_breaks,
-        LinePrefix::Keep,
-        Some(config),
-    )
+pub(super) fn preserve_lines_normalized(node: &SyntaxNode, config: &FormatContext) -> Vec<String> {
+    lines_with_prefix(node, config, LinePrefix::Keep, true)
 }
 
 /// Like [`preserve_lines`], but drops container prefixes and leading prose
 /// padding. Callers rebuild that spacing, while literal tokens retain their
 /// leading whitespace.
-pub(super) fn preserve_lines_unprefixed(
-    node: &SyntaxNode,
-    escaped_line_breaks: bool,
-) -> Vec<String> {
-    lines_with_prefix(node, escaped_line_breaks, LinePrefix::Drop, None)
+pub(super) fn preserve_lines_unprefixed(node: &SyntaxNode, config: &FormatContext) -> Vec<String> {
+    lines_with_prefix(node, config, LinePrefix::Drop, false)
 }
 
 /// Containers rebuild their own prefixes while literal content keeps its
 /// internal whitespace and prose receives the configured punctuation style.
 pub(super) fn preserve_lines_unprefixed_normalized(
     node: &SyntaxNode,
-    config: &super::FormatContext,
+    config: &FormatContext,
 ) -> Vec<String> {
-    lines_with_prefix(
-        node,
-        config.formatter_extensions.escaped_line_breaks,
-        LinePrefix::Drop,
-        Some(config),
-    )
+    lines_with_prefix(node, config, LinePrefix::Drop, true)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -75,20 +60,13 @@ enum LinePrefix {
 
 fn lines_with_prefix(
     node: &SyntaxNode,
-    escaped_line_breaks: bool,
+    config: &FormatContext,
     prefix: LinePrefix,
-    smart: Option<&super::FormatContext>,
+    smart: bool,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();
-    collect(
-        node,
-        escaped_line_breaks,
-        prefix,
-        smart,
-        &mut lines,
-        &mut current,
-    );
+    collect(node, config, prefix, smart, &mut lines, &mut current);
 
     if !current.is_empty() {
         lines.push(trim_padding(&current));
@@ -98,9 +76,9 @@ fn lines_with_prefix(
 
 fn collect(
     node: &SyntaxNode,
-    escaped_line_breaks: bool,
+    config: &FormatContext,
     prefix: LinePrefix,
-    smart: Option<&super::FormatContext>,
+    smart: bool,
     lines: &mut Vec<String>,
     current: &mut String,
 ) {
@@ -120,7 +98,7 @@ fn collect(
                     continue;
                 }
                 // `smart_token_text` only converts prose tokens, so code/raw/etc. pass through untouched.
-                collect(&child, escaped_line_breaks, prefix, smart, lines, current)
+                collect(&child, config, prefix, smart, lines, current)
             }
             NodeOrToken::Token(token) => match token.kind() {
                 SyntaxKind::LINE_PREFIX if prefix == LinePrefix::Drop => {}
@@ -133,7 +111,7 @@ fn collect(
                 SyntaxKind::HARD_LINE_BREAK => {
                     current.push_str(crate::utils::formatted_hard_break_marker(
                         &token,
-                        escaped_line_breaks,
+                        config.formatter_extensions.escaped_line_breaks,
                     ));
                     lines.push(std::mem::take(current));
                 }
@@ -141,9 +119,15 @@ fn collect(
                     append_verbatim_lines(token.text(), lines, current);
                 }
                 _ => {
-                    let source = match smart {
-                        Some(config) => super::smart::smart_token_text(&token, config),
-                        None => std::borrow::Cow::Borrowed(token.text()),
+                    let source = if smart {
+                        super::smart::smart_token_text(&token, config)
+                    } else {
+                        std::borrow::Cow::Borrowed(token.text())
+                    };
+                    let source = if token.kind() == SyntaxKind::TEXT {
+                        super::paragraphs::escape_heading_after_hard_break(&token, source, config)
+                    } else {
+                        source
                     };
                     let text = if prefix == LinePrefix::Drop
                         && current.is_empty()

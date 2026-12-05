@@ -360,10 +360,7 @@ impl Formatter {
                             let widths = [first_line_space, available_width];
 
                             let lines = match wrap_mode {
-                                WrapMode::Preserve => preserve_lines(
-                                    n,
-                                    self.config.formatter_extensions.escaped_line_breaks,
-                                ),
+                                WrapMode::Preserve => preserve_lines(n, &self.config),
                                 WrapMode::Reflow => {
                                     self.wrapped_lines_for_paragraph_with_widths(n, &widths)
                                 }
@@ -689,10 +686,7 @@ impl Formatter {
         let para_start = self.output.len();
 
         let mut lines = match wrap_mode {
-            WrapMode::Preserve => {
-                let escaped = self.config.formatter_extensions.escaped_line_breaks;
-                preserve_lines_unprefixed(node, escaped)
-            }
+            WrapMode::Preserve => preserve_lines_unprefixed(node, &self.config),
             WrapMode::Reflow => self.wrapped_lines_for_paragraph(node, line_width),
             WrapMode::Sentence => self.sentence_lines_for_paragraph(node),
             WrapMode::Semantic => self.semantic_lines_for_paragraph(node),
@@ -1561,12 +1555,9 @@ impl Formatter {
             .unwrap_or(false);
 
         let preserve_lines = match wrap_mode {
-            WrapMode::Preserve => {
-                let escaped = self.config.formatter_extensions.escaped_line_breaks;
-                content_node
-                    .as_ref()
-                    .map(|content| preserve_lines_unprefixed(content, escaped))
-            }
+            WrapMode::Preserve => content_node
+                .as_ref()
+                .map(|content| preserve_lines_unprefixed(content, &self.config)),
             _ if content_has_format_directive => {
                 let source = content_node
                     .as_ref()

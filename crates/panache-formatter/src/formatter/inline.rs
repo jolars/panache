@@ -184,7 +184,11 @@ fn inline_token_text<'a>(
     let text = if spacing.collapse_newlines && token.kind() == SyntaxKind::NEWLINE {
         Cow::Borrowed(" ")
     } else if token.kind() == SyntaxKind::TEXT {
-        let text = smart_token_text(token, config);
+        let text = super::paragraphs::escape_heading_after_hard_break(
+            token,
+            smart_token_text(token, config),
+            config,
+        );
         let text = if spacing.collapse_newlines && text.contains('\n') {
             Cow::Owned(text.replace('\n', " "))
         } else {

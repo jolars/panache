@@ -72,10 +72,7 @@ impl Formatter {
                     }
                     let para_start = self.output.len();
                     let mut lines = match wrap_mode {
-                        WrapMode::Preserve => preserve_lines_unprefixed(
-                            child,
-                            self.config.formatter_extensions.escaped_line_breaks,
-                        ),
+                        WrapMode::Preserve => preserve_lines_unprefixed(child, &self.config),
                         WrapMode::Reflow => {
                             let width = self.config.line_width.saturating_sub(content_prefix.len());
                             self.wrapped_lines_for_paragraph(child, width)
@@ -141,9 +138,7 @@ impl Formatter {
                         match alert_child.kind() {
                             SyntaxKind::PARAGRAPH => match wrap_mode {
                                 WrapMode::Preserve => {
-                                    let escaped =
-                                        self.config.formatter_extensions.escaped_line_breaks;
-                                    for line in preserve_lines(&alert_child, escaped) {
+                                    for line in preserve_lines(&alert_child, &self.config) {
                                         if line.is_empty() {
                                             self.output.push_str(content_prefix.trim_end());
                                         } else {

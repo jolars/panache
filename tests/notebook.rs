@@ -23,6 +23,15 @@ fn notebook_preserves_everything_outside_changed_sources() {
     assert_eq!(format_notebook(&output, &config()).unwrap(), output);
 }
 #[test]
+fn notebook_keeps_indented_heading_text_after_hard_break() {
+    let input = r##"{"nbformat":4,"nbformat_minor":0,"cells":[{"cell_type":"markdown","source":["x  \n","    # y\n"]}]}"##;
+    let output = format_notebook(input, &config()).unwrap();
+    let parsed: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(parsed["cells"][0]["source"], json!(["x\\\n", "\\# y\n"]));
+    assert_eq!(format_notebook(&output, &config()).unwrap(), output);
+}
+
+#[test]
 fn notebook_sources_keep_representation_and_layout() {
     for source in [
         json!("#   Hello"),

@@ -1,6 +1,47 @@
+use super::FormatContext;
+use crate::config::Dialect;
 use crate::syntax::{
-    AstNode, HugoShortcode, InlineExecutable, LinkDestUrl, SyntaxKind, SyntaxNode,
+    AstNode, HugoShortcode, InlineExecutable, LinkDestUrl, SyntaxKind, SyntaxNode, SyntaxToken,
 };
+use panache_parser::parser::blocks::headings::try_parse_atx_heading;
+use std::borrow::Cow;
+
+pub(super) fn escape_heading_after_hard_break<'a>(
+    token: &SyntaxToken,
+    text: Cow<'a, str>,
+    config: &FormatContext,
+) -> Cow<'a, str> {
+    let trimmed = text.trim_start_matches([' ', '\t']);
+    if !trimmed.starts_with('#') || config.dialect() != Dialect::CommonMark {
+        return text;
+    }
+
+    // Dropping prose padding after a forced break can expose a literal hash
+    // run as an interrupting heading. A hash next to inline syntax is safe.
+    let follows_hard_break = std::iter::successors(token.prev_token(), SyntaxToken::prev_token)
+        .find(|previous| {
+            !matches!(
+                previous.kind(),
+                SyntaxKind::LINE_PREFIX | SyntaxKind::WHITESPACE
+            )
+        })
+        .is_some_and(|previous| previous.kind() == SyntaxKind::HARD_LINE_BREAK);
+    let Some(level) = try_parse_atx_heading(trimmed).filter(|_| follows_hard_break) else {
+        return text;
+    };
+    if trimmed.len() == level
+        && token
+            .next_token()
+            .is_some_and(|next| !next.text().starts_with([' ', '\t', '\r', '\n']))
+    {
+        return text;
+    }
+
+    let offset = text.len() - trimmed.len();
+    let mut escaped = text.into_owned();
+    escaped.insert(offset, '\\');
+    Cow::Owned(escaped)
+}
 
 /// Container indentation is separate from whitespace inside opaque content.
 /// Layout already removes `LINE_PREFIX` tokens, so trimming continuation

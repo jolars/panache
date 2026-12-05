@@ -173,6 +173,47 @@ fn commonmark_literal_backslashes_before_a_hard_break() {
 }
 
 #[test]
+fn commonmark_indented_heading_text_after_hard_break() {
+    let flavor = Flavor::CommonMark;
+    for (input, content) in [
+        ("x  \n    # y\n", r"\# y"),
+        ("x\\\n\t###### y\n", r"\###### y"),
+        ("x  \r\n    ##\r\n", r"\##"),
+        ("x  \n    #*y*\n", "#*y*"),
+        ("- x  \n      ## y\n", r"\## y"),
+        ("> x  \n>     ### y\n", r"\### y"),
+        ("*x  \n    # y*\n", r"\# y*"),
+        ("[x  \n    # y](url)\n", r"\# y](url)"),
+    ] {
+        for wrap in [
+            WrapMode::Reflow,
+            WrapMode::Preserve,
+            WrapMode::Sentence,
+            WrapMode::Semantic,
+        ] {
+            let config = Config {
+                flavor,
+                extensions: Extensions::for_flavor(flavor),
+                formatter_extensions: FormatterExtensions::for_flavor(flavor),
+                wrap: Some(wrap.clone()),
+                ..Config::default()
+            };
+            let output = format(input, Some(config.clone()), None);
+            assert_eq!(
+                output
+                    .lines()
+                    .nth(1)
+                    .map(|line| line.trim_start_matches([' ', '\t', '>'])),
+                Some(content),
+                "{input:?} in {wrap:?} mode produced {output:?}"
+            );
+            assert_eq!(format(&output, Some(config), None), output);
+            assert_commonmark_html_eq(input, &output);
+        }
+    }
+}
+
+#[test]
 fn formatter_preserves_html_closers_at_list_item_table_and_quote_boundaries() {
     use panache::format_with_tree;
     use panache_parser::parser::Parser;
@@ -384,10 +425,6 @@ fn myst_unclosed_fence_keeps_the_remainder_of_quote_padding_tabs() {
 }
 
 fn assert_commonmark_html_preserved(input: &str, flavor: Flavor) {
-    let Ok(cmark) = which::which("cmark") else {
-        eprintln!("Skipping CommonMark reference check: cmark is not installed");
-        return;
-    };
     let config = Config {
         flavor,
         extensions: Extensions::for_flavor(flavor),
@@ -395,6 +432,14 @@ fn assert_commonmark_html_preserved(input: &str, flavor: Flavor) {
         ..Config::default()
     };
     let output = format(input, Some(config), None);
+    assert_commonmark_html_eq(input, &output);
+}
+
+fn assert_commonmark_html_eq(input: &str, output: &str) {
+    let Ok(cmark) = which::which("cmark") else {
+        eprintln!("Skipping CommonMark reference check: cmark is not installed");
+        return;
+    };
     let render = |source: &str| {
         let html = assert_cmd::Command::new(&cmark)
             .arg("--unsafe")
@@ -407,7 +452,7 @@ fn assert_commonmark_html_preserved(input: &str, flavor: Flavor) {
             .clone();
         String::from_utf8(html).expect("cmark emits UTF-8 HTML")
     };
-    similar_asserts::assert_eq!(render(input), render(&output));
+    similar_asserts::assert_eq!(render(input), render(output));
 }
 
 /// Macro to generate individual test functions for each golden case.

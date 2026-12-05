@@ -1067,7 +1067,11 @@ fn process_node_recursive(
                 }
                 SyntaxKind::EMPHASIS_MARKER | SyntaxKind::STRONG_MARKER => {}
                 SyntaxKind::TEXT => {
-                    let smart_text = smart_token_text(&t, config);
+                    let smart_text = super::paragraphs::escape_heading_after_hard_break(
+                        &t,
+                        smart_token_text(&t, config),
+                        config,
+                    );
                     let text = expand_tabs_with_width(&smart_text, config.tab_width);
                     let mut text_to_process = text.as_ref();
                     if sink.skip_next_leading_whitespace() {
