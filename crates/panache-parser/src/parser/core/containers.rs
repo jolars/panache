@@ -702,6 +702,42 @@ fn container_ops_with_lists(frames: &[Frame], merge_lists: bool) -> Vec<StripOp>
     ops
 }
 
+fn pandoc_ordered_setext_prefix(
+    text: &str,
+    underline: &str,
+    frames: &[Frame],
+) -> Option<ContainerPrefix> {
+    if !underline
+        .trim_start_matches([' ', '\t', '>'])
+        .starts_with(['=', '-'])
+    {
+        return None;
+    }
+    let ops = container_ops_with_lists(frames, false);
+    let matched = ContainerPrefix::match_required_ops(underline, &ops);
+    let (present, missing) = ops.split_at(matched.matched_ops);
+    // A lazy underline can omit list indentation. A bare dash at the
+    // omitted item's depth can open a sibling instead.
+    if !super::pandoc_ordered_setext(text, matched.tail)
+        || missing
+            .iter()
+            .any(|op| !matches!(op, StripOp::ListAdvance(_)))
+        || (matched.tail.trim_end() == "-"
+            && frames
+                .iter()
+                .rev()
+                .filter_map(|frame| match frame {
+                    Frame::List { marker, .. } => Some(marker),
+                    _ => None,
+                })
+                .take(missing.len())
+                .any(|marker| matches!(marker, ListMarker::Bullet(_))))
+    {
+        return None;
+    }
+    Some(ContainerPrefix::from_ops(present, false))
+}
+
 fn block_prefix(
     ops: &[StripOp],
     frames: &[Frame],
@@ -3057,6 +3093,27 @@ pub(super) fn plan<'a>(
                     && is_quoted_pipe_table_header(&planner, remaining)
                 {
                     break;
+                }
+                if !commonmark
+                    && !continues_existing_list
+                    && matches!(next.marker, ListMarker::Ordered(_))
+                    && !planner.frames.is_empty()
+                    && (planner.paragraph.is_empty()
+                        || options.extensions.lists_without_preceding_blankline
+                        || !matches!(planner.frames.last(), Some(Frame::Quote(_))))
+                    && let Some(prefix) = lines.get(pos + 1).and_then(|underline| {
+                        pandoc_ordered_setext_prefix(remaining, underline, &planner.frames)
+                    })
+                {
+                    planner.flush();
+                    planner.structural_prefixes(prefixes);
+                    let mut text = InlineContent::default();
+                    text.push_text(remaining);
+                    planner
+                        .events
+                        .push(Event::HeldSetext(text, pos + 1, prefix));
+                    pos += 2;
+                    continue 'lines;
                 }
                 let marker_end = bytes + next.marker_len;
                 if remaining.len() < line.len()

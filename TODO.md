@@ -750,7 +750,7 @@ finding specifies a different setting.
 - [x] Resolve a footnote reference immediately after its definition. Formatting
   treated the reference as part of the definition, dropping the note
   (`footnote-no-blank`).
-- [ ] Preserve a Setext heading whose text starts with an ordered list marker.
+- [x] Preserve a Setext heading whose text starts with an ordered list marker.
   ATX conversion places the heading inside an ordered list
   (`hashtag-after-order-setext`).
 - [ ] Preserve the indented code block next to a blockquote. A line containing

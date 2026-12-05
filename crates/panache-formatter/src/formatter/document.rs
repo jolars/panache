@@ -31,7 +31,12 @@ impl Formatter {
         let follows_line_block_in_list_div = previous
             .as_ref()
             .is_some_and(super::blocks::line_block_in_list_div);
+        let preserve_ordered_setext = super::headings::preserve_ordered_setext(node, &self.config);
         if !follows_line_block_in_list_div
+            && !preserve_ordered_setext
+            && !previous.as_ref().is_some_and(|previous| {
+                super::headings::preserve_ordered_setext(previous, &self.config)
+            })
             && previous.is_some_and(|previous| is_block_element(previous.kind()))
             && !self.output.is_empty()
             && self.output.ends_with('\n')
@@ -45,7 +50,9 @@ impl Formatter {
         self.output.push('\n');
 
         if !follows_line_block_in_list_div
+            && !preserve_ordered_setext
             && let Some(next) = node.next_sibling()
+            && !super::headings::preserve_ordered_setext(&next, &self.config)
             && (is_block_element(next.kind()) || next.kind() == SyntaxKind::HEADING)
             && !(self.config.formatter_extensions.blank_before_header
                 && self.paragraph_starts_with_atx_heading_candidate(&next))

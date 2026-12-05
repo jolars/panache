@@ -241,6 +241,12 @@ impl ListMarkerDetect {
     }
 }
 
+/// Whether this line can start an ordered list under these parser options.
+pub fn starts_with_ordered_list_marker(line: &str, config: &ParserOptions) -> bool {
+    try_parse_list_marker(line, config, OpenListHint::None)
+        .is_some_and(|first| matches!(first.marker, ListMarker::Ordered(_)))
+}
+
 pub(crate) fn try_parse_list_marker(
     line: &str,
     config: &ParserOptions,

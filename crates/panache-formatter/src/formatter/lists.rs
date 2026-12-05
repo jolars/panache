@@ -90,10 +90,13 @@ impl Formatter {
                     let mut definitions = item.definitions();
                     definitions.next().is_some_and(|definition| {
                         definitions.next().is_none()
-                            && definition
-                                .syntax()
-                                .children()
-                                .any(|block| self.continues_tight_definition(&block))
+                            && definition.syntax().children().any(|block| {
+                                self.continues_tight_definition(&block)
+                                    || super::headings::preserve_ordered_setext(
+                                        &block,
+                                        &self.config,
+                                    )
+                            })
                     })
                 }
         });
@@ -292,6 +295,11 @@ impl Formatter {
                         }
                     }
                     SyntaxKind::HEADING => {
+                        let preserve_ordered_setext =
+                            super::headings::preserve_ordered_setext(n, &self.config);
+                        if preserve_ordered_setext && self.output.ends_with('\n') {
+                            self.output.push_str(&" ".repeat(def_indent));
+                        }
                         self.output.push_str(&self.format_heading(n, def_indent));
                         self.output.push('\n');
 
@@ -306,7 +314,7 @@ impl Formatter {
                                 NodeOrToken::Node(sn) if sn.kind() == SyntaxKind::BLANK_LINE
                             )
                         });
-                        if has_following_blocks && !next_is_blank_line {
+                        if has_following_blocks && !next_is_blank_line && !preserve_ordered_setext {
                             self.output.push('\n');
                         }
                     }
@@ -821,8 +829,9 @@ impl Formatter {
             block_children.iter().any(|c| {
                 matches!(
                     c.kind(),
-                    SyntaxKind::HEADING | SyntaxKind::CODE_BLOCK | SyntaxKind::HORIZONTAL_RULE
-                )
+                    SyntaxKind::CODE_BLOCK | SyntaxKind::HORIZONTAL_RULE
+                ) || (c.kind() == SyntaxKind::HEADING
+                    && !super::headings::preserve_ordered_setext(c, &self.config))
             })
         });
         let has_trailing_blank_in_nested_list = list_children.iter().any(|child| {
@@ -1205,7 +1214,9 @@ impl Formatter {
             let has_following_blocks = node
                 .children()
                 .any(|child| &child != leading_heading && child.kind() != SyntaxKind::BLANK_LINE);
-            if has_following_blocks {
+            if has_following_blocks
+                && !super::headings::preserve_ordered_setext(leading_heading, &self.config)
+            {
                 self.output.push('\n');
             }
 

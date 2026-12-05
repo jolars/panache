@@ -8,7 +8,35 @@ use super::smart::smart_token_text;
 use crate::config::Flavor;
 use crate::syntax::{AstNode, Heading, SyntaxKind, SyntaxNode, text_without_line_prefixes};
 
-/// Render a heading, keeping Setext syntax if its line breaks are significant.
+/// An ordered-marker Setext heading can touch other blocks in Pandoc list
+/// and definition bodies. Adding a blank for ATX syntax can loosen the list.
+pub(super) fn preserve_ordered_setext(node: &SyntaxNode, config: &FormatContext) -> bool {
+    config.dialect() == panache_parser::Dialect::Pandoc
+        && node.kind() == SyntaxKind::HEADING
+        && node.parent().is_some_and(|parent| {
+            matches!(
+                parent.kind(),
+                SyntaxKind::LIST_ITEM | SyntaxKind::DEFINITION
+            )
+        })
+        && [node.prev_sibling(), node.next_sibling()]
+            .into_iter()
+            .flatten()
+            .any(|sibling| sibling.kind() != SyntaxKind::BLANK_LINE)
+        && node
+            .children()
+            .any(|child| child.kind() == SyntaxKind::SETEXT_HEADING_UNDERLINE)
+        && Heading::cast(node.clone())
+            .and_then(|heading| heading.content())
+            .is_some_and(|content| {
+                panache_parser::parser::blocks::lists::starts_with_ordered_list_marker(
+                    &content.syntax().text().to_string(),
+                    &config.parser_options(),
+                )
+            })
+}
+
+/// Render a heading, keeping Setext syntax where line breaks or spacing matter.
 /// Surrounding blank lines and the trailing newline are the caller's
 /// responsibility.
 ///
@@ -22,10 +50,11 @@ pub(super) fn format_heading(node: &SyntaxNode, config: &FormatContext) -> Strin
     if node
         .children()
         .any(|child| child.kind() == SyntaxKind::SETEXT_HEADING_UNDERLINE)
-        && (vitepress_heading
-            .as_ref()
-            .and_then(Heading::content)
-            .is_some_and(|content| content.syntax().text().contains_char('\n'))
+        && (preserve_ordered_setext(node, config)
+            || vitepress_heading
+                .as_ref()
+                .and_then(Heading::content)
+                .is_some_and(|content| content.syntax().text().contains_char('\n'))
             || node
                 .descendants_with_tokens()
                 .filter_map(NodeOrToken::into_token)

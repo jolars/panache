@@ -1427,6 +1427,7 @@ golden_test_cases!(
     vitepress_tabbed_list_setext,
     pandoc_tight_sublist_after_empty_item,
     pandoc_setext_bare_ordered_marker_in_list,
+    pandoc_ordered_marker_setext,
     pandoc_colon_run_reflow_in_ordered_item,
     commonmark_quoted_code_payload_tab,
     pandoc_quoted_tabbed_nested_list_siblings,

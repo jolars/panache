@@ -1,0 +1,124 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..272
+  HEADING@0..7
+    HEADING_CONTENT@0..4
+      TEXT@0..4 "1. x"
+    NEWLINE@4..5 "\n"
+    SETEXT_HEADING_UNDERLINE@5..6
+      SETEXT_HEADING_UNDERLINE@5..6 "="
+    NEWLINE@6..7 "\n"
+  BLANK_LINE@7..8
+    BLANK_LINE@7..8 "\n"
+  HEADING@8..25
+    HEADING_CONTENT@8..20
+      TEXT@8..20 "(iv) Caption"
+    NEWLINE@20..21 "\n"
+    SETEXT_HEADING_UNDERLINE@21..24
+      SETEXT_HEADING_UNDERLINE@21..24 "---"
+    NEWLINE@24..25 "\n"
+  BLANK_LINE@25..26
+    BLANK_LINE@25..26 "\n"
+  BLOCK_QUOTE@26..44
+    BLOCK_QUOTE_MARKER@26..27 ">"
+    WHITESPACE@27..28 " "
+    HEADING@28..44
+      HEADING_CONTENT@28..37
+        TEXT@28..37 "2. Quoted"
+      NEWLINE@37..38 "\n"
+      LINE_PREFIX@38..39 ">"
+      LINE_PREFIX@39..40 " "
+      SETEXT_HEADING_UNDERLINE@40..43
+        SETEXT_HEADING_UNDERLINE@40..43 "==="
+      NEWLINE@43..44 "\n"
+  BLANK_LINE@44..45
+    BLANK_LINE@44..45 "\n"
+  LIST@45..63
+    LIST_ITEM@45..63
+      LIST_MARKER@45..46 "-"
+      WHITESPACE@46..47 " "
+      HEADING@47..63
+        HEADING_CONTENT@47..56
+          TEXT@47..56 "3. Nested"
+        NEWLINE@56..57 "\n"
+        LINE_PREFIX@57..59 "  "
+        SETEXT_HEADING_UNDERLINE@59..62
+          SETEXT_HEADING_UNDERLINE@59..62 "==="
+        NEWLINE@62..63 "\n"
+  BLANK_LINE@63..64
+    BLANK_LINE@63..64 "\n"
+  HEADING@64..78
+    ATX_HEADING_MARKER@64..66
+      ATX_HEADING_MARKER@64..66 "##"
+    WHITESPACE@66..67 " "
+    HEADING_CONTENT@67..77
+      TEXT@67..77 "Tight list"
+    NEWLINE@77..78 "\n"
+  BLANK_LINE@78..79
+    BLANK_LINE@78..79 "\n"
+  LIST@79..145
+    LIST_ITEM@79..123
+      LIST_MARKER@79..80 "-"
+      WHITESPACE@80..81 " "
+      PLAIN@81..104
+        TEXT@81..103 "Prose before a heading"
+        NEWLINE@103..104 "\n"
+      WHITESPACE@104..106 "  "
+      HEADING@106..123
+        HEADING_CONTENT@106..116
+          TEXT@106..116 "1. Heading"
+        NEWLINE@116..117 "\n"
+        LINE_PREFIX@117..119 "  "
+        SETEXT_HEADING_UNDERLINE@119..122
+          SETEXT_HEADING_UNDERLINE@119..122 "==="
+        NEWLINE@122..123 "\n"
+    LIST_ITEM@123..145
+      LIST_MARKER@123..124 "-"
+      WHITESPACE@124..125 " "
+      PLAIN@125..145
+        TEXT@125..144 "Sibling stays tight"
+        NEWLINE@144..145 "\n"
+  BLANK_LINE@145..146
+    BLANK_LINE@145..146 "\n"
+  DEFINITION_LIST@146..216
+    DEFINITION_ITEM@146..216
+      TERM@146..151
+        TEXT@146..150 "Term"
+        NEWLINE@150..151 "\n"
+      DEFINITION@151..216
+        DEFINITION_MARKER@151..152 ":"
+        WHITESPACE@152..155 "   "
+        HEADING@155..190
+          HEADING_CONTENT@155..181
+            TEXT@155..181 "1. Heading in a defin ..."
+          NEWLINE@181..182 "\n"
+          LINE_PREFIX@182..186 "    "
+          SETEXT_HEADING_UNDERLINE@186..189
+            SETEXT_HEADING_UNDERLINE@186..189 "==="
+          NEWLINE@189..190 "\n"
+        PLAIN@190..216
+          LINE_PREFIX@190..194 "    "
+          TEXT@194..215 "Prose after a heading"
+          NEWLINE@215..216 "\n"
+  BLANK_LINE@216..217
+    BLANK_LINE@216..217 "\n"
+  LIST@217..272
+    LIST_ITEM@217..228
+      LIST_MARKER@217..219 "1."
+      WHITESPACE@219..220 " "
+      PLAIN@220..228
+        TEXT@220..227 "An item"
+        NEWLINE@227..228 "\n"
+    LIST_ITEM@228..272
+      LIST_MARKER@228..230 "2."
+      WHITESPACE@230..231 " "
+      HEADING@231..272
+        HEADING_CONTENT@231..264
+          TEXT@231..264 "An actual heading ins ..."
+        NEWLINE@264..265 "\n"
+        WHITESPACE@265..268 "   "
+        SETEXT_HEADING_UNDERLINE@268..271
+          SETEXT_HEADING_UNDERLINE@268..271 "==="
+        NEWLINE@271..272 "\n"

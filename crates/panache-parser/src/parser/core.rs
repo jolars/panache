@@ -238,6 +238,11 @@ fn root_setext_heading(lines: &[&str], pos: usize) -> bool {
         && try_parse_setext_heading(lines, pos).is_some()
 }
 
+fn pandoc_ordered_setext(line: &str, underline: &str) -> bool {
+    // Whitespace before the underline belongs to the potential list item.
+    underline.starts_with(['=', '-']) && try_parse_setext_heading(&[line, underline], 0).is_some()
+}
+
 fn source_span<'a>(input: &'a str, lines: &[&str], range: Range<usize>) -> &'a str {
     let first = lines[range.start].as_ptr() as usize - input.as_ptr() as usize;
     let last = lines[range.end - 1];
@@ -860,6 +865,17 @@ fn plan<'a>(
                 &mut blocks,
             )
         {
+            continue;
+        } else if !commonmark
+            && (fresh || options.extensions.lists_without_preceding_blankline)
+            && indent < 4
+            && lines
+                .get(pos + 1)
+                .is_some_and(|underline| pandoc_ordered_setext(line, underline))
+            && super::blocks::lists::starts_with_ordered_list_marker(line, options)
+        {
+            blocks.push(Block::Setext(pos..pos + 1, pos + 1));
+            pos += 2;
             continue;
         } else if indent < 4
             && (fresh || commonmark || options.extensions.lists_without_preceding_blankline)
