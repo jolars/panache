@@ -56,7 +56,7 @@ impl Formatter {
     }
 }
 
-/// Expand a code span's tabs and join its lines, the way a reader sees it.
+/// Expand a code span's tabs, the way a reader sees them.
 ///
 /// Tabs are expanded before the reader runs, so each one is worth however many
 /// columns it takes to reach the next stop *from its column in the source
@@ -65,15 +65,28 @@ impl Formatter {
 /// different number of spaces, changing what the document means. The column
 /// bookkeeping (container prefixes, list gobble) lives in the parser crate so
 /// the pandoc-native projector and the formatter agree. Reparsed table cells
-/// supply payloads expanded from their original columns instead. The formatter
-/// joins the lines, since the reader turns each internal newline into one space.
+/// supply payloads expanded from their original columns instead.
 fn expand_tabs_code_span(node: &SyntaxNode, config: &FormatContext) -> String {
     config
         .code_span_payloads
         .get(&u32::from(node.text_range().start()))
         .cloned()
         .unwrap_or_else(|| code_span_payload(node, config.tab_width))
-        .replace('\n', " ")
+}
+
+fn join_commonmark_code_span_lines(mut content: &str) -> String {
+    let mut joined = String::with_capacity(content.len());
+    while let Some(line_end) = content.find(['\r', '\n']) {
+        joined.push_str(&content[..line_end]);
+        joined.push(' ');
+        let line_ending = &content[line_end..];
+        let next_line = line_ending
+            .strip_prefix("\r\n")
+            .unwrap_or(&line_ending[1..]);
+        content = next_line.trim_start_matches([' ', '\t']);
+    }
+    joined.push_str(content);
+    joined
 }
 
 fn format_citation_like(node: &SyntaxNode, config: &FormatContext) -> String {
@@ -313,8 +326,9 @@ fn format_inline_node_with_options(
                     .collect();
             }
 
+            let multiline = content.contains('\n');
             let mut collapse_block_chunk = false;
-            if marker_len >= 3 && content.contains('\n') {
+            if marker_len >= 3 && multiline {
                 let trimmed_start = content.trim_start();
                 let first_line = trimmed_start.lines().next().unwrap_or_default();
                 let looks_quarto_chunk_header =
@@ -324,15 +338,30 @@ fn format_inline_node_with_options(
                 }
             }
 
-            let mut normalized_content =
-                if matches!(config.tab_stops, crate::config::TabStopMode::Preserve) {
-                    content.replace('\n', " ")
-                } else {
-                    expand_tabs_code_span(node, config)
-                };
+            let content = if matches!(config.tab_stops, crate::config::TabStopMode::Preserve) {
+                content
+            } else {
+                expand_tabs_code_span(node, config)
+            };
+            let mut normalized_content = if config.dialect() == Dialect::CommonMark
+                && content.contains(['\n', '\r'])
+                && !node.ancestors().any(|ancestor| {
+                    matches!(
+                        ancestor.kind(),
+                        SyntaxKind::BLOCK_QUOTE | SyntaxKind::LIST_ITEM
+                    )
+                }) {
+                // CommonMark removes continuation indentation before parsing
+                // paragraph inlines. Lazy list and quote lines can retain it.
+                join_commonmark_code_span_lines(&content)
+            } else if multiline {
+                content.replace('\n', " ")
+            } else {
+                content
+            };
             if collapse_block_chunk
                 || (config.dialect() == panache_parser::Dialect::Pandoc
-                    && content.contains('\n')
+                    && multiline
                     && node
                         .ancestors()
                         .any(|ancestor| ancestor.kind() == SyntaxKind::FOOTNOTE_DEFINITION))

@@ -597,6 +597,7 @@ golden_test_cases!(
     code_blocks_executable,
     code_blocks_raw,
     code_spans,
+    commonmark_multiline_code_span,
     code_spans_unmatched_backtick_run_commonmark,
     commonmark_code_fence_info_string_preserved,
     crlf_basic,

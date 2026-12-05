@@ -789,8 +789,9 @@ finding specifies a different setting.
   break (`def-followed-by-underline`).
 - [ ] Keep indented `#` prose after a reference definition from becoming a
   heading (`def-followed-by-indented-heading`).
-- [ ] Preserve the literal text of a multiline code span. Formatting adds a
-  space to the content read by cmark (`multiline-code-span`).
+- [x] Preserve the literal text of a multiline code span in a top-level
+  paragraph. Formatting added a space to the content read by cmark
+  (`multiline-code-span`).
 - [ ] Decide whether default tab normalization should apply to literal code
   spans. It changes tab bytes to spaces. The preserve setting retains the
   tab (`literal-code-tab`).
