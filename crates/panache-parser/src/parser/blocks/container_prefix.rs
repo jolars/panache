@@ -1153,7 +1153,7 @@ fn apply_op(line: &str, op: StripOp) -> &str {
 /// A blank line is left alone: it carries no markers, so it would look lazy
 /// to every caller, but in pandoc's reader it ends the quote instead of
 /// being gobbled into it.
-fn lazy_gobble_trim(line: &str) -> &str {
+pub(in crate::parser) fn lazy_gobble_trim(line: &str) -> &str {
     if line.trim().is_empty() {
         return line;
     }

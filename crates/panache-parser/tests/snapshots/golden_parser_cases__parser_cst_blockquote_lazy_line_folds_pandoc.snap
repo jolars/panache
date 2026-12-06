@@ -19,5 +19,6 @@ DOCUMENT@0..24
       LINE_PREFIX@12..13 " "
       TEXT@13..16 "# h"
       NEWLINE@16..17 "\n"
-      TEXT@17..23 "     c"
+      LINE_PREFIX@17..22 "     "
+      TEXT@22..23 "c"
       NEWLINE@23..24 "\n"

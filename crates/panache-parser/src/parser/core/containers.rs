@@ -28,7 +28,7 @@ use super::super::blocks::code_blocks::{
     try_parse_fence_open,
 };
 use super::super::blocks::container_prefix::{
-    ContainerPrefix, PrefixCursor, StripOp, StrippedLines, match_quote_prefix,
+    ContainerPrefix, PrefixCursor, StripOp, StrippedLines, lazy_gobble_trim, match_quote_prefix,
 };
 use super::super::blocks::definition_lists::{
     emit_definition_marker, emit_term, try_parse_definition_marker,
@@ -423,6 +423,30 @@ impl<'a> Planner<'a, '_> {
             }
         }
         content
+    }
+
+    fn push_lazy_text(
+        &mut self,
+        mut remaining: &'a str,
+        mut prefixes: Vec<Prefix<'a>>,
+        matched_frames: usize,
+    ) {
+        if self.options.dialect == Dialect::Pandoc
+            && remaining.starts_with([' ', '\t'])
+            && self.frames[matched_frames..]
+                .iter()
+                .any(|frame| matches!(frame, Frame::Quote(_)))
+        {
+            // Keep the padding Pandoc skips as a prefix for lossless emission.
+            let content = lazy_gobble_trim(remaining);
+            if content.len() < remaining.len() {
+                prefixes.push(Prefix::Indent(
+                    &remaining[..remaining.len() - content.len()],
+                ));
+            }
+            remaining = content;
+        }
+        self.push_text(remaining, prefixes);
     }
 
     fn push_text(&mut self, remaining: &'a str, prefixes: Vec<Prefix<'a>>) {
@@ -1654,7 +1678,7 @@ pub(super) fn plan<'a>(
             if matched < planner.frames.len() && planner.paragraph_kind == K::PARAGRAPH {
                 remaining = restore_trailing_indent(line, remaining, &mut prefixes);
             }
-            planner.push_text(remaining, prefixes);
+            planner.push_lazy_text(remaining, prefixes, matched);
             pos += 1;
             continue;
         }
@@ -1985,7 +2009,7 @@ pub(super) fn plan<'a>(
                         continue;
                     }
                     if !needs_marked_closer && !planner.paragraph.is_empty() {
-                        planner.push_text(remaining, prefixes);
+                        planner.push_lazy_text(remaining, prefixes, matched);
                         pos += 1;
                         continue;
                     }
@@ -2720,7 +2744,7 @@ pub(super) fn plan<'a>(
                         remaining = restore_trailing_indent(line, remaining, &mut prefixes);
                     }
                 }
-                planner.push_text(remaining, prefixes);
+                planner.push_lazy_text(remaining, prefixes, matched);
                 pos += 1;
                 continue;
             }

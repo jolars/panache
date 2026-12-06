@@ -743,7 +743,7 @@ finding specifies a different setting.
 
 ### Pandoc
 
-- [ ] Preserve a multiline code span's content inside a blockquote. Joining the
+- [x] Preserve a multiline code span's content inside a blockquote. Joining the
   lines adds a space to the span (`multiline-code-span-containers`).
 - [x] Preserve punctuation in shortcut references so `[x*]` still resolves to
   its definition (`punctuated-reference`).

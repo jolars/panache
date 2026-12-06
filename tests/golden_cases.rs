@@ -145,6 +145,21 @@ fn run_golden_case(case_name: &str) {
 }
 
 #[test]
+fn pandoc_preserve_wrap_keeps_quoted_code_span_content() {
+    let input = "> `x\n\ty\n>  z`\n";
+    let expected = "> `x\n> y\n>  z`\n";
+    let config = Config {
+        flavor: Flavor::Pandoc,
+        wrap: Some(WrapMode::Preserve),
+        ..Config::default()
+    };
+
+    let output = format(input, Some(config.clone()), None);
+    assert_eq!(output, expected);
+    assert_eq!(format(&output, Some(config), None), expected);
+}
+
+#[test]
 fn commonmark_literal_backslashes_before_a_hard_break() {
     let flavor = Flavor::CommonMark;
     for (before_spaces, before_break) in [(r"\", r"\\\"), (r"\\", r"\\\"), (r"\\\", r"\\\\\")] {
@@ -671,6 +686,7 @@ golden_test_cases!(
     code_spans,
     commonmark_multiline_code_span,
     commonmark_multiline_code_span_preserve_quote,
+    pandoc_multiline_code_span_quote,
     code_spans_unmatched_backtick_run_commonmark,
     commonmark_code_fence_info_string_preserved,
     crlf_basic,

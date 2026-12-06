@@ -842,6 +842,7 @@ golden_test_cases!(
     blockquote_list_no_marker_closes_commonmark,
     blockquote_list_no_marker_continues_pandoc,
     blockquote_marker_in_code_span_multiline,
+    blockquote_lazy_code_span_pandoc,
     blockquote_marker_in_display_math_multiline,
     blockquote_marker_in_link_text_multiline,
     blockquotes,
