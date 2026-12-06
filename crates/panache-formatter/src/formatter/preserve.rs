@@ -6,7 +6,8 @@
 
 use super::FormatContext;
 use crate::syntax::{
-    BlockQuote, CodeSpan, LinkDestUrl, ListItem, SyntaxKind, SyntaxNode, text_without_line_prefixes,
+    BlockQuote, CodeSpan, LinkDestUrl, ListItem, SyntaxKind, SyntaxNode, SyntaxToken,
+    text_without_line_prefixes,
 };
 use rowan::NodeOrToken;
 use rowan::ast::AstNode;
@@ -156,7 +157,7 @@ fn lines_with_prefix(
     collect(node, config, prefix, smart, &mut lines, &mut current);
 
     if !current.is_empty() {
-        lines.push(trim_padding(&current));
+        lines.push(trim_padding(&current, node.last_token()));
     }
     lines
 }
@@ -192,7 +193,7 @@ fn collect(
                 SyntaxKind::EMPHASIS_MARKER if normalize_emphasis => current.push('*'),
                 SyntaxKind::STRONG_MARKER if normalize_emphasis => current.push_str("**"),
                 SyntaxKind::NEWLINE => {
-                    lines.push(trim_padding(current));
+                    lines.push(trim_padding(current, token.prev_token()));
                     current.clear();
                 }
                 SyntaxKind::HARD_LINE_BREAK => {
@@ -271,6 +272,20 @@ pub(super) fn can_normalize_emphasis_markers(node: &SyntaxNode) -> bool {
         })
 }
 
-fn trim_padding(line: &str) -> String {
-    line.trim_end_matches([' ', '\t']).to_string()
+fn trim_padding(line: &str, mut previous: Option<SyntaxToken>) -> String {
+    let trimmed = line.trim_end_matches([' ', '\t']);
+    if trimmed.len() < line.len() {
+        while let Some(token) = previous {
+            // The space in a backslash escape carries content. Removing it
+            // would leave a backslash that escapes the newline instead.
+            if token.kind() == SyntaxKind::NONBREAKING_SPACE {
+                return line[..trimmed.len() + 1].to_owned();
+            }
+            if !token.text().bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
+                break;
+            }
+            previous = token.prev_token();
+        }
+    }
+    trimmed.to_owned()
 }

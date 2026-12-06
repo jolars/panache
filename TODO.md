@@ -788,7 +788,7 @@ finding specifies a different setting.
   beginning with `:` part of the list item (`joined-list-definition`).
 - [x] Preserve a trailing space within emphasis. Pandoc keeps it as part of the
   emphasized content (`trailing-emphasis-whitespace`).
-- [ ] Preserve a nonbreaking space and soft break produced by a backslash
+- [x] Preserve a nonbreaking space and soft break produced by a backslash
   followed by spaces. With `wrap = "preserve"`, formatting replaces them
   with a hard break (`backslash-space-hardbreak`).
 - [x] Preserve escaped quotes in fenced code attributes. An unescaped quote

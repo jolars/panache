@@ -648,6 +648,7 @@ golden_test_cases!(
     myst_eval_rst_blockquote_list,
     myst_block_break,
     myst_code_block_body,
+    backslash_space_hardbreak,
     blankline_concatenation,
     blockquote_depth_change,
     blockquote_html_block,
