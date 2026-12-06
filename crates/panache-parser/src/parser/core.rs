@@ -238,6 +238,15 @@ fn root_setext_heading(lines: &[&str], pos: usize) -> bool {
         && try_parse_setext_heading(lines, pos).is_some()
 }
 
+fn pandoc_indented_setext_heading(text: &str, underline: &str, options: &ParserOptions) -> bool {
+    let text = text.trim_start_matches([' ', '\t']);
+    !underline.starts_with([' ', '\t'])
+        && try_parse_setext_heading(&[text, underline], 0).is_some()
+        && (!options.extensions.raw_html
+            || try_parse_html_block_start(text, false)
+                .is_none_or(|kind| html_block_cannot_interrupt(&kind, text, true)))
+}
+
 fn pandoc_ordered_setext(line: &str, underline: &str) -> bool {
     // Whitespace before the underline belongs to the potential list item.
     underline.starts_with(['=', '-']) && try_parse_setext_heading(&[line, underline], 0).is_some()
@@ -805,7 +814,13 @@ fn plan<'a>(
                 continue;
             }
             blocks.push(Block::Rule(pos));
-        } else if !commonmark && fresh && indent >= 4 && root_setext_heading(lines, pos) {
+        } else if !commonmark
+            && fresh
+            && indent >= 4
+            && lines
+                .get(pos + 1)
+                .is_some_and(|underline| pandoc_indented_setext_heading(line, underline, options))
+        {
             blocks.push(Block::Setext(pos..pos + 1, pos + 1));
             pos += 2;
             continue;

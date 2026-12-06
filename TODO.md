@@ -761,7 +761,7 @@ finding specifies a different setting.
 - [x] Preserve an empty alphabetic ordered list immediately after a bullet list.
   The marker `A.` gets folded into the bullet text
   (`empty-fancy-list-item`).
-- [ ] Preserve a Setext heading with indented heading text. Formatting emits a
+- [x] Preserve a Setext heading with indented heading text. Formatting emits a
   fenced code block and leaves the underline as prose
   (`setext-after-indented-prose`).
 - [x] Keep a compact definition containing a leading HTML comment compact.

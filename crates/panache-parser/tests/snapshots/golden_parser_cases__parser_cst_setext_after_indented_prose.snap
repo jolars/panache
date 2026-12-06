@@ -1,0 +1,58 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..70
+  HEADING@0..10
+    WHITESPACE@0..4 "    "
+    HEADING_CONTENT@4..5
+      TEXT@4..5 "x"
+    NEWLINE@5..6 "\n"
+    SETEXT_HEADING_UNDERLINE@6..9
+      SETEXT_HEADING_UNDERLINE@6..9 "==="
+    NEWLINE@9..10 "\n"
+  BLANK_LINE@10..11
+    BLANK_LINE@10..11 "\n"
+  HEADING@11..18
+    WHITESPACE@11..12 "\t"
+    HEADING_CONTENT@12..13
+      TEXT@12..13 "y"
+    NEWLINE@13..14 "\n"
+    SETEXT_HEADING_UNDERLINE@14..17
+      SETEXT_HEADING_UNDERLINE@14..17 "---"
+    NEWLINE@17..18 "\n"
+  BLANK_LINE@18..19
+    BLANK_LINE@18..19 "\n"
+  CODE_BLOCK@19..25
+    CODE_CONTENT@19..25
+      WHITESPACE@19..23 "    "
+      TEXT@23..24 "z"
+      NEWLINE@24..25 "\n"
+  PARAGRAPH@25..30
+    TEXT@25..29 " ==="
+    NEWLINE@29..30 "\n"
+  BLANK_LINE@30..31
+    BLANK_LINE@30..31 "\n"
+  CODE_BLOCK@31..51
+    CODE_CONTENT@31..51
+      WHITESPACE@31..35 "    "
+      TEXT@35..50 "<div>html</div>"
+      NEWLINE@50..51 "\n"
+  PARAGRAPH@51..55
+    TEXT@51..54 "==="
+    NEWLINE@54..55 "\n"
+  BLANK_LINE@55..56
+    BLANK_LINE@55..56 "\n"
+  BLOCK_QUOTE@56..70
+    BLOCK_QUOTE_MARKER@56..57 ">"
+    WHITESPACE@57..58 " "
+    HEADING@58..70
+      WHITESPACE@58..62 "    "
+      HEADING_CONTENT@62..63
+        TEXT@62..63 "q"
+      NEWLINE@63..64 "\n"
+      LINE_PREFIX@64..65 ">"
+      LINE_PREFIX@65..66 " "
+      SETEXT_HEADING_UNDERLINE@66..69
+        SETEXT_HEADING_UNDERLINE@66..69 "==="
+      NEWLINE@69..70 "\n"

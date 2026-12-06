@@ -3807,10 +3807,15 @@ pub(super) fn plan<'a>(
             } else {
                 4
             };
+            let indented_text = !opened_item && leading_indent(remaining).0 >= 4;
             if let Some(tail) = ContainerPrefix::strip_required_ops(next, &ops)
                 && vitepress::frame_indent(tail, &next[..next.len() - tail.len()]).0
                     < underline_indent_limit
-                && try_parse_setext_heading(&[remaining, tail], 0).is_some()
+                && if indented_text {
+                    super::pandoc_indented_setext_heading(remaining, tail, options)
+                } else {
+                    try_parse_setext_heading(&[remaining, tail], 0).is_some()
+                }
                 && !(opened_item
                     && leading_indent(tail).0 > 0
                     && try_parse_horizontal_rule(tail).is_some()
@@ -3831,7 +3836,7 @@ pub(super) fn plan<'a>(
                         .is_some()
                 }) || try_parse_atx_heading(remaining).is_some()
                     || try_parse_horizontal_rule(remaining).is_some()
-                    || (!opened_item && leading_indent(remaining).0 >= 4))
+                    || indented_text)
             {
                 planner.structural_prefixes(prefixes);
                 let mut text = InlineContent::default();
