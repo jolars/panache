@@ -2,6 +2,7 @@ version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
+    open-pull-requests-limit: 0
     schedule:
       interval: "weekly"
     groups:
@@ -9,6 +10,7 @@ updates:
         patterns:
           - "*"
   - package-ecosystem: "cargo"
+    open-pull-requests-limit: 0
     directories:
       # The root workspace includes all members under `crates/`.
       - "/"
@@ -27,6 +29,7 @@ updates:
           - "*"
   - package-ecosystem: "npm"
     directory: "/editors/code"
+    open-pull-requests-limit: 0
     schedule:
       interval: "weekly"
     groups:
@@ -37,6 +40,7 @@ updates:
       - dependency-name: "@types/vscode"
   - package-ecosystem: "npm"
     directory: "/npm/panache-cli"
+    open-pull-requests-limit: 0
     schedule:
       interval: "weekly"
     groups:
@@ -45,6 +49,7 @@ updates:
           - "*"
   - package-ecosystem: "npm"
     directory: "/workers"
+    open-pull-requests-limit: 0
     schedule:
       interval: "weekly"
     groups:

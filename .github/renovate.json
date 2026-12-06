@@ -1,0 +1,70 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "schedule:weekly"],
+  "enabledManagers": ["cargo", "github-actions", "npm"],
+  "includePaths": [
+    ".github/**",
+    "Cargo.toml",
+    "crates/**/Cargo.toml",
+    "editors/zed/Cargo.toml",
+    "editors/code/package.json",
+    "npm/panache-cli/package.json",
+    "workers/package.json"
+  ],
+  "platformAutomerge": false,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "rebaseWhen": "automerging",
+  "prConcurrentLimit": 3,
+  "semanticCommits": "enabled",
+  "semanticCommitType": "chore",
+  "vulnerabilityAlerts": {
+    "enabled": false
+  },
+  "packageRules": [
+    {
+      "matchManagers": ["github-actions"],
+      "semanticCommitType": "ci"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "groupName": "GitHub Actions dependencies"
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "groupName": "Cargo dependencies"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "groupName": "npm dependencies"
+    },
+    {
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "automerge": true,
+      "assignees": ["jolars"],
+      "assignAutomerge": false
+    },
+    {
+      "matchIsBreaking": true,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["zed_extension_api"],
+      "allowedVersions": "<0.7.0"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchFileNames": ["editors/code/package.json"],
+      "matchPackageNames": ["@types/vscode"],
+      "enabled": false
+    }
+  ]
+}
