@@ -617,13 +617,10 @@ fn parse_list_marker_at_indent(
 
             let after_marker = &trimmed[marker_len..];
             let min_spaces = if delim == b'.' && len == 1 { 2 } else { 1 };
-            let (effective_cols, _) = leading_indent_from(after_marker, _indent_cols + marker_len);
+            let (effective_cols, padding_bytes) =
+                leading_indent_from(after_marker, _indent_cols + marker_len);
 
-            if (after_marker.starts_with(' ')
-                || after_marker.starts_with('\t')
-                || after_marker.is_empty())
-                && (after_marker.is_empty() || effective_cols >= min_spaces)
-            {
+            if padding_bytes == after_marker.len() || effective_cols >= min_spaces {
                 let (spaces_after_cols, spaces_after_bytes) =
                     marker_spaces_after(after_marker, _indent_cols + marker_len);
                 return Some(ListMarkerMatch {
@@ -682,11 +679,11 @@ fn parse_list_marker_at_indent(
 
             let after_marker = &trimmed[marker_len..];
             let min_spaces = if delim == '.' { 2 } else { 1 };
-            let (effective_cols, _) = leading_indent_from(after_marker, _indent_cols + marker_len);
+            let (effective_cols, padding_bytes) =
+                leading_indent_from(after_marker, _indent_cols + marker_len);
 
-            if (after_marker.starts_with(' ') || after_marker.starts_with('\t'))
-                && effective_cols >= min_spaces
-            {
+            // Only nonempty items require padding between the marker and content.
+            if padding_bytes == after_marker.len() || effective_cols >= min_spaces {
                 let (spaces_after_cols, spaces_after_bytes) =
                     marker_spaces_after(after_marker, _indent_cols + marker_len);
                 return Some(ListMarkerMatch {
@@ -855,6 +852,27 @@ mod tests {
             try_parse_list_marker("b) item", &config, OpenListHint::None).is_some(),
             "b) should parse"
         );
+    }
+
+    #[test]
+    fn uppercase_fancy_markers_only_require_padding_before_content() {
+        let config = ParserOptions::default();
+        for line in ["A.", "A. \n", "A.\t\r\n", "A)", "A.  item"] {
+            let marker = try_parse_list_marker(line, &config, OpenListHint::None);
+            assert!(
+                matches!(
+                    marker.map(|matched| matched.marker),
+                    Some(ListMarker::Ordered(OrderedMarker::UpperAlpha { .. }))
+                ),
+                "{line:?}"
+            );
+        }
+        assert!(try_parse_list_marker("A. item", &config, OpenListHint::None).is_none());
+        assert!(matches!(
+            try_parse_list_marker("I. \n", &config, OpenListHint::None)
+                .map(|matched| matched.marker),
+            Some(ListMarker::Ordered(OrderedMarker::UpperRoman { .. }))
+        ));
     }
 
     #[test]

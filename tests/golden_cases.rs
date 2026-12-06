@@ -529,6 +529,7 @@ golden_test_cases!(
     commonmark_fence_after_list_reference,
     html_comment_prose_before_multiline_fence,
     pandoc_bare_bullet_after_ordered_list,
+    empty_fancy_list_item,
     pandoc_outdented_list_after_definition,
     pandoc_footnote_definition_before_rule,
     commonmark_quoted_list_reference_before_dashes,

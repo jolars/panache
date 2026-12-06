@@ -758,7 +758,7 @@ finding specifies a different setting.
   (`quoted-indented-marker`).
 - [x] Preserve empty YAML metadata. Inserting a blank line produced two thematic
   breaks (`empty-metadata`).
-- [ ] Preserve an empty alphabetic ordered list immediately after a bullet list.
+- [x] Preserve an empty alphabetic ordered list immediately after a bullet list.
   The marker `A.` gets folded into the bullet text
   (`empty-fancy-list-item`).
 - [ ] Preserve a Setext heading with indented heading text. Formatting emits a

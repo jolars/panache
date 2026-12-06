@@ -1,0 +1,3 @@
+[ BulletList [ [ Plain [ Str "x" ] ] ]
+, OrderedList ( 1 , UpperAlpha , Period ) [ [] ]
+]
