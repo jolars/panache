@@ -205,6 +205,7 @@ impl Formatter {
         }
 
         self.guard_dash_block_marker(para_start, node, indent);
+        self.guard_inline_html_indent(node, para_start + indent);
         self.guard_definition_marker_start(para_start, indent);
     }
 
@@ -225,9 +226,9 @@ impl Formatter {
         log::trace!("Formatting Plain block, text length: {}", text.len());
 
         let wrap_mode = self.config.wrap.clone().unwrap_or(WrapMode::Reflow);
-        let needs_indent = indent > 0
-            && (self.output.ends_with('\n') || self.output.is_empty())
-            && !self.output.ends_with(":   ");
+        let para_start = self.output.len();
+        let at_line_start = self.output.ends_with('\n') || self.output.is_empty();
+        let needs_indent = indent > 0 && at_line_start;
         match wrap_mode {
             WrapMode::Preserve => {
                 let in_definition = self.output.ends_with(":   ");
@@ -334,6 +335,17 @@ impl Formatter {
                     self.output.push('\n');
                 }
             }
+        }
+        if at_line_start {
+            self.guard_inline_html_indent(node, para_start + indent);
+        }
+    }
+
+    pub(super) fn guard_inline_html_indent(&mut self, node: &SyntaxNode, start: usize) {
+        if self.output.get(start..).is_some_and(|rendered| {
+            paragraphs::needs_inline_html_indent(node, rendered, &self.config)
+        }) {
+            self.output.insert(start, ' ');
         }
     }
 

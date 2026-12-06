@@ -108,13 +108,12 @@ impl Formatter {
                         } else {
                             self.output.push_str(&content_prefix);
                             if index == 0
-                                && self.config.dialect() == panache_parser::Dialect::Pandoc
-                                && line.starts_with("<!--")
-                                && child
-                                    .first_token()
-                                    .is_some_and(|token| token.text().starts_with([' ', '\t']))
+                                && super::paragraphs::needs_inline_html_indent(
+                                    child,
+                                    line,
+                                    &self.config,
+                                )
                             {
-                                // Pandoc treats an indented comment here as inline HTML.
                                 self.output.push(' ');
                             }
                             // Reflow can expose a literal div fence at the

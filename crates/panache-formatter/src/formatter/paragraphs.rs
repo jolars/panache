@@ -4,8 +4,23 @@ use crate::syntax::{
     AstNode, HugoShortcode, InlineExecutable, LinkDestUrl, SyntaxKind, SyntaxNode, SyntaxToken,
 };
 use panache_parser::parser::blocks::headings::try_parse_atx_heading;
+use panache_parser::parser::blocks::html_blocks::pandoc_html_needs_inline_indent;
 use panache_parser::parser::blocks::lists::starts_with_ordered_list_marker;
 use std::borrow::Cow;
+
+pub(super) fn needs_inline_html_indent(
+    node: &SyntaxNode,
+    rendered: &str,
+    config: &FormatContext,
+) -> bool {
+    config.dialect() == Dialect::Pandoc
+        && config.parser_extensions.raw_html
+        && rendered.starts_with('<')
+        && node
+            .first_token()
+            .is_some_and(|token| token.text().starts_with([' ', '\t']))
+        && pandoc_html_needs_inline_indent(rendered)
+}
 
 pub(super) fn escape_prose_block_marker<'a>(
     token: &SyntaxToken,

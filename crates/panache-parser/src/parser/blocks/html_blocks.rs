@@ -3634,6 +3634,14 @@ fn is_math_tex_script_open(content: &str) -> bool {
     })
 }
 
+/// Whether Pandoc accepts this HTML as a block at an unindented block start
+/// and as inline HTML when preceded by prose indentation.
+pub fn pandoc_html_needs_inline_indent(line: &str) -> bool {
+    line.starts_with('<')
+        && try_parse_html_block_start(line, false)
+            .is_some_and(|kind| html_block_cannot_interrupt(&kind, line, true))
+}
+
 pub(crate) fn html_block_cannot_interrupt(
     block_type: &HtmlBlockType,
     content: &str,

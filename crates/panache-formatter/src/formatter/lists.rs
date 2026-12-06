@@ -706,9 +706,10 @@ impl Formatter {
             self.output.push('\n');
         }
 
+        let content_start = para_start + indent;
+        self.guard_inline_html_indent(node, content_start);
         // A paragraph following a block can start with an indented literal
         // pipe. Normalizing the indent would let Pandoc read it as a line block.
-        let content_start = para_start + indent;
         if self.config.parser_extensions.line_blocks
             && self
                 .output

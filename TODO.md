@@ -769,7 +769,7 @@ finding specifies a different setting.
   (`definition-list-leading-comment`).
 - [x] Preserve a paragraph inside a quoted HTML div. Adding the missing quote
   marker turns the paragraph into indented code (`lazy-html-in-quote`).
-- [ ] Preserve indented inline HTML inside its paragraph. Dedenting `<video>`
+- [x] Preserve indented inline HTML inside its paragraph. Dedenting `<video>`
   changes the inline tags to raw blocks (`indented-raw-html`).
 - [ ] Preserve literal spaces inside a `<pre>` block in a tab-indented list.
   Changing the list marker's padding inserts spaces into the raw content
@@ -819,7 +819,7 @@ finding specifies a different setting.
 - [ ] Pandoc can read a tabbed line as part of a line block. Dedenting it
   exposes a pipe-table delimiter and changes the block type
   (`tab-table-min`).
-- [ ] Pandoc can change an indented inline HTML comment into an HTML block
+- [x] Pandoc can change an indented inline HTML comment into an HTML block
   (`comment-to-block2`).
 - [ ] Pandoc can change indented code after a closing HTML div into a list
   (`html-list-boundary2`).
