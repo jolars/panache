@@ -767,7 +767,7 @@ finding specifies a different setting.
 - [x] Keep a compact definition containing a leading HTML comment compact.
   Inserting a blank line changed the definition body from `Plain` to `Para`
   (`definition-list-leading-comment`).
-- [ ] Preserve a paragraph inside a quoted HTML div. Adding the missing quote
+- [x] Preserve a paragraph inside a quoted HTML div. Adding the missing quote
   marker turns the paragraph into indented code (`lazy-html-in-quote`).
 - [ ] Preserve indented inline HTML inside its paragraph. Dedenting `<video>`
   changes the inline tags to raw blocks (`indented-raw-html`).

@@ -525,6 +525,7 @@ golden_test_cases!(
     pandoc_tabbed_ordered_sibling_after_blank,
     pandoc_quoted_tab_code,
     pandoc_indented_code_in_quoted_div,
+    lazy_html_in_quote,
     commonmark_empty_nested_list_at_eof,
     commonmark_fence_after_list_reference,
     html_comment_prose_before_multiline_fence,

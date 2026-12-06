@@ -61,9 +61,15 @@ impl Formatter {
             && node
                 .parent()
                 .is_some_and(|parent| parent.kind() == SyntaxKind::BLOCK_QUOTE);
-        let in_quote = node
+        let quote_depth = node
             .ancestors()
-            .any(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE);
+            .filter(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE)
+            .count();
+        let in_quote = quote_depth > 0;
+        let quoted_div_indent = (in_quote
+            && node.kind() == SyntaxKind::HTML_BLOCK_DIV
+            && self.config.dialect() == panache_parser::Dialect::Pandoc)
+            .then(|| self.html_content_offset(node));
         let keep_lifted_quote_prefixes = in_quote
             && node.kind() == SyntaxKind::HTML_BLOCK
             && node
@@ -73,6 +79,7 @@ impl Formatter {
         let mut text = String::new();
         let mut after_marker = false;
         let mut prefix_start = 0;
+        let mut quote_markers = 0;
         for element in node.descendants_with_tokens() {
             let NodeOrToken::Token(token) = element else {
                 continue;
@@ -105,6 +112,7 @@ impl Formatter {
                     // marker. Keep only indentation inside the quote.
                     text.truncate(prefix_start);
                     after_marker = true;
+                    quote_markers += token.text().bytes().filter(|&b| b == b'>').count();
                 } else if after_marker {
                     after_marker = false;
                 } else {
@@ -112,6 +120,23 @@ impl Formatter {
                 }
                 continue;
             }
+            if let Some(indent) = quoted_div_indent
+                && quote_markers < quote_depth
+                && Self::advance_col(0, &text[prefix_start..]) >= indent + 4
+                && token
+                    .parent_ancestors()
+                    .take_while(|ancestor| ancestor != node)
+                    .last()
+                    .is_some_and(|child| {
+                        matches!(child.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN)
+                    })
+            {
+                // Pandoc gobbles the indentation on an unmarked line in a
+                // quoted div. After restoring the marker it could become code.
+                text.truncate(prefix_start);
+                text.extend(std::iter::repeat_n(' ', indent));
+            }
+            quote_markers = 0;
             after_marker = false;
             let raw = token.text();
             if directly_quoted_commonmark && let Some(columns) = quote_tab_indent(&token) {
