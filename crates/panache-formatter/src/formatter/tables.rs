@@ -132,15 +132,34 @@ fn indent_simple_or_multiline_table(
     indent_table_block(block, block_indent)
 }
 
+fn is_caption_start(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with("Table:")
+        || trimmed.starts_with("table:")
+        || trimmed
+            .strip_prefix(':')
+            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+}
+
 fn indent_table_block(block: &str, indent: usize) -> String {
     if indent == 0 {
         return block.to_string();
     }
     let prefix = " ".repeat(indent);
 
+    // A caption may sit at column 0 next to an indented table, so only the
+    // table's own lines decide whether the block is already indented.
+    let mut in_caption = false;
     let already_indented = block
         .lines()
-        .filter(|line| !line.is_empty())
+        .filter(|line| {
+            if line.trim().is_empty() {
+                in_caption = false;
+                return false;
+            }
+            in_caption = in_caption || is_caption_start(line);
+            !in_caption
+        })
         .all(|line| line.starts_with(&prefix));
     if already_indented {
         return block.to_string();

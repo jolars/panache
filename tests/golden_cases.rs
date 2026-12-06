@@ -807,6 +807,7 @@ golden_test_cases!(
     caption_fence_continuation_before_table,
     table_caption_in_footnote_stops_at_note_marker,
     multiline_table_in_div_stops_at_closer,
+    multiline_table_indented_caption_unindented,
     footnote_continuation_idempotency,
     footnote_continuation_idempotency_reflow,
     footnote_numeric_continuation_idempotency_134,
