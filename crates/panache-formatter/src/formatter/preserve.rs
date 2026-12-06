@@ -281,7 +281,11 @@ fn trim_padding(line: &str, mut previous: Option<SyntaxToken>) -> String {
             if token.kind() == SyntaxKind::NONBREAKING_SPACE {
                 return line[..trimmed.len() + 1].to_owned();
             }
-            if !token.text().bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
+            if !token
+                .text()
+                .bytes()
+                .all(|byte| matches!(byte, b' ' | b'\t'))
+            {
                 break;
             }
             previous = token.prev_token();
