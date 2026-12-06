@@ -1,0 +1,123 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..158
+  HEADING@0..19
+    ATX_HEADING_MARKER@0..1
+      ATX_HEADING_MARKER@0..1 "#"
+    WHITESPACE@1..2 " "
+    HEADING_CONTENT@2..18
+      INLINE_CODE@2..18
+        INLINE_CODE_MARKER@2..3 "`"
+        INLINE_CODE_CONTENT@3..7 "code"
+        INLINE_CODE_MARKER@7..8 "`"
+        ATTRIBUTE@8..18
+          TEXT@8..9 "{"
+          ATTR_ID@9..17 "#code-id"
+          TEXT@17..18 "}"
+    NEWLINE@18..19 "\n"
+  BLANK_LINE@19..20
+    BLANK_LINE@19..20 "\n"
+  HEADING@20..42
+    ATX_HEADING_MARKER@20..21
+      ATX_HEADING_MARKER@20..21 "#"
+    WHITESPACE@21..22 " "
+    HEADING_CONTENT@22..41
+      LINK@22..41
+        LINK_START@22..23
+          LINK_START@22..23 "["
+        LINK_TEXT@23..27
+          TEXT@23..27 "link"
+        LINK_TEXT_END@27..28 "]"
+        LINK_DEST_START@28..29 "("
+        LINK_DEST@29..30
+          LINK_DEST_URL@29..30
+            TEXT@29..30 "u"
+        LINK_DEST_END@30..31 ")"
+        ATTRIBUTE@31..41
+          TEXT@31..32 "{"
+          ATTR_ID@32..40 "#link-id"
+          TEXT@40..41 "}"
+    NEWLINE@41..42 "\n"
+  BLANK_LINE@42..43
+    BLANK_LINE@42..43 "\n"
+  HEADING@43..68
+    ATX_HEADING_MARKER@43..44
+      ATX_HEADING_MARKER@43..44 "#"
+    WHITESPACE@44..45 " "
+    HEADING_CONTENT@45..67
+      IMAGE_LINK@45..67
+        IMAGE_LINK_START@45..47
+          IMAGE_LINK_START@45..47 "!["
+        IMAGE_ALT@47..52
+          TEXT@47..52 "image"
+        IMAGE_ALT_END@52..53 "]"
+        IMAGE_DEST_START@53..54 "("
+        LINK_DEST@54..55
+          LINK_DEST_URL@54..55
+            TEXT@54..55 "u"
+        IMAGE_DEST_END@55..56 ")"
+        ATTRIBUTE@56..67
+          TEXT@56..57 "{"
+          ATTR_ID@57..66 "#image-id"
+          TEXT@66..67 "}"
+    NEWLINE@67..68 "\n"
+  BLANK_LINE@68..69
+    BLANK_LINE@68..69 "\n"
+  HEADING@69..96
+    ATX_HEADING_MARKER@69..70
+      ATX_HEADING_MARKER@69..70 "#"
+    WHITESPACE@70..71 " "
+    HEADING_CONTENT@71..81
+      INLINE_CODE@71..81
+        INLINE_CODE_MARKER@71..72 "`"
+        INLINE_CODE_CONTENT@72..80 "separate"
+        INLINE_CODE_MARKER@80..81 "`"
+    WHITESPACE@81..82 " "
+    ATTRIBUTE@82..95
+      TEXT@82..83 "{"
+      ATTR_ID@83..94 "#heading-id"
+      TEXT@94..95 "}"
+    NEWLINE@95..96 "\n"
+  BLANK_LINE@96..97
+    BLANK_LINE@96..97 "\n"
+  HEADING@97..121
+    ATX_HEADING_MARKER@97..98
+      ATX_HEADING_MARKER@97..98 "#"
+    WHITESPACE@98..99 " "
+    HEADING_CONTENT@99..107
+      TEXT@99..107 "literal)"
+    ATTRIBUTE@107..120
+      TEXT@107..108 "{"
+      ATTR_ID@108..119 "#literal-id"
+      TEXT@119..120 "}"
+    NEWLINE@120..121 "\n"
+  BLANK_LINE@121..122
+    BLANK_LINE@121..122 "\n"
+  HEADING@122..158
+    ATX_HEADING_MARKER@122..123
+      ATX_HEADING_MARKER@122..123 "#"
+    WHITESPACE@123..124 " "
+    HEADING_CONTENT@124..145
+      LINK@124..145
+        LINK_START@124..125
+          LINK_START@124..125 "["
+        LINK_TEXT@125..129
+          TEXT@125..129 "both"
+        LINK_TEXT_END@129..130 "]"
+        LINK_DEST_START@130..131 "("
+        LINK_DEST@131..132
+          LINK_DEST_URL@131..132
+            TEXT@131..132 "u"
+        LINK_DEST_END@132..133 ")"
+        ATTRIBUTE@133..145
+          TEXT@133..134 "{"
+          ATTR_ID@134..144 "#inline-id"
+          TEXT@144..145 "}"
+    WHITESPACE@145..146 " "
+    ATTRIBUTE@146..157
+      TEXT@146..147 "{"
+      ATTR_ID@147..156 "#outer-id"
+      TEXT@156..157 "}"
+    NEWLINE@157..158 "\n"

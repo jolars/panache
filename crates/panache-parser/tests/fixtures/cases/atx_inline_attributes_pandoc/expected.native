@@ -1,0 +1,25 @@
+[ Header
+    1
+    ( "code" , [] , [] )
+    [ Code ( "code-id" , [] , [] ) "code" ]
+, Header
+    1
+    ( "link" , [] , [] )
+    [ Link ( "link-id" , [] , [] ) [ Str "link" ] ( "u" , "" ) ]
+, Header
+    1
+    ( "image" , [] , [] )
+    [ Image
+        ( "image-id" , [] , [] ) [ Str "image" ] ( "u" , "" )
+    ]
+, Header
+    1
+    ( "heading-id" , [] , [] )
+    [ Code ( "" , [] , [] ) "separate" ]
+, Header 1 ( "literal-id" , [] , [] ) [ Str "literal)" ]
+, Header
+    1
+    ( "outer-id" , [] , [] )
+    [ Link ( "inline-id" , [] , [] ) [ Str "both" ] ( "u" , "" )
+    ]
+]

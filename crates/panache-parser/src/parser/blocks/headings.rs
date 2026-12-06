@@ -400,6 +400,9 @@ impl<'a> AtxTail<'a> {
                     rest,
                     config.flavor == Flavor::VitePress,
                 )
+            && !(config.dialect == Dialect::Pandoc
+                && text_before.len() == open_brace
+                && inline_owns_atx_attributes(rest, open_brace, config))
         {
             self.attrs = Some(&rest[open_brace..]);
             self.attr_gap = &rest[text_before.len()..open_brace];
@@ -408,6 +411,43 @@ impl<'a> AtxTail<'a> {
             rest
         }
     }
+}
+
+fn inline_owns_atx_attributes(text: &str, attr_start: usize, config: &ParserOptions) -> bool {
+    let before = &text[..attr_start];
+    if !(config.extensions.inline_code_attributes && before.ends_with('`')
+        || config.extensions.link_attributes && before.ends_with(')'))
+    {
+        return false;
+    }
+
+    // Let inline parsing distinguish an actual code span, link, or image
+    // from literal punctuation before giving its attributes to the heading.
+    let mut probe = InlineAttributeProbe {
+        attr_start,
+        offset: 0,
+        found: false,
+    };
+    inline_emission::emit_inlines(&mut probe, text, config, false);
+    probe.found
+}
+
+struct InlineAttributeProbe {
+    attr_start: usize,
+    offset: usize,
+    found: bool,
+}
+
+impl InlineSink for InlineAttributeProbe {
+    fn token(&mut self, _: rowan::SyntaxKind, text: &str) {
+        self.offset += text.len();
+    }
+
+    fn start_node(&mut self, kind: rowan::SyntaxKind) {
+        self.found |= kind == SyntaxKind::ATTRIBUTE.into() && self.offset == self.attr_start;
+    }
+
+    fn finish_node(&mut self) {}
 }
 
 fn closing_run_len(text: &str) -> usize {

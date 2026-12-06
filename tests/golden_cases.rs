@@ -881,6 +881,7 @@ golden_test_cases!(
     hard_break_backslash_whitespace_preserve,
     setext_headings,
     setext_after_indented_prose,
+    atx_inline_attributes_pandoc,
     setext_after_setext_pandoc,
     setext_heading_in_list_item,
     setext_multiline_commonmark,

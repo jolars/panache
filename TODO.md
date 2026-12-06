@@ -780,7 +780,7 @@ finding specifies a different setting.
 - [ ] Preserve a multiline link title in an ATX heading. Formatting splits it
   into a heading and a paragraph, loses the link, and changes the generated
   ID (`atx-heading-multiline-title`).
-- [ ] Keep the ID attached to the inline construct inside an ATX heading.
+- [x] Keep the ID attached to the inline construct inside an ATX heading.
   Inserting a space before its attributes moves the ID to the heading for
   inline code, links, and images (`inline-attribute-heading`,
   `inline-link-attribute-heading`, `inline-image-attribute-heading`).
