@@ -1200,6 +1200,18 @@ pub(super) fn plan<'a>(
             pos += 1;
             continue;
         }
+        if !commonmark
+            && matches!(planner.frames.get(matched), Some(Frame::Quote(_)))
+            && remaining.trim_start_matches([' ', '\t']).starts_with('>')
+            && vitepress::frame_indent(remaining, &line[..line.len() - remaining.len()]).0 >= 4
+        {
+            // Pandoc ends the quote at a marker indented to the code
+            // column. Dispatch the line in the last matched container.
+            planner.close_to(matched);
+            if matched == 0 {
+                break;
+            }
+        }
         let standalone_display = planner
             .math
             .ends_standalone_gfm_display(options, || planner.paragraph.text());

@@ -554,6 +554,7 @@ golden_test_cases!(
     commonmark_reference_definitions_in_quoted_list,
     pandoc_footnote_lazy_setext,
     quoted_indented_code_at_eof,
+    pandoc_quoted_indented_marker,
     definition_div_on_marker_line,
     list_rule_after_html,
     quoted_definition_with_blockquote,

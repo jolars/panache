@@ -1,0 +1,9 @@
+[ BlockQuote [ Para [ Str "x" ] ]
+, CodeBlock ( "" , [] , [] ) "> y\n continued"
+, BlockQuote
+    [ BlockQuote [ Para [ Str "outer" ] ]
+    , CodeBlock ( "" , [] , [] ) "> inner"
+    ]
+, BlockQuote
+    [ Para [ Str "prose" , SoftBreak , Str "continuation" ] ]
+]

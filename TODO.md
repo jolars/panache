@@ -753,7 +753,7 @@ finding specifies a different setting.
 - [x] Preserve a Setext heading whose text starts with an ordered list marker.
   ATX conversion places the heading inside an ordered list
   (`hashtag-after-order-setext`).
-- [ ] Preserve the indented code block next to a blockquote. A line containing
+- [x] Preserve the indented code block next to a blockquote. A line containing
   an indented `>` is folded into the quote's paragraph
   (`quoted-indented-marker`).
 - [x] Preserve empty YAML metadata. Inserting a blank line produced two thematic

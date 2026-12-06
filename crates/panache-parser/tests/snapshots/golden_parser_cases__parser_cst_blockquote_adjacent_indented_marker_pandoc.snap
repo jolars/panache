@@ -1,0 +1,48 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..78
+  BLOCK_QUOTE@0..4
+    BLOCK_QUOTE_MARKER@0..1 ">"
+    WHITESPACE@1..2 " "
+    PARAGRAPH@2..4
+      TEXT@2..3 "x"
+      NEWLINE@3..4 "\n"
+  CODE_BLOCK@4..27
+    CODE_CONTENT@4..27
+      WHITESPACE@4..8 "    "
+      TEXT@8..11 "> y"
+      NEWLINE@11..12 "\n"
+      WHITESPACE@12..17 "     "
+      TEXT@17..26 "continued"
+      NEWLINE@26..27 "\n"
+  BLANK_LINE@27..28
+    BLANK_LINE@27..28 "\n"
+  BLOCK_QUOTE@28..52
+    BLOCK_QUOTE_MARKER@28..29 ">"
+    WHITESPACE@29..30 " "
+    BLOCK_QUOTE@30..38
+      BLOCK_QUOTE_MARKER@30..31 ">"
+      WHITESPACE@31..32 " "
+      PARAGRAPH@32..38
+        TEXT@32..37 "outer"
+        NEWLINE@37..38 "\n"
+    BLOCK_QUOTE_MARKER@38..39 ">"
+    WHITESPACE@39..40 " "
+    CODE_BLOCK@40..52
+      CODE_CONTENT@40..52
+        WHITESPACE@40..44 "    "
+        TEXT@44..51 "> inner"
+        NEWLINE@51..52 "\n"
+  BLANK_LINE@52..53
+    BLANK_LINE@52..53 "\n"
+  BLOCK_QUOTE@53..78
+    BLOCK_QUOTE_MARKER@53..54 ">"
+    WHITESPACE@54..55 " "
+    PARAGRAPH@55..78
+      TEXT@55..60 "prose"
+      NEWLINE@60..61 "\n"
+      LINE_PREFIX@61..65 "    "
+      TEXT@65..77 "continuation"
+      NEWLINE@77..78 "\n"

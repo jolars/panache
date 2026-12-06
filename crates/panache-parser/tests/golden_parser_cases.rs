@@ -820,6 +820,7 @@ golden_test_cases!(
     blockquote_no_interrupt_def_plain_continuation_pandoc,
     blockquote_fenced_html_blocks_commonmark,
     blockquote_indented_code_continuation,
+    blockquote_adjacent_indented_marker_pandoc,
     blockquote_indented_code_tabs_commonmark,
     blockquote_lazy_continuation_reduced_markers,
     blockquote_lazy_fence_body_commonmark,
