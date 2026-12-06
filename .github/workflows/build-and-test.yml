@@ -227,3 +227,16 @@ jobs:
     secrets: inherit
     permissions:
       contents: read
+
+  required-ci:
+    name: "Required CI (Build and Test)"
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: ["msrv", "test", "docs", "extension", "zed", "cargo-deny", "build-release-assets", "publish-code-extensions", "publish-aur"]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require CI to succeed
+        env:
+          JOB_RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          jq -e 'any(.[]; . == "success") and all(.[]; . == "success" or . == "skipped")' <<< "$JOB_RESULTS"

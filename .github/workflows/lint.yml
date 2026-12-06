@@ -74,3 +74,16 @@ jobs:
 
       - name: Panache lint check (docs)
         run: cargo run -- lint docs/
+
+  required-ci:
+    name: "Required CI (Lint)"
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: ["clippy", "panache"]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require CI to succeed
+        env:
+          JOB_RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          jq -e 'any(.[]; . == "success") and all(.[]; . == "success" or . == "skipped")' <<< "$JOB_RESULTS"
