@@ -771,7 +771,7 @@ finding specifies a different setting.
   marker turns the paragraph into indented code (`lazy-html-in-quote`).
 - [x] Preserve indented inline HTML inside its paragraph. Dedenting `<video>`
   changes the inline tags to raw blocks (`indented-raw-html`).
-- [ ] Preserve literal spaces inside a `<pre>` block in a tab-indented list.
+- [x] Preserve literal spaces inside a `<pre>` block in a tab-indented list.
   Changing the list marker's padding inserts spaces into the raw content
   (`indented-pre-tab`).
 - [ ] Preserve a multiline code span in an ATX heading. Formatting splits it

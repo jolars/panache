@@ -2015,6 +2015,11 @@ impl Formatter {
                             let reindent =
                                 (if quoted_raw { 0 } else { html_offset }, content_indent);
                             self.format_html_block_reindented(&child, Some(reindent));
+                        } else if child.kind() == SyntaxKind::HTML_BLOCK_RAW
+                            && !self.config.parser_extensions.four_space_rule
+                            && checkbox.is_none()
+                        {
+                            self.format_pandoc_raw_html_after_list_marker(&child, content_indent);
                         } else {
                             let block_text = child.text().to_string();
                             let trimmed = block_text.trim_end_matches('\n');

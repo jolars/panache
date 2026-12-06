@@ -25,6 +25,39 @@ impl Formatter {
         previous.is_some_and(|token| !token.text().ends_with('\n'))
     }
 
+    pub(super) fn format_pandoc_raw_html_after_list_marker(
+        &mut self,
+        node: &SyntaxNode,
+        indent: usize,
+    ) {
+        let text = node.text().to_string();
+        let text = text.trim_end_matches('\n');
+        let from = node
+            .first_token()
+            .as_ref()
+            .map_or(indent, crate::syntax::source_column);
+        if from == indent {
+            self.output.push_str(text);
+        } else {
+            let mut lines = text.split('\n');
+            self.output.push_str(lines.next().unwrap_or_default());
+            for line in lines {
+                self.output.push('\n');
+                let content = line.trim_start_matches([' ', '\t']);
+                let columns = Self::advance_col(0, &line[..line.len() - content.len()]);
+                // Pandoc strips the list indent only when the line reaches
+                // that column. A shorter nonblank indent is all raw content.
+                if columns >= from || !content.trim_matches('\r').is_empty() {
+                    let payload_indent = columns.checked_sub(from).unwrap_or(columns);
+                    self.output
+                        .extend(std::iter::repeat_n(' ', indent + payload_indent));
+                }
+                self.output.push_str(content);
+            }
+        }
+        self.output.push('\n');
+    }
+
     /// Format an HTML block, optionally moving its container indentation.
     ///
     /// An HTML block that continues a list item or definition keeps its source
