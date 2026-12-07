@@ -962,3 +962,6 @@
 
 # Raw HTML, native divs, and fenced divs can start on a comment's closing line.
 617
+
+# A native div can be followed by indented code without a blank line.
+619

@@ -889,6 +889,7 @@ golden_test_cases!(
     atx_inline_attributes_pandoc,
     atx_heading_multiline_code,
     atx_heading_multiline_title,
+    indented_code_after_html_div,
     setext_after_setext_pandoc,
     setext_heading_in_list_item,
     setext_multiline_commonmark,

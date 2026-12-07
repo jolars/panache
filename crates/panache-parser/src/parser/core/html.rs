@@ -78,6 +78,15 @@ pub(super) struct PreparedHtml<'a> {
 }
 
 impl PreparedHtml<'_> {
+    // Pandoc allows indented code after a native div without a blank line.
+    pub(super) fn ends_with_native_div(&self) -> bool {
+        self.fragment.children().next_back().is_some_and(|child| {
+            child
+                .into_node()
+                .is_some_and(|node| node.kind() == K::HTML_BLOCK_DIV.into())
+        })
+    }
+
     pub(super) fn collect_labels(&self, labels: &mut HashSet<String>) {
         labels.extend(super::super::inlines::refdef_map::definition_labels(
             SyntaxNode::new_root(self.fragment.clone()),

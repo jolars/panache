@@ -755,7 +755,7 @@ finding specifies a different setting.
   (`tab-table-min`).
 - [x] Pandoc can change an indented inline HTML comment into an HTML block
   (`comment-to-block2`).
-- [ ] Pandoc can change indented code after a closing HTML div into a list
+- [x] Preserve indented code after a closing Pandoc HTML div
   (`html-list-boundary2`).
 - [x] Preserve indentation and quote markers in Pandoc display math containing a
   lone dollar. Successive passes duplicated the container prefixes

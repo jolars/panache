@@ -817,7 +817,7 @@ fn plan<'a>(
         } else if (indent < 4
             || (!commonmark
                 && line[..indent_bytes].contains('\t')
-                && matches!(blocks.last(), Some(Block::PandocHtml(_)))))
+                && matches!(blocks.last(), Some(Block::PandocHtml(block)) if !block.ends_with_native_div())))
             && matches!(marker, Some(b'*' | b'-' | b'_'))
             && (commonmark || fresh)
             && try_parse_horizontal_rule(line).is_some()
@@ -842,7 +842,8 @@ fn plan<'a>(
         } else if indent >= 4
             && fresh
             && (commonmark
-                || !matches!(blocks.last(), Some(Block::PandocHtml(_) | Block::RawTex(_))))
+                || (!matches!(blocks.last(), Some(Block::RawTex(_)))
+                    && !matches!(blocks.last(), Some(Block::PandocHtml(block)) if !block.ends_with_native_div())))
             && !after_reference
             && !is_blank_line(line)
         {

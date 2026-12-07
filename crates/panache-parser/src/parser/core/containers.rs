@@ -4821,6 +4821,7 @@ pub(super) fn plan<'a>(
             && planner.paragraph.is_empty()
             && !vitepress_flavor
             && (!after_html
+                || matches!(planner.events.last(), Some(Event::PandocHtml(block)) if block.ends_with_native_div())
                 || (matches!(planner.frames.last(), Some(Frame::Footnote))
                     && pos > 0
                     && lines[pos - 1].trim_end().ends_with("-->")))

@@ -1,0 +1,14 @@
+[ Div ( "" , [] , [] ) [ Para [ Str "a" ] ]
+, CodeBlock ( "" , [] , [] ) "+ a"
+, BlockQuote
+    [ Div ( "" , [] , [] ) [ Para [ Str "a" ] ]
+    , CodeBlock ( "" , [] , [] ) "+ a"
+    ]
+, BulletList
+    [ [ Div ( "" , [] , [] ) [ Para [ Str "a" ] ]
+      , CodeBlock ( "" , [] , [] ) "+ a"
+      ]
+    ]
+, Div ( "" , [] , [] ) [ Plain [ Str "a" ] ]
+, CodeBlock ( "" , [] , [] ) "***"
+]
