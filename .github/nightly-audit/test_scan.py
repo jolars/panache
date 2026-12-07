@@ -1,8 +1,27 @@
+import tomllib
 import unittest
 import xml.etree.ElementTree as ET
 
-from scan import classify_failures
+from scan import PRESETS, classify_failures
 from semantics import commonmark_tree, pandoc_tree
+
+
+class PresetTests(unittest.TestCase):
+    def test_presets_are_complete_config_documents(self):
+        self.assertEqual(PRESETS['default'], '')
+        expected_options = {
+            'reflow': {'wrap': 'reflow', 'line-width': 25, 'math': 'reflow'},
+            'wide': {'wrap': 'reflow', 'line-width': 110},
+            'math': {'math': 'reflow', 'math-delimiter-style': 'dollars', 'line-width': 20},
+        }
+        for name, config in PRESETS.items():
+            if name == 'default':
+                continue
+            with self.subTest(preset=name):
+                parsed = tomllib.loads(config)
+                self.assertEqual(set(parsed), {'format'})
+                if name in expected_options:
+                    self.assertEqual(parsed['format'], expected_options[name])
 
 
 class ClassificationTests(unittest.TestCase):

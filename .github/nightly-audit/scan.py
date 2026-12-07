@@ -19,14 +19,14 @@ YAML_SUITE = HERE.parents[1] / 'crates/panache-parser/tests/fixtures/yaml-test-s
 
 PRESETS = {
     'default': '',
-    'preserve': 'wrap = "preserve"\n',
-    'sentence': 'wrap = "sentence"\nline-width = 25\n',
-    'semantic': 'wrap = "semantic"\nline-width = 25\n',
-    'reflow': 'wrap = "reflow"\nline-width = 25\nmath = "reflow"\n',
-    'wide': 'wrap = "reflow"\nline-width = 110\n',
-    'smart': 'wrap = "reflow"\nline-width = 25\nsmart-punctuation = "unicode"\n',
-    'math': 'math = "reflow"\nmath-delimiter-style = "dollars"\nline-width = 20\n',
-    'mathpreserve': 'math = "preserve"\nmath-delimiter-style = "dollars"\nline-width = 20\n',
+    'preserve': '[format]\nwrap = "preserve"\n',
+    'sentence': '[format]\nwrap = "sentence"\nline-width = 25\n',
+    'semantic': '[format]\nwrap = "semantic"\nline-width = 25\n',
+    'reflow': '[format]\nwrap = "reflow"\nline-width = 25\nmath = "reflow"\n',
+    'wide': '[format]\nwrap = "reflow"\nline-width = 110\n',
+    'smart': '[format]\nwrap = "reflow"\nline-width = 25\nsmart-punctuation = "unicode"\n',
+    'math': '[format]\nmath = "reflow"\nmath-delimiter-style = "dollars"\nline-width = 20\n',
+    'mathpreserve': '[format]\nmath = "preserve"\nmath-delimiter-style = "dollars"\nline-width = 20\n',
 }
 PROFILES = {
     'pandoc': tuple(PRESETS),
@@ -154,8 +154,7 @@ def main():
     results = args.results_dir.resolve()
     config_dir = results / 'configs'
     config_dir.mkdir(parents=True)
-    for name, options in PRESETS.items():
-        config = f'[format]\n{options}' if options else ''
+    for name, config in PRESETS.items():
         (config_dir / f'{name}.toml').write_text(config, encoding='utf-8')
 
     baseline = load_rows(HERE / 'idempotency-baseline.jsonl')
