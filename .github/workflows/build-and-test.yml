@@ -18,14 +18,14 @@ permissions:
 
 jobs:
   msrv:
-    name: Rust 1.89 MSRV
+    name: Rust MSRV
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust 1.89
-        run: rustup toolchain install 1.89.0 --profile minimal
+      - name: Install MSRV toolchains
+        run: rustup toolchain install 1.89.0 1.95.0 --profile minimal
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
@@ -34,7 +34,28 @@ jobs:
           prefix-key: "v1-rust-msrv"
 
       - name: Check workspace
-        run: cargo +1.89.0 check --workspace --all-targets --all-features
+        run: cargo +1.95.0 check --locked --workspace --all-targets --all-features
+
+      - name: Check parser and formatter as dependencies on Rust 1.89
+        shell: bash
+        run: |
+          consumer=$(mktemp -d)
+          trap 'rm -rf "$consumer"' EXIT
+          mkdir "$consumer/src"
+          touch "$consumer/src/lib.rs"
+          cat > "$consumer/Cargo.toml" <<EOF
+          [package]
+          name = "panache-msrv-check"
+          version = "0.0.0"
+          edition = "2024"
+          rust-version = "1.89"
+
+          [dependencies]
+          panache-parser = { path = "$GITHUB_WORKSPACE/crates/panache-parser", features = ["schema"] }
+          panache-formatter = { path = "$GITHUB_WORKSPACE/crates/panache-formatter", features = ["schema"] }
+          EOF
+          cd "$consumer"
+          cargo +1.89.0 check
 
   test:
     if: github.event_name != 'schedule'

@@ -56,12 +56,6 @@
       "allowedVersions": "<0.7.0"
     },
     {
-      "description": "Keep Salsa compatible with Rust 1.89",
-      "matchManagers": ["cargo"],
-      "matchPackageNames": ["salsa"],
-      "allowedVersions": "<0.28.6"
-    },
-    {
       "matchManagers": ["npm"],
       "matchFileNames": ["editors/code/package.json"],
       "matchPackageNames": ["@types/vscode"],

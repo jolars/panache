@@ -1,6 +1,6 @@
 [workspace.package]
 edition = "2024"
-# The default toolchain tracks stable; CI checks this minimum separately.
+# Minimum Rust version for the parser, formatter, and WebAssembly crates.
 rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/jolars/panache"
@@ -11,7 +11,7 @@ authors = ["Johan Larsson <johan@jolars.co>"]
 name = "panache"
 version = "3.20.0"
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.95"
 # `distill_quarto_schema` is a dev-only vendoring bin (src/bin/); keep bare
 # `cargo run` resolving to the CLI for tooling like the pre-commit format hook.
 default-run = "panache"
@@ -84,8 +84,7 @@ num_cpus = { version = "1.17.0", optional = true }
 percent-encoding = { version = "2.3.2", optional = true }
 regex = "1.12.2"
 rowan = "0.17.0"
-# Salsa 0.28.6 raised its minimum Rust version to 1.95.
-salsa = "=0.28.5"
+salsa = "0.28.7"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.150", features = ["raw_value"] }
 schemars = "1.2.1"

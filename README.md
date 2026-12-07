@@ -18,7 +18,7 @@ external formatters and linters on code blocks.
 
 Panache is available from several sources:
 
-- **crates.io**: `cargo install --locked panache`
+- **crates.io**: `cargo install --locked panache` (requires Rust 1.95 or newer)
 - **Homebrew**: `brew install panache`
 - **npm**: `npm install -g @panache-cli/panache` (or `npx @panache-cli/panache`)
 - **PyPI**: `uv tool install panache-cli`/`pipx install panache-cli`
