@@ -4,38 +4,38 @@
     "mode": "format",
     "track": "quarto",
     "panache_flavor": "quarto",
-    "generated_at": "2026-09-10T17:10:48Z",
-    "host": {"os": "linux", "arch": "x86_64", "cpu": "Intel(R) Core(TM) Ultra 7 155U", "cores": 14},
+    "generated_at": "2026-12-07T20:05:24Z",
+    "host": {"os": "linux", "arch": "x86_64", "cpu": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics", "cores": 16},
     "min_runs": 3,
     "tools": {
-      "panache": {"version": "3.9.0"},
+      "panache": {"version": "3.20.0"},
       "prettier": {"version": "3.9.6"},
-      "rumdl": {"version": "0.2.52"},
+      "rumdl": {"version": "0.2.64"},
       "mdformat": {"version": "1.0.0"},
       "yamark": {"version": "0.3.0"},
-      "mado": {"version": "0.3.1"},
+      "mado": {"version": "0.3.2"},
       "markdownlint": {"version": "0.49.1"},
       "markdownlint-cli2": {"version": "0.23.2"}
     }
   },
   "repos": [
-    {"id":"quarto-dev__quarto-web","name":"quarto-dev/quarto-web","file_count":578,"total_bytes":2387921,"extension":"qmd"},
-    {"id":"mlr-org__mlr3book","name":"mlr-org/mlr3book","file_count":31,"total_bytes":975557,"extension":"qmd"},
+    {"id":"quarto-dev__quarto-web","name":"quarto-dev/quarto-web","file_count":584,"total_bytes":2421183,"extension":"qmd"},
+    {"id":"mlr-org__mlr3book","name":"mlr-org/mlr3book","file_count":31,"total_bytes":976541,"extension":"qmd"},
     {"id":"RohanAlexander__tswd","name":"RohanAlexander/tswd","file_count":34,"total_bytes":1475505,"extension":"qmd"},
-    {"id":"jolars__panache","name":"jolars/panache","file_count":209,"total_bytes":396968,"extension":"qmd"}
+    {"id":"jolars__panache","name":"jolars/panache","file_count":289,"total_bytes":425994,"extension":"qmd"}
   ],
   "results": [
-    {"repo":"quarto-dev__quarto-web","tool":"panache","mean_ms":105.2167,"stddev_ms":35.0541,"min_ms":78.9099,"max_ms":145.0113,"runs":3,"failed":false},
-    {"repo":"quarto-dev__quarto-web","tool":"rumdl","mean_ms":244.4750,"stddev_ms":13.2082,"min_ms":230.2952,"max_ms":256.4287,"runs":3,"failed":false},
-    {"repo":"quarto-dev__quarto-web","tool":"yamark","mean_ms":71.3734,"stddev_ms":48.9929,"min_ms":39.6703,"max_ms":143.6975,"runs":4,"failed":false},
-    {"repo":"mlr-org__mlr3book","tool":"panache","mean_ms":55.9121,"stddev_ms":16.1090,"min_ms":40.1592,"max_ms":125.1797,"runs":30,"failed":false},
-    {"repo":"mlr-org__mlr3book","tool":"rumdl","mean_ms":146.0486,"stddev_ms":17.5382,"min_ms":124.3602,"max_ms":178.6498,"runs":17,"failed":false},
-    {"repo":"mlr-org__mlr3book","tool":"yamark","mean_ms":16.5156,"stddev_ms":4.9116,"min_ms":10.1677,"max_ms":30.9946,"runs":49,"failed":false},
-    {"repo":"RohanAlexander__tswd","tool":"panache","mean_ms":64.4004,"stddev_ms":7.3736,"min_ms":51.5869,"max_ms":81.6671,"runs":28,"failed":false},
-    {"repo":"RohanAlexander__tswd","tool":"rumdl","mean_ms":197.0097,"stddev_ms":27.2601,"min_ms":168.6875,"max_ms":251.6810,"runs":10,"failed":false},
-    {"repo":"RohanAlexander__tswd","tool":"yamark","mean_ms":19.7259,"stddev_ms":4.2912,"min_ms":14.5733,"max_ms":36.3737,"runs":47,"failed":false},
-    {"repo":"jolars__panache","tool":"panache","mean_ms":38.4056,"stddev_ms":30.3406,"min_ms":23.0774,"max_ms":129.1100,"runs":11,"failed":false},
-    {"repo":"jolars__panache","tool":"rumdl","mean_ms":87.9713,"stddev_ms":7.1843,"min_ms":81.0266,"max_ms":105.0880,"runs":9,"failed":false},
-    {"repo":"jolars__panache","tool":"yamark","mean_ms":10.6414,"stddev_ms":0.9095,"min_ms":9.3268,"max_ms":12.1385,"runs":12,"failed":false}
+    {"repo":"quarto-dev__quarto-web","tool":"panache","mean_ms":49.9288,"stddev_ms":0.9989,"min_ms":49.1679,"max_ms":51.0599,"runs":3,"failed":false},
+    {"repo":"quarto-dev__quarto-web","tool":"rumdl","mean_ms":162.6902,"stddev_ms":2.4890,"min_ms":160.5251,"max_ms":165.4097,"runs":3,"failed":false},
+    {"repo":"quarto-dev__quarto-web","tool":"yamark","mean_ms":30.1880,"stddev_ms":1.0290,"min_ms":29.4611,"max_ms":31.3654,"runs":3,"failed":false},
+    {"repo":"mlr-org__mlr3book","tool":"panache","mean_ms":33.0732,"stddev_ms":1.6205,"min_ms":29.5306,"max_ms":35.9184,"runs":29,"failed":false},
+    {"repo":"mlr-org__mlr3book","tool":"rumdl","mean_ms":69.2170,"stddev_ms":2.0604,"min_ms":64.5573,"max_ms":72.6723,"runs":20,"failed":false},
+    {"repo":"mlr-org__mlr3book","tool":"yamark","mean_ms":10.3601,"stddev_ms":0.6387,"min_ms":8.8105,"max_ms":12.5252,"runs":35,"failed":false},
+    {"repo":"RohanAlexander__tswd","tool":"panache","mean_ms":40.0345,"stddev_ms":1.9788,"min_ms":35.3863,"max_ms":44.2502,"runs":25,"failed":false},
+    {"repo":"RohanAlexander__tswd","tool":"rumdl","mean_ms":124.4916,"stddev_ms":9.2815,"min_ms":113.9675,"max_ms":145.9096,"runs":13,"failed":false},
+    {"repo":"RohanAlexander__tswd","tool":"yamark","mean_ms":12.7033,"stddev_ms":0.6519,"min_ms":11.4841,"max_ms":14.8778,"runs":33,"failed":false},
+    {"repo":"jolars__panache","tool":"panache","mean_ms":21.3340,"stddev_ms":0.4275,"min_ms":20.7307,"max_ms":21.7339,"runs":4,"failed":false},
+    {"repo":"jolars__panache","tool":"rumdl","mean_ms":60.4859,"stddev_ms":2.5570,"min_ms":57.1003,"max_ms":63.0909,"runs":4,"failed":false},
+    {"repo":"jolars__panache","tool":"yamark","mean_ms":10.5060,"stddev_ms":0.6967,"min_ms":9.7937,"max_ms":11.2227,"runs":4,"failed":false}
   ]
 }

@@ -34,6 +34,11 @@ echo "📄 Downloading pandoc_testsuite.md..."
 curl -sL --fail -o pandoc_testsuite.md \
   "https://raw.githubusercontent.com/jgm/pandoc/${PANDOC_REV}/test/testsuite.txt"
 
+# Medium: Quarto getting started tutorial
+echo "📄 Downloading medium_quarto.qmd..."
+curl -sL --fail -o medium_quarto.qmd \
+  "https://raw.githubusercontent.com/quarto-dev/quarto-web/${QUARTO_WEB_REV}/docs/get-started/hello/rstudio.qmd"
+
 # Large: Markdown basics (comprehensive)
 echo "📄 Downloading large_authoring.qmd..."
 curl -sL --fail -o large_authoring.qmd \

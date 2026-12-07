@@ -109,8 +109,9 @@ benchmark_document() {
     DOCUMENTS_JSON+=("$(printf '{"id":"%s","name":"%s","file":"%s","size_bytes":%d,"lines":%d}' \
         "$id" "$(json_escape "$name")" "$file" "$size" "$lines")")
 
+    # Panache exits with status 1 when it reports lint findings.
     declare -A TOOL_CMD=(
-        [panache]="$PANACHE lint --isolated --no-cache --quiet '$DOCS_DIR/$file' >/dev/null 2>&1"
+        [panache]="$PANACHE lint --isolated --no-cache --quiet '$DOCS_DIR/$file' >/dev/null 2>&1 || [ \$? -eq 1 ]"
     )
     local tools=(panache)
     if [[ "$HAVE_RUMDL" == yes ]]; then

@@ -254,7 +254,8 @@ for repo in "${REPOS[@]}"; do
             TOOLS+=(yamark)
         fi
     else
-        TOOL_CMD[panache]="$PANACHE lint $panache_iso_flag --no-cache --quiet '$corpus_dir' >/dev/null 2>&1"
+        # Panache exits with status 1 when it reports lint findings.
+        TOOL_CMD[panache]="$PANACHE lint $panache_iso_flag --no-cache --quiet '$corpus_dir' >/dev/null 2>&1 || [ \$? -eq 1 ]"
         TOOLS=(panache)
         if [[ "$HAVE_RUMDL" == yes ]]; then
             TOOL_CMD[rumdl]="rumdl check --isolated --no-cache --silent --fail-on never '$corpus_dir' >/dev/null 2>&1"

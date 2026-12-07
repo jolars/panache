@@ -4,33 +4,33 @@
     "mode": "lint",
     "track": "quarto",
     "panache_flavor": "quarto",
-    "generated_at": "2026-04-27T17:33:28Z",
-    "host": {"os": "linux", "arch": "x86_64", "cpu": "AMD Ryzen 9 7900 12-Core Processor", "cores": 24},
+    "generated_at": "2026-12-07T20:11:42Z",
+    "host": {"os": "linux", "arch": "x86_64", "cpu": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics", "cores": 16},
     "min_runs": 3,
     "tools": {
-      "panache": {"version": "2.39.0"},
-      "prettier": {"version": "3.6.2"},
-      "rumdl": {"version": "0.1.67"},
+      "panache": {"version": "3.20.0"},
+      "prettier": {"version": "3.9.6"},
+      "rumdl": {"version": "0.2.64"},
       "mdformat": {"version": "1.0.0"},
-      "mado": {"version": "0.3.0"},
-      "markdownlint": {"version": "0.48.0"},
-      "markdownlint-cli2": {"version": "0.21.0"}
+      "mado": {"version": "0.3.2"},
+      "markdownlint": {"version": "0.49.1"},
+      "markdownlint-cli2": {"version": "0.23.2"}
     }
   },
   "repos": [
-    {"id":"quarto-dev__quarto-web","name":"quarto-dev/quarto-web","file_count":568,"total_bytes":2349853,"extension":"qmd"},
-    {"id":"mlr-org__mlr3book","name":"mlr-org/mlr3book","file_count":31,"total_bytes":974193,"extension":"qmd"},
+    {"id":"quarto-dev__quarto-web","name":"quarto-dev/quarto-web","file_count":584,"total_bytes":2421183,"extension":"qmd"},
+    {"id":"mlr-org__mlr3book","name":"mlr-org/mlr3book","file_count":31,"total_bytes":976541,"extension":"qmd"},
     {"id":"RohanAlexander__tswd","name":"RohanAlexander/tswd","file_count":34,"total_bytes":1475505,"extension":"qmd"},
-    {"id":"jolars__panache","name":"jolars/panache","file_count":108,"total_bytes":173620,"extension":"qmd"}
+    {"id":"jolars__panache","name":"jolars/panache","file_count":289,"total_bytes":425994,"extension":"qmd"}
   ],
   "results": [
-    {"repo":"quarto-dev__quarto-web","tool":"panache","mean_ms":53.5318,"stddev_ms":2.6720,"min_ms":51.0494,"max_ms":57.1073,"runs":4,"failed":false},
-    {"repo":"quarto-dev__quarto-web","tool":"rumdl","mean_ms":61.0985,"stddev_ms":1.9875,"min_ms":58.8646,"max_ms":63.4922,"runs":5,"failed":false},
-    {"repo":"mlr-org__mlr3book","tool":"panache","mean_ms":22.3289,"stddev_ms":2.2184,"min_ms":19.0795,"max_ms":28.5867,"runs":50,"failed":false},
-    {"repo":"mlr-org__mlr3book","tool":"rumdl","mean_ms":20.1228,"stddev_ms":0.6752,"min_ms":18.8293,"max_ms":21.6619,"runs":52,"failed":false},
-    {"repo":"RohanAlexander__tswd","tool":"panache","mean_ms":29.2162,"stddev_ms":2.2195,"min_ms":26.3800,"max_ms":34.4103,"runs":43,"failed":false},
-    {"repo":"RohanAlexander__tswd","tool":"rumdl","mean_ms":27.9606,"stddev_ms":2.2574,"min_ms":24.9155,"max_ms":33.3442,"runs":44,"failed":false},
-    {"repo":"jolars__panache","tool":"panache","mean_ms":16.3684,"stddev_ms":0.6067,"min_ms":15.4028,"max_ms":17.7188,"runs":24,"failed":false},
-    {"repo":"jolars__panache","tool":"rumdl","mean_ms":17.8094,"stddev_ms":0.5544,"min_ms":16.3851,"max_ms":18.9248,"runs":23,"failed":false}
+    {"repo":"quarto-dev__quarto-web","tool":"panache","mean_ms":280.1418,"stddev_ms":0.6868,"min_ms":279.5646,"max_ms":280.9013,"runs":3,"failed":false},
+    {"repo":"quarto-dev__quarto-web","tool":"rumdl","mean_ms":63.5046,"stddev_ms":1.5232,"min_ms":62.2756,"max_ms":65.2088,"runs":3,"failed":false},
+    {"repo":"mlr-org__mlr3book","tool":"panache","mean_ms":48.6193,"stddev_ms":1.4062,"min_ms":46.0214,"max_ms":51.6893,"runs":24,"failed":false},
+    {"repo":"mlr-org__mlr3book","tool":"rumdl","mean_ms":23.9165,"stddev_ms":1.1620,"min_ms":21.7782,"max_ms":27.8591,"runs":30,"failed":false},
+    {"repo":"RohanAlexander__tswd","tool":"panache","mean_ms":76.4340,"stddev_ms":1.1463,"min_ms":74.4552,"max_ms":78.5154,"runs":19,"failed":false},
+    {"repo":"RohanAlexander__tswd","tool":"rumdl","mean_ms":32.2192,"stddev_ms":2.0457,"min_ms":28.0336,"max_ms":35.2019,"runs":27,"failed":false},
+    {"repo":"jolars__panache","tool":"panache","mean_ms":89.7407,"stddev_ms":1.1403,"min_ms":88.3465,"max_ms":90.9620,"runs":4,"failed":false},
+    {"repo":"jolars__panache","tool":"rumdl","mean_ms":33.4813,"stddev_ms":1.0573,"min_ms":32.3149,"max_ms":34.6848,"runs":4,"failed":false}
   ]
 }

@@ -163,8 +163,9 @@ run_scenario() {
     log "$label"
     log "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
+    # Panache exits with status 1 when it reports lint findings.
     declare -A TOOL_CMD=(
-        [panache]="$PANACHE lint --isolated --no-cache --quiet '$target' >/dev/null 2>&1"
+        [panache]="$PANACHE lint --isolated --no-cache --quiet '$target' >/dev/null 2>&1 || [ \$? -eq 1 ]"
     )
     local tools=(panache)
     if [[ "$HAVE_RUMDL" == yes ]]; then

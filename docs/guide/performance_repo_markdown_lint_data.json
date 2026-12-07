@@ -4,39 +4,39 @@
     "mode": "lint",
     "track": "markdown",
     "panache_flavor": "gfm",
-    "generated_at": "2026-04-27T17:30:04Z",
-    "host": {"os": "linux", "arch": "x86_64", "cpu": "AMD Ryzen 9 7900 12-Core Processor", "cores": 24},
+    "generated_at": "2026-12-07T20:11:08Z",
+    "host": {"os": "linux", "arch": "x86_64", "cpu": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics", "cores": 16},
     "min_runs": 3,
     "tools": {
-      "panache": {"version": "2.39.0"},
-      "prettier": {"version": "3.6.2"},
-      "rumdl": {"version": "0.1.67"},
+      "panache": {"version": "3.20.0"},
+      "prettier": {"version": "3.9.6"},
+      "rumdl": {"version": "0.2.64"},
       "mdformat": {"version": "1.0.0"},
-      "mado": {"version": "0.3.0"},
-      "markdownlint": {"version": "0.48.0"},
-      "markdownlint-cli2": {"version": "0.21.0"}
+      "mado": {"version": "0.3.2"},
+      "markdownlint": {"version": "0.49.1"},
+      "markdownlint-cli2": {"version": "0.23.2"}
     }
   },
   "repos": [
-    {"id":"jgm__pandoc","name":"jgm/pandoc","file_count":1113,"total_bytes":2782992,"extension":"md"},
-    {"id":"rust-lang__book","name":"rust-lang/book","file_count":478,"total_bytes":2762055,"extension":"md"},
-    {"id":"rust-lang__reference","name":"rust-lang/reference","file_count":153,"total_bytes":1139492,"extension":"md"}
+    {"id":"jgm__pandoc","name":"jgm/pandoc","file_count":1294,"total_bytes":3149040,"extension":"md"},
+    {"id":"rust-lang__book","name":"rust-lang/book","file_count":478,"total_bytes":2762991,"extension":"md"},
+    {"id":"rust-lang__reference","name":"rust-lang/reference","file_count":154,"total_bytes":1196674,"extension":"md"}
   ],
   "results": [
-    {"repo":"jgm__pandoc","tool":"panache","mean_ms":172.9141,"stddev_ms":5.4539,"min_ms":167.3361,"max_ms":178.2348,"runs":3,"failed":false},
-    {"repo":"jgm__pandoc","tool":"rumdl","mean_ms":214.5508,"stddev_ms":10.3049,"min_ms":202.6782,"max_ms":221.1740,"runs":3,"failed":false},
-    {"repo":"jgm__pandoc","tool":"mado","mean_ms":45.4344,"stddev_ms":1.6119,"min_ms":44.2407,"max_ms":47.2679,"runs":3,"failed":false},
-    {"repo":"jgm__pandoc","tool":"markdownlint","mean_ms":2415.9677,"stddev_ms":205.3758,"min_ms":2255.6535,"max_ms":2647.4646,"runs":3,"failed":false},
-    {"repo":"jgm__pandoc","tool":"markdownlint-cli2","mean_ms":2388.7743,"stddev_ms":133.4244,"min_ms":2276.0259,"max_ms":2536.0766,"runs":3,"failed":false},
-    {"repo":"rust-lang__book","tool":"panache","mean_ms":46.2862,"stddev_ms":2.1359,"min_ms":43.8747,"max_ms":48.8260,"runs":6,"failed":false},
-    {"repo":"rust-lang__book","tool":"rumdl","mean_ms":66.0855,"stddev_ms":2.2848,"min_ms":63.9184,"max_ms":69.9043,"runs":5,"failed":false},
-    {"repo":"rust-lang__book","tool":"mado","mean_ms":31.2875,"stddev_ms":1.9041,"min_ms":29.7624,"max_ms":35.0512,"runs":6,"failed":false},
-    {"repo":"rust-lang__book","tool":"markdownlint","mean_ms":1788.8825,"stddev_ms":64.2742,"min_ms":1726.4827,"max_ms":1854.8800,"runs":3,"failed":false},
-    {"repo":"rust-lang__book","tool":"markdownlint-cli2","mean_ms":1860.7193,"stddev_ms":34.5475,"min_ms":1831.4700,"max_ms":1898.8362,"runs":3,"failed":false},
-    {"repo":"rust-lang__reference","tool":"panache","mean_ms":27.4727,"stddev_ms":3.3746,"min_ms":23.0801,"max_ms":35.3523,"runs":17,"failed":false},
-    {"repo":"rust-lang__reference","tool":"rumdl","mean_ms":44.1071,"stddev_ms":3.2932,"min_ms":37.7989,"max_ms":50.5541,"runs":14,"failed":false},
-    {"repo":"rust-lang__reference","tool":"mado","mean_ms":21.3340,"stddev_ms":0.9355,"min_ms":20.2204,"max_ms":24.1687,"runs":17,"failed":false},
-    {"repo":"rust-lang__reference","tool":"markdownlint","mean_ms":991.4902,"stddev_ms":11.0807,"min_ms":979.2118,"max_ms":1000.7459,"runs":3,"failed":false},
-    {"repo":"rust-lang__reference","tool":"markdownlint-cli2","mean_ms":1046.3159,"stddev_ms":5.1016,"min_ms":1040.4627,"max_ms":1049.8183,"runs":3,"failed":false}
+    {"repo":"jgm__pandoc","tool":"panache","mean_ms":476.7961,"stddev_ms":2.5224,"min_ms":474.1817,"max_ms":479.2153,"runs":3,"failed":false},
+    {"repo":"jgm__pandoc","tool":"rumdl","mean_ms":205.7802,"stddev_ms":2.2580,"min_ms":204.3281,"max_ms":208.3816,"runs":3,"failed":false},
+    {"repo":"jgm__pandoc","tool":"mado","mean_ms":55.7167,"stddev_ms":0.9198,"min_ms":54.7139,"max_ms":56.5212,"runs":3,"failed":false},
+    {"repo":"jgm__pandoc","tool":"markdownlint","mean_ms":2475.8347,"stddev_ms":55.5896,"min_ms":2423.3720,"max_ms":2534.0965,"runs":3,"failed":false},
+    {"repo":"jgm__pandoc","tool":"markdownlint-cli2","mean_ms":2463.2443,"stddev_ms":69.2507,"min_ms":2396.4327,"max_ms":2534.7002,"runs":3,"failed":false},
+    {"repo":"rust-lang__book","tool":"panache","mean_ms":201.0296,"stddev_ms":1.2166,"min_ms":199.7853,"max_ms":202.2164,"runs":3,"failed":false},
+    {"repo":"rust-lang__book","tool":"rumdl","mean_ms":64.4836,"stddev_ms":1.2453,"min_ms":63.0458,"max_ms":65.2227,"runs":3,"failed":false},
+    {"repo":"rust-lang__book","tool":"mado","mean_ms":16.0486,"stddev_ms":0.3298,"min_ms":15.6911,"max_ms":16.3409,"runs":3,"failed":false},
+    {"repo":"rust-lang__book","tool":"markdownlint","mean_ms":1706.2472,"stddev_ms":11.7638,"min_ms":1695.0857,"max_ms":1718.5326,"runs":3,"failed":false},
+    {"repo":"rust-lang__book","tool":"markdownlint-cli2","mean_ms":1788.6131,"stddev_ms":11.9421,"min_ms":1775.6176,"max_ms":1799.1048,"runs":3,"failed":false},
+    {"repo":"rust-lang__reference","tool":"panache","mean_ms":93.7373,"stddev_ms":1.5559,"min_ms":91.9209,"max_ms":96.7973,"runs":7,"failed":false},
+    {"repo":"rust-lang__reference","tool":"rumdl","mean_ms":38.5912,"stddev_ms":2.9558,"min_ms":33.2658,"max_ms":43.4747,"runs":8,"failed":false},
+    {"repo":"rust-lang__reference","tool":"mado","mean_ms":14.2180,"stddev_ms":0.8819,"min_ms":12.6411,"max_ms":15.5873,"runs":8,"failed":false},
+    {"repo":"rust-lang__reference","tool":"markdownlint","mean_ms":980.8462,"stddev_ms":5.4692,"min_ms":975.0757,"max_ms":985.9538,"runs":3,"failed":false},
+    {"repo":"rust-lang__reference","tool":"markdownlint-cli2","mean_ms":1060.1848,"stddev_ms":11.2329,"min_ms":1052.2388,"max_ms":1073.0360,"runs":3,"failed":false}
   ]
 }

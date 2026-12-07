@@ -1,21 +1,21 @@
 {
   "schema_version": 1,
   "meta": {
-    "generated_at": "2026-09-10T17:06:58Z",
-    "host": {"os": "linux", "arch": "x86_64", "cpu": "Intel(R) Core(TM) Ultra 7 155U", "cores": 14},
+    "generated_at": "2026-12-07T20:00:36Z",
+    "host": {"os": "linux", "arch": "x86_64", "cpu": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics", "cores": 16},
     "min_runs": 3,
     "tools": {
-      "panache":  {"version": "3.9.0"},
+      "panache":  {"version": "3.20.0"},
       "prettier": {"version": "3.9.6"},
-      "rumdl":    {"version": "0.2.52"},
+      "rumdl":    {"version": "0.2.64"},
       "yamark":   {"version": "0.3.0"}
     }
   },
-  "corpus": {"file_count": 2192, "total_bytes": 1525752, "extension": "md"},
+  "corpus": {"file_count": 3682, "total_bytes": 1685701, "extension": "md"},
   "results": [
-    {"tool":"panache","mean_ms":126.3168,"stddev_ms":15.9234,"min_ms":112.4698,"max_ms":143.7164,"runs":3,"failed":false},
-    {"tool":"prettier","mean_ms":8982.5811,"stddev_ms":1109.5436,"min_ms":8055.0229,"max_ms":10211.7450,"runs":3,"failed":false},
-    {"tool":"rumdl","mean_ms":2403.8886,"stddev_ms":252.5963,"min_ms":2164.0354,"max_ms":2667.5432,"runs":3,"failed":false},
-    {"tool":"yamark","mean_ms":93.7647,"stddev_ms":8.6100,"min_ms":85.0954,"max_ms":102.3143,"runs":3,"failed":false}
+    {"tool":"panache","mean_ms":116.1379,"stddev_ms":3.0417,"min_ms":113.4765,"max_ms":119.4534,"runs":3,"failed":false},
+    {"tool":"prettier","mean_ms":6714.0395,"stddev_ms":56.5041,"min_ms":6650.7653,"max_ms":6759.4604,"runs":3,"failed":false},
+    {"tool":"rumdl","mean_ms":856.4637,"stddev_ms":9.2360,"min_ms":846.3301,"max_ms":864.4092,"runs":3,"failed":false},
+    {"tool":"yamark","mean_ms":77.8343,"stddev_ms":5.7698,"min_ms":71.6545,"max_ms":83.0802,"runs":3,"failed":false}
   ]
 }

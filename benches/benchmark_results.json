@@ -9,10 +9,11 @@
       "line_count": 48,
       "iterations": 1000,
       "built_in_greedy_wrap": true,
-      "full_avg_us": 94.668,
-      "parse_avg_us": 47.514,
-      "format_avg_us": 38.642,
-      "throughput_kb_s": 7798.635758651286
+      "format_math": true,
+      "full_avg_us": 137.773,
+      "parse_avg_us": 45.001,
+      "format_avg_us": 57.799,
+      "throughput_kb_s": 5358.6787686992375
     },
     {
       "id": "medium_quarto.qmd",
@@ -22,62 +23,67 @@
       "line_count": 146,
       "iterations": 100,
       "built_in_greedy_wrap": true,
-      "full_avg_us": 622.95,
-      "parse_avg_us": 250.09,
-      "format_avg_us": 285.66,
-      "throughput_kb_s": 13941.039108275141
+      "format_math": true,
+      "full_avg_us": 590.73,
+      "parse_avg_us": 143.75,
+      "format_avg_us": 350.01,
+      "throughput_kb_s": 14701.420805613392
     },
     {
       "id": "tables.qmd",
       "name": "Tables (table-heavy)",
       "document": "tables.qmd",
-      "size_bytes": 18833,
-      "line_count": 636,
+      "size_bytes": 25179,
+      "line_count": 1027,
       "iterations": 50,
       "built_in_greedy_wrap": true,
-      "full_avg_us": 1426.44,
-      "parse_avg_us": 702.1,
-      "format_avg_us": 603.52,
-      "throughput_kb_s": 12893.357983861923
+      "format_math": true,
+      "full_avg_us": 1478.74,
+      "parse_avg_us": 470.18,
+      "format_avg_us": 888.78,
+      "throughput_kb_s": 16628.255939177947
     },
     {
       "id": "math.qmd",
       "name": "Math (computation-heavy)",
       "document": "math.qmd",
-      "size_bytes": 28562,
-      "line_count": 664,
+      "size_bytes": 30112,
+      "line_count": 703,
       "iterations": 50,
       "built_in_greedy_wrap": true,
-      "full_avg_us": 1456.02,
-      "parse_avg_us": 604.38,
-      "format_avg_us": 696.86,
-      "throughput_kb_s": 19156.727328608125
+      "format_math": true,
+      "full_avg_us": 1129.06,
+      "parse_avg_us": 302.86,
+      "format_avg_us": 716.96,
+      "throughput_kb_s": 26044.895753990048
     },
     {
       "id": "large_authoring.qmd",
       "name": "Large (comprehensive)",
       "document": "large_authoring.qmd",
-      "size_bytes": 29858,
-      "line_count": 592,
+      "size_bytes": 25477,
+      "line_count": 661,
       "iterations": 20,
       "built_in_greedy_wrap": true,
-      "full_avg_us": 1301.4,
-      "parse_avg_us": 645.5,
-      "format_avg_us": 556.75,
-      "throughput_kb_s": 22405.258279545105
+      "format_math": true,
+      "full_avg_us": 1520.7,
+      "parse_avg_us": 410.8,
+      "format_avg_us": 1027.7,
+      "throughput_kb_s": 16360.809372328533
     },
     {
       "id": "pandoc_manual.md",
       "name": "Pandoc MANUAL (stress)",
       "document": "pandoc_manual.md",
-      "size_bytes": 299536,
-      "line_count": 8036,
+      "size_bytes": 304665,
+      "line_count": 8149,
       "iterations": 3,
       "built_in_greedy_wrap": true,
-      "full_avg_us": 20049.333333333332,
-      "parse_avg_us": 9993.666666666666,
-      "format_avg_us": 10230.666666666666,
-      "throughput_kb_s": 14589.793093702203
+      "format_math": true,
+      "full_avg_us": 14124.666666666666,
+      "parse_avg_us": 4746.666666666667,
+      "format_avg_us": 8814.0,
+      "throughput_kb_s": 21064.172421473075
     }
   ]
 }

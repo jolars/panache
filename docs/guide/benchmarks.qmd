@@ -22,10 +22,10 @@ Iterations: 1000
 
   | Metric        | Avg time     |
   | ------------- | -----------: |
-  | Full pipeline |      0.09 ms |
+  | Full pipeline |      0.14 ms |
   | Parse only    |      0.05 ms |
-  | Format only   |      0.04 ms |
-  | Throughput    | 7798.64 KB/s |
+  | Format only   |      0.06 ms |
+  | Throughput    | 5358.68 KB/s |
 
 ### Medium (Quarto tutorial)
 
@@ -34,58 +34,58 @@ Iterations: 100
 
   | Metric        | Avg time      |
   | ------------- | ------------: |
-  | Full pipeline |       0.62 ms |
-  | Parse only    |       0.25 ms |
-  | Format only   |       0.29 ms |
-  | Throughput    | 13941.04 KB/s |
+  | Full pipeline |       0.59 ms |
+  | Parse only    |       0.14 ms |
+  | Format only   |       0.35 ms |
+  | Throughput    | 14701.42 KB/s |
 
 ### Tables (table-heavy)
 
-Document: `tables.qmd` (18833 bytes, 636 lines)\
+Document: `tables.qmd` (25179 bytes, 1027 lines)\
 Iterations: 50
 
   | Metric        | Avg time      |
   | ------------- | ------------: |
-  | Full pipeline |       1.43 ms |
-  | Parse only    |       0.70 ms |
-  | Format only   |       0.60 ms |
-  | Throughput    | 12893.36 KB/s |
+  | Full pipeline |       1.48 ms |
+  | Parse only    |       0.47 ms |
+  | Format only   |       0.89 ms |
+  | Throughput    | 16628.26 KB/s |
 
 ### Math (computation-heavy)
 
-Document: `math.qmd` (28562 bytes, 664 lines)\
+Document: `math.qmd` (30112 bytes, 703 lines)\
 Iterations: 50
 
   | Metric        | Avg time      |
   | ------------- | ------------: |
-  | Full pipeline |       1.46 ms |
-  | Parse only    |       0.60 ms |
-  | Format only   |       0.70 ms |
-  | Throughput    | 19156.73 KB/s |
+  | Full pipeline |       1.13 ms |
+  | Parse only    |       0.30 ms |
+  | Format only   |       0.72 ms |
+  | Throughput    | 26044.90 KB/s |
 
 ### Large (comprehensive)
 
-Document: `large_authoring.qmd` (29858 bytes, 592 lines)\
+Document: `large_authoring.qmd` (25477 bytes, 661 lines)\
 Iterations: 20
 
   | Metric        | Avg time      |
   | ------------- | ------------: |
-  | Full pipeline |       1.30 ms |
-  | Parse only    |       0.65 ms |
-  | Format only   |       0.56 ms |
-  | Throughput    | 22405.26 KB/s |
+  | Full pipeline |       1.52 ms |
+  | Parse only    |       0.41 ms |
+  | Format only   |       1.03 ms |
+  | Throughput    | 16360.81 KB/s |
 
 ### Pandoc MANUAL (stress)
 
-Document: `pandoc_manual.md` (299536 bytes, 8036 lines)\
+Document: `pandoc_manual.md` (304665 bytes, 8149 lines)\
 Iterations: 3
 
   | Metric        | Avg time      |
   | ------------- | ------------: |
-  | Full pipeline |      20.05 ms |
-  | Parse only    |       9.99 ms |
-  | Format only   |      10.23 ms |
-  | Throughput    | 14589.79 KB/s |
+  | Full pipeline |      14.12 ms |
+  | Parse only    |       4.75 ms |
+  | Format only   |       8.81 ms |
+  | Throughput    | 21064.17 KB/s |
 
 ## Reproducing
 

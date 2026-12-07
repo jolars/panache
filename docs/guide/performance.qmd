@@ -472,9 +472,8 @@ Plot.plot({
 });
 ```
 
-Mado has the shortest mean time on five of the six documents in these runs;
-Panache has the shortest time on the remaining document. Both take longer on the
-Pandoc manual than on the other inputs.
+Mado has the shortest mean time on all six documents, followed by Panache. Both
+take longer on the Pandoc manual than on the other inputs.
 
 ### Repository-Wide
 
@@ -573,8 +572,8 @@ Plot.plot({
 });
 ```
 
-Mado has the shortest mean time on each Markdown repository, followed by
-Panache. The Quarto comparison uses Panache and rumdl on tracked `.qmd` files
+Mado has the shortest mean time on each Markdown repository, followed by rumdl.
+The Quarto comparison uses Panache and rumdl on tracked `.qmd` files
 (@fig-repo-quarto-lint).
 
 ```{bash}
@@ -664,8 +663,7 @@ Plot.plot({
 });
 ```
 
-Panache and rumdl have similar mean linting times on the Quarto repositories,
-and their ranking varies by repository.
+The mean linting time is shorter for rumdl on all four Quarto repositories.
 
 ## Markdown Language Server
 
@@ -908,11 +906,9 @@ Plot.plot({
 });
 ```
 
-Warm symbol, definition, and reference requests have median response times below
-one millisecond for both servers in these runs. Requests after edits take
-longer, especially for Marksman. Panache's hover and rename requests return
-empty results on this target, so their timings do not establish comparable
-feature performance.
+Both servers return results for every measured request. Before edits, their
+median response times stay below one millisecond. Panache has the shorter median
+time from an edit to finding its new definition.
 
 ### Memory
 

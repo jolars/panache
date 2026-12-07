@@ -102,8 +102,9 @@ for src in "${SOURCE_FILES[@]}"; do
     TOTAL_BYTES=$((TOTAL_BYTES + sz))
 done
 
+# Panache exits with status 1 when it reports lint findings.
 declare -A TOOL_CMD=(
-    [panache]="$PANACHE lint --isolated --no-cache --quiet '$CORPUS_DIR' >/dev/null 2>&1"
+    [panache]="$PANACHE lint --isolated --no-cache --quiet '$CORPUS_DIR' >/dev/null 2>&1 || [ \$? -eq 1 ]"
 )
 TOOLS=(panache)
 if [[ "$HAVE_RUMDL" == yes ]]; then

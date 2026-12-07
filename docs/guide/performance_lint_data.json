@@ -1,17 +1,17 @@
 {
   "schema_version": 1,
   "meta": {
-    "generated_at": "2026-04-27T13:19:22Z",
-    "host": {"os": "linux", "arch": "x86_64", "cpu": "AMD Ryzen 9 7900 12-Core Processor", "cores": 24},
+    "generated_at": "2026-12-07T20:08:35Z",
+    "host": {"os": "linux", "arch": "x86_64", "cpu": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics", "cores": 16},
     "min_runs": 3,
     "tools": {
-      "panache": {"version": "2.39.0"},
-      "rumdl":   {"version": "0.1.67"}
+      "panache": {"version": "3.20.0"},
+      "rumdl":   {"version": "0.2.64"}
     }
   },
-  "corpus": {"file_count": 483, "total_bytes": 804549, "extension": "md"},
+  "corpus": {"file_count": 3682, "total_bytes": 1685701, "extension": "md"},
   "results": [
-    {"tool":"panache","mean_ms":70.8810,"stddev_ms":2.2675,"min_ms":67.1449,"max_ms":76.0158,"runs":39,"failed":false},
-    {"tool":"rumdl","mean_ms":161.5602,"stddev_ms":4.1315,"min_ms":148.4032,"max_ms":167.3078,"runs":18,"failed":false}
+    {"tool":"panache","mean_ms":1257.1873,"stddev_ms":8.2381,"min_ms":1249.0566,"max_ms":1265.5287,"runs":3,"failed":false},
+    {"tool":"rumdl","mean_ms":182.4344,"stddev_ms":3.4343,"min_ms":176.5442,"max_ms":187.7878,"runs":15,"failed":false}
   ]
 }

@@ -1,23 +1,23 @@
 {
   "schema_version": 1,
   "meta": {
-    "generated_at": "2026-04-27T13:19:34Z",
-    "host": {"os": "linux", "arch": "x86_64", "cpu": "AMD Ryzen 9 7900 12-Core Processor", "cores": 24},
+    "generated_at": "2026-12-07T20:08:49Z",
+    "host": {"os": "linux", "arch": "x86_64", "cpu": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics", "cores": 16},
     "min_runs": 3,
     "replicas_per_source": 8,
     "tools": {
-      "panache": {"version": "2.39.0"},
-      "rumdl":   {"version": "0.1.67"}
+      "panache": {"version": "3.20.0"},
+      "rumdl":   {"version": "0.2.64"}
     }
   },
   "scenarios": [
-    {"id":"synthetic_corpus","kind":"directory","file_count":56,"total_bytes":3165160,"sources":["small.qmd","medium_quarto.qmd","tables.qmd","math.qmd","large_authoring.qmd","pandoc_testsuite.md","pandoc_manual.md"]},
-    {"id":"single_pandoc_manual","kind":"single_file","file":"pandoc_manual.md","size_bytes":299536}
+    {"id":"synthetic_corpus","kind":"directory","file_count":56,"total_bytes":3234312,"sources":["small.qmd","medium_quarto.qmd","tables.qmd","math.qmd","large_authoring.qmd","pandoc_testsuite.md","pandoc_manual.md"]},
+    {"id":"single_pandoc_manual","kind":"single_file","file":"pandoc_manual.md","size_bytes":304665}
   ],
   "results": [
-    {"scenario":"synthetic_corpus","tool":"panache","mean_ms":74.8214,"stddev_ms":4.6999,"min_ms":69.1464,"max_ms":94.7072,"runs":38,"failed":false},
-    {"scenario":"synthetic_corpus","tool":"rumdl","mean_ms":343.2543,"stddev_ms":63.4676,"min_ms":277.7331,"max_ms":418.8390,"runs":7,"failed":false},
-    {"scenario":"single_pandoc_manual","tool":"panache","mean_ms":49.1024,"stddev_ms":1.3294,"min_ms":47.0887,"max_ms":51.6895,"runs":56,"failed":false},
-    {"scenario":"single_pandoc_manual","tool":"rumdl","mean_ms":134.5526,"stddev_ms":1.5548,"min_ms":131.0897,"max_ms":137.3317,"runs":21,"failed":false}
+    {"scenario":"synthetic_corpus","tool":"panache","mean_ms":125.8910,"stddev_ms":1.3844,"min_ms":121.9992,"max_ms":128.0125,"runs":23,"failed":false},
+    {"scenario":"synthetic_corpus","tool":"rumdl","mean_ms":119.6927,"stddev_ms":6.4736,"min_ms":107.7940,"max_ms":129.7712,"runs":25,"failed":false},
+    {"scenario":"single_pandoc_manual","tool":"panache","mean_ms":27.8406,"stddev_ms":0.6131,"min_ms":26.8420,"max_ms":29.8392,"runs":99,"failed":false},
+    {"scenario":"single_pandoc_manual","tool":"rumdl","mean_ms":73.7007,"stddev_ms":0.7214,"min_ms":72.3428,"max_ms":76.0292,"runs":40,"failed":false}
   ]
 }
