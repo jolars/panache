@@ -711,7 +711,7 @@ finding specifies a different setting.
 - [x] Preserve a multiline code span in an ATX heading. Formatting split it into
   a heading and a paragraph and changed the generated heading ID
   (`atx-heading-multiline-code`).
-- [ ] Preserve a multiline link title in an ATX heading. Formatting splits it
+- [x] Preserve a multiline link title in an ATX heading. Formatting splits it
   into a heading and a paragraph, loses the link, and changes the generated
   ID (`atx-heading-multiline-title`).
 - [x] Keep the ID attached to the inline construct inside an ATX heading.

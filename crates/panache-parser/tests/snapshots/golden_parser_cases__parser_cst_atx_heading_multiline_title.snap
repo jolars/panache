@@ -1,0 +1,197 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..306
+  HEADING@0..15
+    ATX_HEADING_MARKER@0..1
+      ATX_HEADING_MARKER@0..1 "#"
+    WHITESPACE@1..2 " "
+    HEADING_CONTENT@2..14
+      LINK@2..14
+        LINK_START@2..3
+          LINK_START@2..3 "["
+        LINK_TEXT@3..4
+          TEXT@3..4 "x"
+        LINK_TEXT_END@4..5 "]"
+        LINK_DEST_START@5..6 "("
+        LINK_DEST@6..13
+          LINK_DEST_URL@6..7
+            TEXT@6..7 "u"
+          TEXT@7..8 " "
+          LINK_DEST_TITLE@8..13
+            LINK_DEST_TITLE_MARKER@8..9 "\""
+            TEXT@9..12 "a\nb"
+            LINK_DEST_TITLE_MARKER@12..13 "\""
+        LINK_DEST_END@13..14 ")"
+    NEWLINE@14..15 "\n"
+  BLANK_LINE@15..16
+    BLANK_LINE@15..16 "\n"
+  BLOCK_QUOTE@16..60
+    BLOCK_QUOTE_MARKER@16..17 ">"
+    WHITESPACE@17..18 " "
+    HEADING@18..60
+      ATX_HEADING_MARKER@18..20
+        ATX_HEADING_MARKER@18..20 "##"
+      WHITESPACE@20..21 " "
+      HEADING_CONTENT@21..59
+        LINK@21..55
+          LINK_START@21..22
+            LINK_START@21..22 "["
+          LINK_TEXT@22..28
+            TEXT@22..28 "quoted"
+          LINK_TEXT_END@28..29 "]"
+          LINK_DEST_START@29..30 "("
+          LINK_DEST@30..54
+            LINK_DEST_URL@30..35
+              LINK_DEST_URL_MARKER@30..31 "<"
+              TEXT@31..34 "url"
+              LINK_DEST_URL_MARKER@34..35 ">"
+            TEXT@35..36 " "
+            LINK_DEST_TITLE@36..54
+              LINK_DEST_TITLE_MARKER@36..37 "'"
+              TEXT@37..45 "first )\n"
+              LINE_PREFIX@45..47 "> "
+              TEXT@47..53 "second"
+              LINK_DEST_TITLE_MARKER@53..54 "'"
+          LINK_DEST_END@54..55 ")"
+        TEXT@55..59 " end"
+      NEWLINE@59..60 "\n"
+  BLANK_LINE@60..61
+    BLANK_LINE@60..61 "\n"
+  LIST@61..114
+    LIST_ITEM@61..114
+      LIST_MARKER@61..62 "-"
+      WHITESPACE@62..63 " "
+      HEADING@63..114
+        ATX_HEADING_MARKER@63..66
+          ATX_HEADING_MARKER@63..66 "###"
+        WHITESPACE@66..67 " "
+        HEADING_CONTENT@67..99
+          LINK@67..99
+            LINK_START@67..68
+              LINK_START@67..68 "["
+            LINK_TEXT@68..74
+              TEXT@68..74 "listed"
+            LINK_TEXT_END@74..75 "]"
+            LINK_DEST_START@75..76 "("
+            LINK_DEST@76..98
+              LINK_DEST_URL@76..79
+                TEXT@76..79 "url"
+              TEXT@79..80 " "
+              LINK_DEST_TITLE@80..98
+                LINK_DEST_TITLE_MARKER@80..81 "\""
+                TEXT@81..87 "first\n"
+                LINE_PREFIX@87..89 "  "
+                TEXT@89..97 "  second"
+                LINK_DEST_TITLE_MARKER@97..98 "\""
+            LINK_DEST_END@98..99 ")"
+        WHITESPACE@99..100 " "
+        ATTRIBUTE@100..113
+          TEXT@100..101 "{"
+          ATTR_ID@101..112 "#list-title"
+          TEXT@112..113 "}"
+        NEWLINE@113..114 "\n"
+  BLANK_LINE@114..115
+    BLANK_LINE@114..115 "\n"
+  HEADING@115..182
+    ATX_HEADING_MARKER@115..117
+      ATX_HEADING_MARKER@115..117 "##"
+    WHITESPACE@117..118 " "
+    HEADING_CONTENT@118..181
+      LINK@118..147
+        LINK_START@118..119
+          LINK_START@118..119 "["
+        LINK_TEXT@119..126
+          TEXT@119..126 "chained"
+        LINK_TEXT_END@126..127 "]"
+        LINK_DEST_START@127..128 "("
+        LINK_DEST@128..146
+          LINK_DEST_URL@128..131
+            TEXT@128..131 "url"
+          TEXT@131..132 " "
+          LINK_DEST_TITLE@132..146
+            LINK_DEST_TITLE_MARKER@132..133 "\""
+            TEXT@133..145 "first\nsecond"
+            LINK_DEST_TITLE_MARKER@145..146 "\""
+        LINK_DEST_END@146..147 ")"
+      TEXT@147..152 " and "
+      LINK@152..181
+        LINK_START@152..153
+          LINK_START@152..153 "["
+        LINK_TEXT@153..160
+          TEXT@153..160 "another"
+        LINK_TEXT_END@160..161 "]"
+        LINK_DEST_START@161..162 "("
+        LINK_DEST@162..180
+          LINK_DEST_URL@162..165
+            TEXT@162..165 "url"
+          TEXT@165..166 " "
+          LINK_DEST_TITLE@166..180
+            LINK_DEST_TITLE_MARKER@166..167 "\""
+            TEXT@167..179 "third\nfourth"
+            LINK_DEST_TITLE_MARKER@179..180 "\""
+        LINK_DEST_END@180..181 ")"
+    NEWLINE@181..182 "\n"
+  BLANK_LINE@182..183
+    BLANK_LINE@182..183 "\n"
+  HEADING@183..230
+    ATX_HEADING_MARKER@183..185
+      ATX_HEADING_MARKER@183..185 "##"
+    WHITESPACE@185..186 " "
+    HEADING_CONTENT@186..229
+      LINK@186..229
+        LINK_START@186..187
+          LINK_START@186..187 "["
+        LINK_TEXT@187..208
+          TEXT@187..208 "title on continuation"
+        LINK_TEXT_END@208..209 "]"
+        LINK_DEST_START@209..210 "("
+        LINK_DEST@210..228
+          LINK_DEST_URL@210..213
+            TEXT@210..213 "url"
+          TEXT@213..214 "\n"
+          LINK_DEST_TITLE@214..228
+            LINK_DEST_TITLE_MARKER@214..215 "\""
+            TEXT@215..227 "first\nsecond"
+            LINK_DEST_TITLE_MARKER@227..228 "\""
+        LINK_DEST_END@228..229 ")"
+    NEWLINE@229..230 "\n"
+  BLANK_LINE@230..231
+    BLANK_LINE@230..231 "\n"
+  HEADING@231..255
+    ATX_HEADING_MARKER@231..233
+      ATX_HEADING_MARKER@231..233 "##"
+    WHITESPACE@233..234 " "
+    HEADING_CONTENT@234..254
+      UNRESOLVED_REFERENCE@234..243
+        LINK_START@234..235
+          LINK_START@234..235 "["
+        LINK_TEXT@235..242
+          TEXT@235..242 "invalid"
+        TEXT@242..243 "]"
+      TEXT@243..254 "(url \"first"
+    NEWLINE@254..255 "\n"
+  PARAGRAPH@255..270
+    TEXT@255..269 "second\" extra)"
+    NEWLINE@269..270 "\n"
+  BLANK_LINE@270..271
+    BLANK_LINE@270..271 "\n"
+  HEADING@271..296
+    ATX_HEADING_MARKER@271..273
+      ATX_HEADING_MARKER@271..273 "##"
+    WHITESPACE@273..274 " "
+    HEADING_CONTENT@274..295
+      UNRESOLVED_REFERENCE@274..284
+        LINK_START@274..275
+          LINK_START@274..275 "["
+        LINK_TEXT@275..283
+          TEXT@275..283 "unclosed"
+        TEXT@283..284 "]"
+      TEXT@284..295 "(url \"first"
+    NEWLINE@295..296 "\n"
+  BLANK_LINE@296..297
+    BLANK_LINE@296..297 "\n"
+  PARAGRAPH@297..306
+    TEXT@297..305 "second\")"
+    NEWLINE@305..306 "\n"

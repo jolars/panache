@@ -38,7 +38,7 @@ use super::super::blocks::fenced_divs::{
 };
 use super::super::blocks::fenced_divs::{emit_div_fence_close_with_prefix, emit_div_fence_open};
 use super::super::blocks::headings::{
-    HeadingCodeLookahead, emit_atx_heading, emit_setext_underline, prepare_jupyter_heading,
+    HeadingInlineLookahead, emit_atx_heading, emit_setext_underline, prepare_jupyter_heading,
     try_parse_atx_heading, try_parse_setext_heading,
 };
 use super::super::blocks::horizontal_rules::{
@@ -1024,7 +1024,7 @@ pub(super) struct Scope<'c> {
     pub(super) html_closer_line: Option<usize>,
     pub(super) fence_lookahead: &'c mut FenceLookahead,
     pub(super) display_closers: &'c mut DisplayMathClosers,
-    pub(super) heading_code: &'c HeadingCodeLookahead,
+    pub(super) heading_inlines: &'c HeadingInlineLookahead,
     /// The MyST opener recognized by document dispatch on the first input line.
     pub(super) first_directive_open: Option<DirectiveOpen>,
 }
@@ -1073,9 +1073,9 @@ pub(super) fn plan<'a>(
     let mut next_lazy_quote_fence = None::<fences::PendingLazyQuoteFence>;
     let mut inline_comment_end = None;
     let mut html_closers = html::MultilineClosers::default();
-    let prepare_heading_code =
+    let prepare_heading_inlines =
         |planner: &Planner<'_, '_>, pos, heading: &str, level, opened_item| {
-            if commonmark || !heading.contains('`') {
+            if commonmark || !HeadingInlineLookahead::has_opener(heading) {
                 return None;
             }
             let ops = container_ops(&planner.frames);
@@ -1088,7 +1088,7 @@ pub(super) fn plan<'a>(
             );
             prefix.lazy_blockquote_gobble = true;
             let definition = matches!(planner.frames.last(), Some(Frame::Definition { .. }));
-            scope.heading_code.prepare(
+            scope.heading_inlines.prepare(
                 &StrippedLines::new(source_lines, start + pos, &prefix),
                 heading,
                 level,
@@ -2498,7 +2498,7 @@ pub(super) fn plan<'a>(
                 planner.structural_prefixes(prefixes);
                 planner.events.push(Event::Whitespace(&remaining[..indent]));
                 if let Some((heading, consumed)) =
-                    prepare_heading_code(&planner, pos, &remaining[indent..], level, false)
+                    prepare_heading_inlines(&planner, pos, &remaining[indent..], level, false)
                 {
                     planner.events.push(Event::BufferedAtx(heading, level));
                     pos += consumed;
@@ -3902,7 +3902,7 @@ pub(super) fn plan<'a>(
                 planner.structural_prefixes(prefixes);
                 if let Some(level) = try_parse_atx_heading(remaining)
                     && let Some((heading, consumed)) =
-                        prepare_heading_code(&planner, pos, remaining, level, opened_item)
+                        prepare_heading_inlines(&planner, pos, remaining, level, opened_item)
                 {
                     planner.events.push(Event::BufferedAtx(heading, level));
                     pos += consumed;
@@ -5385,7 +5385,7 @@ pub(super) fn plan<'a>(
                     prefixes.pop();
                 }
                 planner.push_block_prefixes(prefixes);
-                if let Some((heading, consumed)) = prepare_heading_code(
+                if let Some((heading, consumed)) = prepare_heading_inlines(
                     &planner,
                     pos,
                     &format!("{indent}{remaining}"),
@@ -5452,7 +5452,7 @@ pub(super) fn plan<'a>(
                     }
                 }
                 if let Some((heading, consumed)) =
-                    prepare_heading_code(&planner, pos, heading, level, opened_item)
+                    prepare_heading_inlines(&planner, pos, heading, level, opened_item)
                 {
                     planner.events.push(Event::BufferedAtx(heading, level));
                     pos += consumed;

@@ -17,23 +17,31 @@ use crate::parser::utils::text_buffer::ParagraphBuffer;
 
 use super::container_prefix::StrippedLines;
 
-/// Index candidate closing runs once per document, on demand. A heading with
+/// Index candidate inline closers once per document, on demand. A heading with
 /// an unmatched opener can then skip lookahead when no closer is in reach.
 #[derive(Default)]
-pub(crate) struct HeadingCodeLookahead(OnceCell<BacktickLines>);
+pub(crate) struct HeadingInlineLookahead(OnceCell<InlineCloserLines>);
 
-struct BacktickLines {
+struct InlineCloserLines {
     runs: HashMap<usize, Vec<usize>>,
+    link_closers: Vec<usize>,
     blanks: Vec<usize>,
 }
 
-impl BacktickLines {
+impl InlineCloserLines {
     fn new(lines: &[&str]) -> Self {
         let mut runs = HashMap::<_, Vec<_>>::new();
         let mut blanks = Vec::new();
+        let mut link_closers = Vec::new();
         for (i, line) in lines.iter().enumerate() {
             if is_blank_line(line) {
                 blanks.push(i);
+            }
+            if line
+                .match_indices(')')
+                .any(|(offset, _)| trim_end_spaces_tabs(&line[..offset]).ends_with(['"', '\'']))
+            {
+                link_closers.push(i);
             }
             for run in backtick_runs(line) {
                 let positions = runs.entry(run.len()).or_default();
@@ -42,7 +50,11 @@ impl BacktickLines {
                 }
             }
         }
-        Self { runs, blanks }
+        Self {
+            runs,
+            link_closers,
+            blanks,
+        }
     }
 
     fn next_closer(&self, len: usize, after: usize) -> Option<usize> {
@@ -66,17 +78,27 @@ fn backtick_runs(text: &str) -> impl Iterator<Item = Range<usize>> {
     })
 }
 
-/// A physical newline ends the heading unless an inline code span owns it.
-/// Record unclaimed backticks on the last line to decide if it needs lookahead.
-struct HeadingCodeProbe<'a> {
+/// A physical newline ends the heading unless an inline span owns it.
+/// Record unclaimed openers on the last line to decide if it needs lookahead.
+struct HeadingInlineProbe<'a> {
     source: &'a str,
     offset: usize,
     line: usize,
     ended: bool,
     pending: Vec<(usize, usize)>,
+    pending_link: Option<usize>,
+    depth: usize,
+    link_dest: Option<LinkDestProbe>,
 }
 
-impl<'a> HeadingCodeProbe<'a> {
+struct LinkDestProbe {
+    depth: usize,
+    start: usize,
+    title_end: Option<usize>,
+    in_title: bool,
+}
+
+impl<'a> HeadingInlineProbe<'a> {
     fn scan(source: &'a str, config: &ParserOptions) -> Self {
         let mut probe = Self {
             source,
@@ -84,24 +106,34 @@ impl<'a> HeadingCodeProbe<'a> {
             line: 0,
             ended: false,
             pending: Vec::new(),
+            pending_link: None,
+            depth: 0,
+            link_dest: None,
         };
         inline_emission::emit_inlines(&mut probe, source, config, false);
         probe
     }
+
+    fn advance_inline(&mut self, text: &str) {
+        let breaks = text.bytes().filter(|&byte| byte == b'\n').count();
+        if breaks > 0 {
+            self.line += breaks;
+            self.pending.clear();
+            self.pending_link = None;
+        }
+        self.offset += text.len();
+    }
 }
 
-impl InlineSink for HeadingCodeProbe<'_> {
+impl InlineSink for HeadingInlineProbe<'_> {
     fn token(&mut self, kind: rowan::SyntaxKind, text: &str) {
         if self.ended {
             return;
         }
-        if kind == SyntaxKind::INLINE_CODE_CONTENT.into() {
-            let breaks = text.bytes().filter(|&byte| byte == b'\n').count();
-            if breaks > 0 {
-                self.line += breaks;
-                self.pending.clear();
-            }
+        if self.link_dest.is_some() {
             self.offset += text.len();
+        } else if kind == SyntaxKind::INLINE_CODE_CONTENT.into() {
+            self.advance_inline(text);
         } else {
             let first = text.split_once('\n');
             let before = first.map_or(text, |(before, _)| before);
@@ -116,17 +148,69 @@ impl InlineSink for HeadingCodeProbe<'_> {
                         .count();
                     self.pending.push((start, width));
                 }
+                for (offset, _) in before.match_indices('(') {
+                    let start = self.offset + offset;
+                    if start > 0 && self.source.as_bytes()[start - 1] == b']' {
+                        self.pending_link.get_or_insert(start);
+                    }
+                }
             }
             self.offset += before.len();
             self.ended = first.is_some();
         }
     }
 
-    fn start_node(&mut self, _: rowan::SyntaxKind) {}
-    fn finish_node(&mut self) {}
+    fn start_node(&mut self, kind: rowan::SyntaxKind) {
+        self.depth += 1;
+        if self.ended {
+            return;
+        }
+        if kind == SyntaxKind::LINK_DEST.into() {
+            self.link_dest = Some(LinkDestProbe {
+                depth: self.depth,
+                start: self.offset,
+                title_end: None,
+                in_title: false,
+            });
+        } else if kind == SyntaxKind::LINK_DEST_TITLE.into()
+            && let Some(dest) = &mut self.link_dest
+        {
+            dest.in_title = true;
+        }
+    }
+
+    fn finish_node(&mut self) {
+        if let Some(dest) = &mut self.link_dest {
+            if self.depth == dest.depth {
+                let LinkDestProbe {
+                    start, title_end, ..
+                } = self.link_dest.take().unwrap();
+                let end = self.offset;
+                self.offset = start;
+                if title_end.is_some_and(|title_end| {
+                    self.source[title_end..end]
+                        .bytes()
+                        .all(|byte| matches!(byte, b' ' | b'\t'))
+                }) {
+                    self.advance_inline(&self.source[start..end]);
+                } else {
+                    self.token(SyntaxKind::LINK_DEST.into(), &self.source[start..end]);
+                }
+            } else if dest.in_title {
+                // A link title contains only tokens.
+                dest.title_end = Some(self.offset);
+                dest.in_title = false;
+            }
+        }
+        self.depth -= 1;
+    }
 }
 
-impl HeadingCodeLookahead {
+impl HeadingInlineLookahead {
+    pub(crate) fn has_opener(text: &str) -> bool {
+        text.contains('`') || text.contains("](")
+    }
+
     pub(crate) fn prepare(
         &self,
         lines: &StrippedLines<'_, '_>,
@@ -136,7 +220,7 @@ impl HeadingCodeLookahead {
         config: &ParserOptions,
         ends_container: impl Fn(&str) -> bool,
     ) -> Option<(ParagraphBuffer, usize)> {
-        if config.dialect != Dialect::Pandoc || !first.contains('`') || lines.pos() + 1 >= end {
+        if config.dialect != Dialect::Pandoc || !Self::has_opener(first) || lines.pos() + 1 >= end {
             return None;
         }
         let after_marker = &first.trim_start()[level..];
@@ -148,33 +232,49 @@ impl HeadingCodeLookahead {
         let mut next = start + 1;
 
         let consumed = loop {
-            let probe = HeadingCodeProbe::scan(&text, config);
+            let probe = HeadingInlineProbe::scan(&text, config);
             let last = start + probe.line;
             let consumed = probe.line + 1;
-            if probe.pending.is_empty() || next == end {
+            if (probe.pending.is_empty() && probe.pending_link.is_none()) || next == end {
                 break consumed;
             }
 
             let heading = trim_end_newlines(&text[..probe.offset]);
             let tail = split_atx_tail(heading, gap, config);
-            let index = self.0.get_or_init(|| BacktickLines::new(lines.raw()));
+            let index = self.0.get_or_init(|| InlineCloserLines::new(lines.raw()));
             let blank = index.blanks.partition_point(|&line| line <= start);
             let end = index.blanks.get(blank).copied().unwrap_or(end).min(end);
-            let candidate = probe
+            let code_candidate = probe
                 .pending
                 .into_iter()
                 .filter(|&(offset, _)| offset < tail.content.len())
                 // Pandoc can try a suffix of an unmatched opening run.
                 .flat_map(|(_, len)| 1..=len)
                 .filter_map(|len| index.next_closer(len, last))
-                .filter(|&line| line < end)
+                .filter(|&line| line >= next && line < end)
                 .max();
-            let Some(candidate) = candidate.filter(|&line| line >= next) else {
+            let link_candidate = probe
+                .pending_link
+                .filter(|&offset| offset < tail.content.len())
+                .filter(|&offset| {
+                    let dest = &tail.content[offset + 1..];
+                    dest.contains(['"', '\''])
+                        || lines
+                            .pandoc_inline_continuation(last + 1)
+                            .is_some_and(|line| line.trim_start().starts_with(['"', '\'']))
+                })
+                .and_then(|_| {
+                    let closers = &index.link_closers;
+                    closers.get(closers.partition_point(|&line| line < next))
+                })
+                .copied()
+                .filter(|&line| line < end);
+            let Some(candidate) = code_candidate.max(link_candidate) else {
                 break consumed;
             };
 
-            // Grow the window for chains of spans that open another span on
-            // the closing line. Each probe can then scan the whole window.
+            // Grow the window geometrically for chains of spans and titles
+            // with internal parentheses. Each probe scans the whole window.
             let target = candidate.max((next + (next - start - 1)).min(end - 1));
 
             let before = next;

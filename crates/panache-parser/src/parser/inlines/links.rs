@@ -171,11 +171,11 @@ fn find_link_close_bracket(text: &str, start: usize, ctx: LinkScanContext) -> Op
 /// destinations (`<...>` may legitimately contain unbalanced parens — see
 /// spec example #499). Returns the byte offset of the closing `)` within the
 /// passed slice, or `None` if not found.
-fn find_dest_close_paren(remaining: &str, hugo_shortcodes: bool) -> Option<usize> {
+fn find_dest_close_paren(remaining: &str, ctx: LinkScanContext) -> Option<usize> {
     let bytes = remaining.as_bytes();
     let mut paren_depth = 0;
     let mut escape_next = false;
-    let mut in_quotes = false;
+    let mut quote = None;
     let mut in_angle = false;
     let mut i = 0;
 
@@ -188,7 +188,7 @@ fn find_dest_close_paren(remaining: &str, hugo_shortcodes: bool) -> Option<usize
             continue;
         }
 
-        if hugo_shortcodes
+        if ctx.hugo_shortcodes
             && b == b'{'
             && let Some(tag) = super::hugo::scan_tag(&remaining[i..]).filter(|tag| tag.complete)
         {
@@ -201,7 +201,7 @@ fn find_dest_close_paren(remaining: &str, hugo_shortcodes: bool) -> Option<usize
                 escape_next = true;
                 i += 1;
             }
-            b'<' if !in_quotes && !in_angle => {
+            b'<' if quote.is_none() && !in_angle => {
                 in_angle = true;
                 i += 1;
             }
@@ -209,15 +209,31 @@ fn find_dest_close_paren(remaining: &str, hugo_shortcodes: bool) -> Option<usize
                 in_angle = false;
                 i += 1;
             }
-            b'"' if !in_angle => {
-                in_quotes = !in_quotes;
+            b if quote == Some(b) => {
+                quote = None;
                 i += 1;
             }
-            b'(' if !in_quotes && !in_angle => {
+            b'"' if quote.is_none() && !in_angle => {
+                quote = Some(b);
+                i += 1;
+            }
+            b'\''
+                if ctx.dialect == crate::options::Dialect::Pandoc
+                    && quote.is_none()
+                    && !in_angle
+                    && paren_depth == 0
+                    && i > 0
+                    && (bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b'>')
+                    && !remaining[..i].trim().is_empty() =>
+            {
+                quote = Some(b);
+                i += 1;
+            }
+            b'(' if quote.is_none() && !in_angle => {
                 paren_depth += 1;
                 i += 1;
             }
-            b')' if !in_quotes && !in_angle => {
+            b')' if quote.is_none() && !in_angle => {
                 if paren_depth == 0 {
                     return Some(i);
                 }
@@ -353,7 +369,7 @@ pub(super) fn try_parse_inline_image_parts(
     let dest_start = after_bracket + 1;
     let remaining = &text[dest_start..];
 
-    let close_paren = find_dest_close_paren(remaining, ctx.hugo_shortcodes)?;
+    let close_paren = find_dest_close_paren(remaining, ctx)?;
     let dest_content = &remaining[..close_paren];
     let destination = parse_link_destination_parts(
         dest_content,
@@ -720,7 +736,7 @@ pub(super) fn try_parse_inline_link_parts(
     let dest_start = after_bracket + 1;
     let remaining = &text[dest_start..];
 
-    let close_paren = find_dest_close_paren(remaining, ctx.hugo_shortcodes)?;
+    let close_paren = find_dest_close_paren(remaining, ctx)?;
     let dest_content = &remaining[..close_paren];
     let destination = parse_link_destination_parts(dest_content, strict_dest, ctx.hugo_shortcodes)?;
 
