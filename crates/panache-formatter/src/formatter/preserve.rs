@@ -5,6 +5,7 @@
 //! prose whitespace. Verbatim content retains its original bytes.
 
 use super::FormatContext;
+use crate::config::Dialect;
 use crate::syntax::{
     BlockQuote, CodeSpan, LinkDestUrl, ListItem, SyntaxKind, SyntaxNode, SyntaxToken,
     text_without_line_prefixes,
@@ -217,7 +218,7 @@ fn collect(
                     } else {
                         source
                     };
-                    let text = if prefix == LinePrefix::Drop
+                    let mut text = if prefix == LinePrefix::Drop
                         && current.is_empty()
                         && matches!(token.kind(), SyntaxKind::TEXT | SyntaxKind::WHITESPACE)
                     {
@@ -226,6 +227,17 @@ fn collect(
                         &source
                     };
                     if prefix == LinePrefix::Drop {
+                        if current.is_empty()
+                            && !lines.is_empty()
+                            && token.kind() == SyntaxKind::TEXT
+                            && config.dialect() == Dialect::CommonMark
+                            && let Some(offset) = list_marker_escape_offset(&token, text)
+                        {
+                            // Rebuilding the container can expose a list marker in prose.
+                            current.push_str(&text[..offset]);
+                            current.push('\\');
+                            text = &text[offset..];
+                        }
                         append_verbatim_lines(text, lines, current);
                     } else {
                         current.push_str(text);
@@ -234,6 +246,29 @@ fn collect(
             },
         }
     }
+}
+
+fn list_marker_escape_offset(token: &SyntaxToken, text: &str) -> Option<usize> {
+    let (marker, rest) = text.split_once([' ', '\t'])?;
+    let starts_ordered_list = marker
+        .strip_suffix(['.', ')'])
+        .is_some_and(|number| number.len() <= 9 && number.trim_start_matches('0') == "1");
+    if !matches!(marker, "-" | "+" | "*") && !starts_ordered_list {
+        return None;
+    }
+
+    // An empty item cannot interrupt the paragraph. Its text can start in a
+    // separate token, for example when it begins with emphasis or a link.
+    let has_content = !rest.trim_matches([' ', '\t']).is_empty()
+        || std::iter::successors(token.next_token(), SyntaxToken::next_token)
+            .find(|next| next.kind() != SyntaxKind::WHITESPACE)
+            .is_some_and(|next| {
+                !matches!(
+                    next.kind(),
+                    SyntaxKind::NEWLINE | SyntaxKind::HARD_LINE_BREAK | SyntaxKind::BLANK_LINE
+                )
+            });
+    has_content.then_some(marker.len() - 1)
 }
 
 fn append_verbatim_lines(text: &str, lines: &mut Vec<String>, current: &mut String) {

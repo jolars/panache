@@ -806,8 +806,8 @@ finding specifies a different setting.
 - [x] Preserve literal `-` and `=` continuation lines in CommonMark semantic
   wrapping. Dedenting them could turn prose into a Setext heading
   (`commonmark-semantic-heading`, `commonmark-semantic-heading2`).
-- [ ] CommonMark preserve mode can promote a literal `-` in a lazy blockquote
-  continuation to a nested list. Both tabs and spaces trigger the change
+- [x] Keep literal list markers in CommonMark blockquote continuations with
+  `wrap = "preserve"`. Rebuilding the indentation could create a nested list
   (`commonmark-quote-lazy-list`, `commonmark-quote-lazy-list2`).
 - [ ] GFM display math inside a list or quote can become prose or nested list
   content on the second pass. For example, `- $$\n  a% b\n  +c\n  $$\n`

@@ -664,6 +664,7 @@ golden_test_cases!(
     blockquote_list_blanks,
     blockquote_list_blockquote,
     blockquote_list_preserve,
+    commonmark_quoted_list_continuation_markers,
     blockquote_list_item_atx_heading,
     blockquote_list_item_html_block,
     blockquote_multiline_table,
