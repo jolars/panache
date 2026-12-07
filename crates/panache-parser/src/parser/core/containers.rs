@@ -1729,6 +1729,26 @@ pub(super) fn plan<'a>(
             continue;
         }
 
+        if !commonmark
+            && sibling.is_none()
+            && matches!(planner.frames.get(matched), Some(Frame::Quote(_)))
+            && try_parse_definition_marker(remaining.trim_start_matches([' ', '\t'])).is_some()
+        {
+            let quote_end = matched
+                + planner.frames[matched..]
+                    .iter()
+                    .take_while(|frame| matches!(frame, Frame::Quote(_)))
+                    .count();
+            if matches!(planner.frames.get(quote_end), Some(Frame::List { .. })) {
+                // Pandoc ends the list at a lazy definition marker but keeps
+                // the marker as prose in the enclosing quote.
+                planner.close_to(quote_end);
+                planner.push_lazy_text(remaining, prefixes, matched);
+                pos += 1;
+                continue;
+            }
+        }
+
         if (after_html || after_marked_blank)
             && planner.paragraph.is_empty()
             && sibling.is_none()

@@ -718,7 +718,7 @@ finding specifies a different setting.
   Inserting a space before its attributes moves the ID to the heading for
   inline code, links, and images (`inline-attribute-heading`,
   `inline-link-attribute-heading`, `inline-image-attribute-heading`).
-- [ ] Preserve a paragraph following a quoted list. Formatting makes the text
+- [x] Preserve a paragraph following a quoted list. Formatting makes the text
   beginning with `:` part of the list item (`joined-list-definition`).
 - [x] Preserve a trailing space within emphasis. Pandoc keeps it as part of the
   emphasized content (`trailing-emphasis-whitespace`).

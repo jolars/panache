@@ -1,9 +1,9 @@
 //! Recognition and continuation of definition lists and footnote bodies.
 
 use super::{
-    ContainerPrefix, FOOTNOTE_INDENT_COLUMNS, Frame, ParserOptions, PrefixCursor, StrippedLines,
-    byte_index_at_column, container_ops, count_blockquote_markers, is_blank_line, leading_indent,
-    list_tail, pandoc_list_continues, quote_prefix, try_parse_definition_marker,
+    ContainerPrefix, FOOTNOTE_INDENT_COLUMNS, Frame, ParserOptions, PrefixCursor, StripOp,
+    StrippedLines, byte_index_at_column, container_ops, count_blockquote_markers, is_blank_line,
+    leading_indent, list_tail, pandoc_list_continues, quote_prefix, try_parse_definition_marker,
 };
 use crate::parser::blocks::definition_lists::next_line_is_definition_marker;
 use crate::parser::blocks::reference_links::try_parse_footnote_marker;
@@ -64,6 +64,22 @@ pub(super) fn definition_term(
         next_line_is_definition_marker(&StrippedLines::new(lines, pos, &prefix), pos, options)?;
     let marker_line = lines[pos + 1 + blanks];
     let quote_depth = prefix.bq_depth();
+    if options.dialect == crate::Dialect::Pandoc && quote_depth > 0 {
+        let matched = ContainerPrefix::match_required_ops(marker_line, prefix.ops());
+        let missing = &prefix.ops()[matched.matched_ops..];
+        if matches!(missing.first(), Some(StripOp::BlockQuoteMarker))
+            && matches!(
+                missing
+                    .iter()
+                    .find(|op| !matches!(op, StripOp::BlockQuoteMarker)),
+                Some(StripOp::ListAdvance(_))
+            )
+        {
+            // A lazy marker ends the quoted list instead of turning its
+            // last item into a definition term.
+            return None;
+        }
+    }
     if (blanks > 0
         && quote_depth > 0
         && lines[pos + 1..=pos + 1 + blanks].iter().any(|line| {

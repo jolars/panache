@@ -303,6 +303,36 @@ fn lazy_definition_marker_stays_inside_blockquote() {
 }
 
 #[test]
+fn lazy_definition_marker_ends_list_inside_quote() {
+    for (input, depth) in [
+        ("> - x\n: y\n", 1),
+        ("> > - x\n> ~ y\n", 2),
+        ("> - - x\n    : y\n", 1),
+        ("> -\n: y\n", 1),
+    ] {
+        let tree = parse_blocks(input);
+        assert_eq!(tree.text().to_string(), input);
+        let mut quote = tree;
+        for _ in 0..depth {
+            quote = quote
+                .children()
+                .find(|child| child.kind() == SyntaxKind::BLOCK_QUOTE)
+                .expect("block quote");
+        }
+        let blocks: Vec<_> = quote
+            .children()
+            .map(|child| child.kind())
+            .filter(|kind| *kind != SyntaxKind::BLOCK_QUOTE_MARKER)
+            .collect();
+        assert_eq!(
+            blocks,
+            [SyntaxKind::LIST, SyntaxKind::PARAGRAPH],
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
 fn lazy_definition_marker_stays_inside_nested_blockquote() {
     assert_quoted_definition_list("> > a\n: b\n", 2, "a", "b");
 }

@@ -526,6 +526,7 @@ golden_test_cases!(
     pandoc_quoted_tab_code,
     pandoc_indented_code_in_quoted_div,
     lazy_html_in_quote,
+    joined_list_definition,
     indented_raw_html,
     indented_pre_tab,
     commonmark_empty_nested_list_at_eof,

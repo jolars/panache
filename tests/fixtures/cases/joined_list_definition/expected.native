@@ -1,0 +1,5 @@
+[ BlockQuote
+    [ BulletList [ [ Plain [ Str "x" ] ] ]
+    , Para [ Str ":" , Space , Str "y" ]
+    ]
+]

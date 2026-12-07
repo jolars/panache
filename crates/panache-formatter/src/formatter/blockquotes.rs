@@ -6,6 +6,7 @@ use crate::formatter::preserve::{
 };
 use crate::formatter::utils::is_block_element;
 use crate::syntax::{Alert, AstNode, HtmlBlock, MystDirective, SyntaxKind, SyntaxNode};
+use panache_parser::parser::blocks::definition_lists::try_parse_definition_marker;
 
 impl Formatter {
     pub(super) fn format_block_quote(&mut self, node: &SyntaxNode, indent: usize) {
@@ -72,7 +73,6 @@ impl Formatter {
                         }
                         continue;
                     }
-                    let para_start = self.output.len();
                     let mut lines = match wrap_mode {
                         WrapMode::Preserve => preserve_lines_unprefixed(child, &self.config),
                         WrapMode::Reflow => {
@@ -83,6 +83,20 @@ impl Formatter {
                         WrapMode::Semantic => self.semantic_lines_for_paragraph(child),
                     };
                     self.guard_reference_definition_start(&mut lines);
+                    if self.config.dialect() == panache_parser::Dialect::Pandoc
+                        && child
+                            .prev_sibling()
+                            .is_some_and(|prev| prev.kind() == SyntaxKind::LIST)
+                        && lines
+                            .first()
+                            .is_some_and(|line| try_parse_definition_marker(line).is_some())
+                    {
+                        // The escaped marker would be lazy list-item prose
+                        // without a blank line to close the list first.
+                        self.output.push_str(&blank_prefix);
+                        self.output.push('\n');
+                    }
+                    let para_start = self.output.len();
                     let mut literal_prefixes = if wrap_mode == WrapMode::Preserve
                         && self.config.dialect() == panache_parser::Dialect::CommonMark
                     {
