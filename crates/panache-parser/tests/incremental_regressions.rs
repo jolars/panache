@@ -78,6 +78,25 @@ fn closing_code_span_can_extend_an_earlier_atx_heading() {
     check_incremental(&before, (end, end), "`");
 }
 
+#[test]
+fn lazy_quote_can_turn_a_code_fence_closer_into_an_opener() {
+    let before = format!(
+        "Intro.\n```{{r}}\nx\n```\n\nNext.\n```r\n```\n\n{}",
+        "Tail paragraph.\n\n".repeat(20),
+    );
+    check_incremental(&before, (0, 0), "> ");
+}
+
+#[test]
+fn editing_a_plain_language_label_reuses_a_closed_code_block() {
+    let before = format!(
+        "``` html\n<div>Content</div>\n```\n\n{}",
+        "Tail paragraph.\n\n".repeat(20),
+    );
+    let language_start = before.find("html").unwrap();
+    check_incremental_strategy(&before, (language_start, language_start), "z", "region");
+}
+
 fn check_incremental_strategy(
     before: &str,
     old_edit: (usize, usize),

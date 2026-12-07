@@ -64,6 +64,7 @@ use std::{borrow::Cow, collections::HashSet, ops::Range, sync::Arc};
 use rowan::Language;
 
 use super::core::{ParseOrigin, parse_with_origin};
+use super::inlines::code_spans::bare_backtick_run;
 use super::inlines::refdef_map::definition_labels;
 use crate::options::{Dialect, ParserOptions};
 #[cfg(test)]
@@ -2004,12 +2005,10 @@ fn parse_fragment_at(
 ///
 /// The guard is a *comparison*, not a ban: when the region's old and new text
 /// carry the same pairing lines, the whole document's sequence of them is
-/// unchanged (the prefix and suffix are byte-identical), so every pairing
-/// anywhere resolves exactly as it did. That admits the common case -- editing
-/// prose, or a table cell, or a line inside a code block -- and declines only an
-/// edit that actually adds, removes, or alters a delimiter. It costs O(region)
-/// and, unlike the prefix scan it replaces, nothing at all in the document's
-/// size, which is what keeps a keystroke's cost independent of where it lands.
+/// unchanged (the prefix and suffix are byte-identical). The fragment must
+/// also retain the role of any previously recognized code fences. A container
+/// edit can expose a bare closer as a new opener without changing the line's
+/// bytes.
 fn long_range_pairing_lines(text: &str, hugo_shortcodes: bool) -> Vec<&str> {
     let mut lines: Vec<_> = text
         .lines()
@@ -2048,6 +2047,81 @@ fn long_range_pairing_lines(text: &str, hugo_shortcodes: bool) -> Vec<&str> {
         }
     }
     lines
+}
+
+/// An alphabetic edit to the bare language label of a closed top-level code
+/// block preserves the marker and leaves the line valid as an opener only.
+fn edits_closed_code_fence_language(
+    old_tree: &SyntaxNode,
+    old_region: &str,
+    fragment: &str,
+    region_start: usize,
+    edit: EditRanges,
+    options: &ParserOptions,
+) -> bool {
+    use super::blocks::code_blocks::{is_gfm_math_fence, try_parse_fence_open};
+
+    if options.dialect != Dialect::Pandoc {
+        return false;
+    }
+
+    let start = edit.old.0 - region_start;
+    let old_end = edit.old.1 - region_start;
+    let new_end = edit.new.1 - region_start;
+    let alphabetic = |text: Option<&str>| {
+        text.is_some_and(|text| text.bytes().all(|byte| byte.is_ascii_alphabetic()))
+    };
+    if !alphabetic(old_region.get(start..old_end)) || !alphabetic(fragment.get(start..new_end)) {
+        return false;
+    }
+
+    let line_start = old_region[..start].rfind('\n').map_or(0, |pos| pos + 1);
+    let offset = rowan::TextSize::from((region_start + line_start) as u32);
+    let Some(block) = old_tree
+        .child_or_token_at_range(rowan::TextRange::at(offset, 1.into()))
+        .and_then(rowan::NodeOrToken::into_node)
+    else {
+        return false;
+    };
+    if block.kind() != SyntaxKind::CODE_BLOCK
+        || block.text_range().start() != offset
+        || !block
+            .children()
+            .any(|child| child.kind() == SyntaxKind::CODE_FENCE_CLOSE)
+    {
+        return false;
+    }
+
+    [old_region, fragment].into_iter().all(|text| {
+        text[line_start..].lines().next().is_some_and(|line| {
+            try_parse_fence_open(line, options.dialect).is_some_and(|fence| {
+                let language = fence.info_string.trim();
+                !language.is_empty()
+                    && language.bytes().all(|byte| byte.is_ascii_alphabetic())
+                    && !(options.extensions.tex_math_gfm && is_gfm_math_fence(&fence))
+            })
+        })
+    })
+}
+
+fn bare_backtick_contexts<'a>(
+    text: &'a str,
+    tree: &'a SyntaxNode,
+    offset: usize,
+) -> impl Iterator<Item = Vec<SyntaxKind>> + 'a {
+    text.split_inclusive('\n')
+        .scan(offset, |offset, line| {
+            let start = *offset;
+            *offset += line.len();
+            Some((start, line))
+        })
+        .filter_map(move |(start, line)| {
+            bare_backtick_run(line)?;
+            let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+            let at = rowan::TextSize::from((start + indent) as u32);
+            let marker = tree.covering_element(rowan::TextRange::at(at, 1.into()));
+            Some(marker.ancestors().map(|node| node.kind()).collect())
+        })
 }
 
 /// Merge the previous errors with a bounded region reparse's own.
@@ -2141,9 +2215,9 @@ fn merge_region_errors(
 ///   fragment leaves open swallows greedily, so it eats the immediate neighbour
 ///   first and cannot hide: the neighbour then straddles the seam or fails to
 ///   come back byte-identical.
-/// * **Terminator-seeking lookahead is caught by
-///   [`long_range_pairing_lines`],** which is the only class that reaches past
-///   one neighbour.
+/// * **Terminator-seeking lookahead is checked by
+///   [`long_range_pairing_lines`] and the context of bare backtick runs.**
+///   It can reach past the immediate neighbour.
 ///
 /// Every check is a decline. `None` costs the caller the window tiers it would
 /// have tried anyway.
@@ -2229,13 +2303,37 @@ fn reparse_region(
     {
         return None;
     }
-    if long_range_pairing_lines(&old_region, config.extensions.hugo_shortcodes)
-        != long_range_pairing_lines(fragment, config.extensions.hugo_shortcodes)
+    let old_pairing_lines =
+        long_range_pairing_lines(&old_region, config.extensions.hugo_shortcodes);
+    if old_pairing_lines != long_range_pairing_lines(fragment, config.extensions.hugo_shortcodes)
+        && !edits_closed_code_fence_language(
+            old_tree,
+            &old_region,
+            fragment,
+            region.start,
+            EditRanges {
+                old: old_edit,
+                new: new_edit,
+            },
+            config,
+        )
     {
         return None;
     }
 
     let (frag_tree, frag_errors) = parse_fragment_at(fragment, region.start, config);
+    // A bare run can close inline code in both the old and fragment trees
+    // but open a code block when the full parser sees a distant closer.
+    // Moving the run between containers changes that precedence in Pandoc.
+    if config.dialect == Dialect::Pandoc
+        && old_pairing_lines
+            .iter()
+            .any(|line| bare_backtick_run(line).is_some())
+        && !bare_backtick_contexts(&old_region, old_tree, region.start)
+            .eq(bare_backtick_contexts(fragment, &frag_tree, 0))
+    {
+        return None;
+    }
     let frag_children = green_children(&frag_tree);
     let old_children = green_children(old_tree);
 
