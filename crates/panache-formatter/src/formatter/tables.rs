@@ -7,7 +7,7 @@ use crate::formatter::inline_layout::{byte_index_at_column, expand_tabs_from_col
 use crate::formatter::sentence_wrap::{ResolvedProfile, SentenceProfileCache, split_sentence_text};
 use crate::syntax::{
     AstNode, GridTable, List, PipeTable, SyntaxKind, SyntaxNode, SyntaxToken, TableAlignment,
-    TableCell, TableRowNode, text_without_line_prefixes,
+    TableCaption, TableCell, TableRowNode, text_without_line_prefixes,
 };
 use panache_parser::analyze_grid;
 use panache_parser::grid_layout::{grid_char_width, grid_column_slice, grid_display_width};
@@ -132,17 +132,19 @@ fn indent_simple_or_multiline_table(
     indent_table_block(block, block_indent)
 }
 
+fn table_lines_have_prefix(block: &str, prefix: &str) -> bool {
+    block
+        .lines()
+        .filter(|line| !line.is_empty())
+        .all(|line| line.starts_with(prefix))
+}
+
 fn indent_table_block(block: &str, indent: usize) -> String {
     if indent == 0 {
         return block.to_string();
     }
     let prefix = " ".repeat(indent);
-
-    let already_indented = block
-        .lines()
-        .filter(|line| !line.is_empty())
-        .all(|line| line.starts_with(&prefix));
-    if already_indented {
+    if table_lines_have_prefix(block, &prefix) {
         return block.to_string();
     }
 
@@ -2314,6 +2316,28 @@ fn format_multiline_table(
                     .any(|line| line.trim_end().width() > end.saturating_sub(start))
             })
     }) {
+        // A top-level caption can start at column zero while its table is
+        // already indented. Inside a container, the caption needs its prefix.
+        if indent == 0
+            && node
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::DOCUMENT)
+            && node
+                .children()
+                .any(|child| TableCaption::can_cast(child.kind()))
+        {
+            let table_body: String = node
+                .children_with_tokens()
+                .filter(|child| {
+                    child.kind() != SyntaxKind::BLANK_LINE && !TableCaption::can_cast(child.kind())
+                })
+                .map(|child| child.to_string())
+                .collect();
+            let prefix = " ".repeat(top_level_table_indent(node, config));
+            if !prefix.is_empty() && table_lines_have_prefix(&table_body, &prefix) {
+                return raw_table;
+            }
+        }
         return indent_simple_or_multiline_table(&raw_table, node, config, indent);
     }
 
