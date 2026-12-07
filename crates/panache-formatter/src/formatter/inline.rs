@@ -1,5 +1,5 @@
 use super::FormatContext;
-use crate::config::{Dialect, MathDelimiterStyle, MathMode};
+use crate::config::{Dialect, MathDelimiterStyle, MathMode, TabStopMode};
 use crate::formatter::Formatter;
 use crate::formatter::core::{normalize_attribute_text, normalize_span_attributes};
 use crate::formatter::math::{self, MathContext, MathFormatOptions};
@@ -7,7 +7,8 @@ use crate::formatter::shortcodes::format_shortcode;
 use crate::formatter::smart::smart_token_text;
 use crate::syntax::{
     DisplayMath, Figure, ImageAlt, InlineMath, InlineNode, LinkText, SyntaxKind, SyntaxNode,
-    SyntaxToken, UnresolvedReference, code_span_payload, text_without_line_prefixes,
+    SyntaxToken, UnresolvedReference, code_span_payload, commonmark_code_span_payload,
+    text_without_line_prefixes,
 };
 use rowan::NodeOrToken;
 use rowan::ast::AstNode;
@@ -56,7 +57,7 @@ impl Formatter {
     }
 }
 
-/// Expand a code span's tabs, the way a reader sees them.
+/// Expand a code span's tabs the way Pandoc sees them.
 ///
 /// Tabs are expanded before the reader runs, so each one is worth however many
 /// columns it takes to reach the next stop *from its column in the source
@@ -74,16 +75,24 @@ fn expand_tabs_code_span(node: &SyntaxNode, config: &FormatContext) -> String {
         .unwrap_or_else(|| code_span_payload(node, config.tab_width))
 }
 
-fn join_commonmark_code_span_lines(mut content: &str) -> String {
+fn join_commonmark_code_span_lines(mut content: &str, trim_continuation_indent: bool) -> String {
     let mut joined = String::with_capacity(content.len());
-    while let Some(line_end) = content.find(['\r', '\n']) {
-        joined.push_str(&content[..line_end]);
+    let endings: &[_] = if trim_continuation_indent {
+        &['\r', '\n']
+    } else {
+        &['\n']
+    };
+    while let Some(line_end) = content.find(endings) {
+        let line = &content[..line_end];
+        joined.push_str(line.strip_suffix('\r').unwrap_or(line));
         joined.push(' ');
         let line_ending = &content[line_end..];
-        let next_line = line_ending
+        content = line_ending
             .strip_prefix("\r\n")
             .unwrap_or(&line_ending[1..]);
-        content = next_line.trim_start_matches([' ', '\t']);
+        if trim_continuation_indent {
+            content = content.trim_start_matches([' ', '\t']);
+        }
     }
     joined.push_str(content);
     joined
@@ -342,34 +351,38 @@ fn format_inline_node_with_options(
                 }
             }
 
-            let pandoc_multiline_heading = multiline
-                && config.dialect() == Dialect::Pandoc
-                && node
-                    .ancestors()
-                    .any(|ancestor| ancestor.kind() == SyntaxKind::HEADING);
-            let content = if matches!(config.tab_stops, crate::config::TabStopMode::Preserve)
-                && !pandoc_multiline_heading
-            {
-                content
-            } else {
-                expand_tabs_code_span(node, config)
-            };
-            let mut normalized_content = if config.dialect() == Dialect::CommonMark
-                && content.contains(['\n', '\r'])
-                && !node.ancestors().any(|ancestor| {
-                    matches!(
-                        ancestor.kind(),
-                        SyntaxKind::BLOCK_QUOTE | SyntaxKind::LIST_ITEM
-                    )
-                }) {
-                // CommonMark removes continuation indentation before parsing
-                // paragraph inlines. Lazy list and quote lines can retain it.
-                join_commonmark_code_span_lines(&content)
-            } else if multiline {
-                content.replace('\n', " ")
-            } else {
-                content
-            };
+            // Pandoc expands tabs before parsing inlines. CommonMark retains
+            // tabs in the code span's literal content.
+            let content =
+                if config.dialect() == Dialect::CommonMark && multiline && content.contains('\t') {
+                    commonmark_code_span_payload(node)
+                } else if config.dialect() == Dialect::Pandoc
+                    && (config.tab_stops == TabStopMode::Normalize
+                        || multiline
+                            && node
+                                .ancestors()
+                                .any(|ancestor| ancestor.kind() == SyntaxKind::HEADING))
+                {
+                    expand_tabs_code_span(node, config)
+                } else {
+                    content
+                };
+            let mut normalized_content =
+                if config.dialect() == Dialect::CommonMark && content.contains(['\n', '\r']) {
+                    // CommonMark removes continuation indentation before parsing
+                    // paragraph inlines. Lazy list and quote lines can retain it.
+                    let trim_continuation_indent = !node.ancestors().any(|ancestor| {
+                        matches!(
+                            ancestor.kind(),
+                            SyntaxKind::BLOCK_QUOTE | SyntaxKind::LIST_ITEM
+                        )
+                    });
+                    join_commonmark_code_span_lines(&content, trim_continuation_indent)
+                } else if multiline {
+                    content.replace('\n', " ")
+                } else {
+                    content
+                };
             if collapse_block_chunk
                 || (config.dialect() == panache_parser::Dialect::Pandoc
                     && multiline

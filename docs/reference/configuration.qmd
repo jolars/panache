@@ -873,9 +873,9 @@ tab-width = 4
 ```
 
 `normalize`
-:   Convert tabs to spaces using `tab-width` (default 4). Code spans use each
-    tab's column in the source line, including container prefixes and table
-    columns, to preserve their literal content.
+:   Convert tabs to spaces using `tab-width` (default 4). CommonMark code spans
+    keep literal tabs. Pandoc expands tabs in code spans based on their columns
+    in the source line, including container prefixes and table columns.
 
 `preserve`
 :   Preserve tabs in literal code spans and in fenced or indented code blocks.

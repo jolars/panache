@@ -7,8 +7,10 @@
 //! therefore loses information, which is why both the pandoc-native projector
 //! and the formatter go through [`code_span_payload`] instead.
 
-use crate::parser::utils::container_stack::FOOTNOTE_INDENT_COLUMNS;
-use crate::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
+use crate::parser::utils::container_stack::{
+    FOOTNOTE_INDENT_COLUMNS, leading_indent_from, match_indent,
+};
+use crate::syntax::{AstNode, ListItem, SyntaxKind, SyntaxNode, SyntaxToken};
 use rowan::NodeOrToken;
 
 /// The content of the `INLINE_CODE` node `node`, with tabs expanded the way
@@ -59,6 +61,68 @@ pub fn code_span_payload(node: &SyntaxNode, tab_width: usize) -> String {
         }
     }
     out
+}
+
+/// Copy literal code tabs while applying CommonMark's continuation indentation.
+pub fn commonmark_code_span_payload(node: &SyntaxNode) -> String {
+    let ancestors: Vec<_> = node.ancestors().collect();
+    let mut list_columns = Vec::new();
+    let mut quote_depth = 0;
+    for ancestor in ancestors.into_iter().rev() {
+        if ancestor.kind() == SyntaxKind::BLOCK_QUOTE {
+            quote_depth += 1;
+        } else if let Some(column) =
+            ListItem::cast(ancestor).and_then(|item| item.source_content_column(false))
+        {
+            list_columns.push((quote_depth, column));
+        }
+    }
+
+    let mut output = String::new();
+    let mut prefix = String::new();
+    let mut continuation = false;
+    for token in node
+        .children_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+    {
+        if token.kind() == SyntaxKind::LINE_PREFIX {
+            prefix.push_str(token.text());
+        } else if token.kind() == SyntaxKind::INLINE_CODE_CONTENT {
+            for mut line in token.text().split_inclusive('\n') {
+                if continuation {
+                    let column = advance_columns(&prefix, 0, 4);
+                    let (indent, bytes) = leading_indent_from(line, column);
+                    if line[..bytes].contains('\t') {
+                        let marked_quotes = prefix.bytes().filter(|&b| b == b'>').count();
+                        let list_column = list_columns
+                            .iter()
+                            .rev()
+                            .find(|&&(depth, _)| depth <= marked_quotes)
+                            .map_or(0, |&(_, column)| column);
+                        if marked_quotes == quote_depth && column + indent >= list_column {
+                            line = &line[bytes..];
+                        } else if column < list_column && column + indent >= list_column {
+                            // A tab crossing the list indent leaves spaces on a lazy quote line.
+                            let width = list_column - column;
+                            let matched = match_indent(line, column, width);
+                            let leftover = matched.columns + matched.straddling_tab_width - width;
+                            output.extend(std::iter::repeat_n(' ', leftover));
+                            line = &line[matched.bytes_through_tab()..];
+                        } else if prefix.ends_with('>') && line.starts_with('\t') {
+                            // A present quote marker takes one column of padding
+                            // even when an inner quote marker is missing.
+                            output.extend(std::iter::repeat_n(' ', 3 - column % 4));
+                            line = &line[1..];
+                        }
+                    }
+                    prefix.clear();
+                }
+                output.push_str(line);
+                continuation = line.ends_with('\n');
+            }
+        }
+    }
+    output
 }
 
 fn expand_span_tabs(

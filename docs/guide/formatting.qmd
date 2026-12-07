@@ -220,7 +220,7 @@ Output
     ```
     ````
 
-Tabs become spaces by default. To keep tabs in code, set
+CommonMark code spans keep literal tabs. To keep tabs in code blocks, set
 [`tab-stops = "preserve"`](../reference/configuration.qmd#tab-stops). This keeps
 tabs in the code when Panache converts indented code in a blockquote or list
 item to a fence. It also keeps tabs in an unclosed fence when the enclosing list

@@ -668,9 +668,8 @@ finding specifies a different setting.
 - [x] Preserve the literal text of a multiline code span in a top-level
   paragraph. Formatting added a space to the content read by cmark
   (`multiline-code-span`).
-- [ ] Decide whether default tab normalization should apply to literal code
-  spans. It changes tab bytes to spaces. The preserve setting retains the
-  tab (`literal-code-tab`).
+- [x] Preserve literal tabs in CommonMark code spans under default tab
+  normalization (`literal-code-tab`).
 - [x] Preserve a multiline code span's content inside a blockquote with
   `wrap = "preserve"`. Adding the missing quote marker removes a space from
   the span (`multiline-code-span-containers`).
