@@ -856,6 +856,8 @@ golden_test_cases!(
     list_item_leading_fenced_div,
     list_item_nested_div_close,
     list_item_simple_table_caption,
+    list_item_pipe_table_literal_caption,
+    list_item_simple_table_non_ascii_caption,
     list_item_table_first_bullet,
     list_item_table_first_pipeless,
     list_item_table_under_bare_marker,
