@@ -1520,6 +1520,28 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
         walk_content_line_prefix(self.prefix, self.raw[i], None)
     }
 
+    /// Pandoc keeps short list indents in inline content. A tab straddling a
+    /// list column also stays in the payload, where its residual width is
+    /// recovered from its source column.
+    pub(crate) fn pandoc_inline_continuation(&self, i: usize) -> Option<&'a str> {
+        let line = self.raw[i];
+        let projection = project_content_prefix(self.prefix, line, true, true);
+        let tail = projection.tail(line);
+        if matches!(
+            self.prefix.ops().get(projection.matched_ops),
+            Some(StripOp::BlockQuoteMarker)
+        ) && tail.starts_with('>')
+        {
+            // An indented marker beyond the quote's indent limit ends it.
+            return None;
+        }
+        if projection.source_column > projection.column && line[..projection.bytes].ends_with('\t')
+        {
+            return Some(&line[projection.bytes - 1..]);
+        }
+        Some(tail)
+    }
+
     /// Emit the continuation-line container prefix for the line at
     /// ABSOLUTE index `i` as kind-tagged tokens, returning the
     /// post-prefix tail. A faithful walk of [`ContainerPrefix::ops`] in

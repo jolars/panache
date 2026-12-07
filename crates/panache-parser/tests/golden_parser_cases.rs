@@ -792,6 +792,7 @@ golden_test_cases!(
     atx_closing_run_and_attributes,
     atx_empty_with_closing_fence,
     atx_inline_attributes_pandoc,
+    atx_heading_multiline_code,
     atx_heading_in_quoted_list_item_commonmark,
     atx_heading_in_quoted_list_item_pandoc,
     atx_in_lazy_blockquote_paragraph_pandoc,

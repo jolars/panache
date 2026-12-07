@@ -774,8 +774,8 @@ finding specifies a different setting.
 - [x] Preserve literal spaces inside a `<pre>` block in a tab-indented list.
   Changing the list marker's padding inserts spaces into the raw content
   (`indented-pre-tab`).
-- [ ] Preserve a multiline code span in an ATX heading. Formatting splits it
-  into a heading and a paragraph and changes the generated heading ID
+- [x] Preserve a multiline code span in an ATX heading. Formatting split it into
+  a heading and a paragraph and changed the generated heading ID
   (`atx-heading-multiline-code`).
 - [ ] Preserve a multiline link title in an ATX heading. Formatting splits it
   into a heading and a paragraph, loses the link, and changes the generated

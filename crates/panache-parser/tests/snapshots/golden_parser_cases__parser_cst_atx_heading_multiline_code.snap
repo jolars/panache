@@ -1,0 +1,188 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..294
+  HEADING@0..8
+    ATX_HEADING_MARKER@0..1
+      ATX_HEADING_MARKER@0..1 "#"
+    WHITESPACE@1..2 " "
+    HEADING_CONTENT@2..7
+      INLINE_CODE@2..7
+        INLINE_CODE_MARKER@2..3 "`"
+        INLINE_CODE_CONTENT@3..6 "x\ny"
+        INLINE_CODE_MARKER@6..7 "`"
+    NEWLINE@7..8 "\n"
+  BLANK_LINE@8..9
+    BLANK_LINE@8..9 "\n"
+  HEADING@9..47
+    ATX_HEADING_MARKER@9..11
+      ATX_HEADING_MARKER@9..11 "##"
+    WHITESPACE@11..12 " "
+    HEADING_CONTENT@12..43
+      INLINE_CODE@12..43
+        INLINE_CODE_MARKER@12..14 "``"
+        INLINE_CODE_CONTENT@14..32 "outer\n`inner`\ncode"
+        INLINE_CODE_MARKER@32..34 "``"
+        ATTRIBUTE@34..43
+          TEXT@34..35 "{"
+          ATTR_CLASS@35..42 ".sample"
+          TEXT@42..43 "}"
+    WHITESPACE@43..44 " "
+    ATX_HEADING_MARKER@44..46 "##"
+    NEWLINE@46..47 "\n"
+  BLANK_LINE@47..48
+    BLANK_LINE@47..48 "\n"
+  BLOCK_QUOTE@48..74
+    BLOCK_QUOTE_MARKER@48..49 ">"
+    WHITESPACE@49..50 " "
+    HEADING@50..74
+      ATX_HEADING_MARKER@50..53
+        ATX_HEADING_MARKER@50..53 "###"
+      WHITESPACE@53..54 " "
+      HEADING_CONTENT@54..73
+        EMPHASIS@54..73
+          EMPHASIS_MARKER@54..55 "*"
+          TEXT@55..57 "A "
+          INLINE_CODE@57..72
+            INLINE_CODE_MARKER@57..58 "`"
+            INLINE_CODE_CONTENT@58..65 "quoted\n"
+            LINE_PREFIX@65..67 "> "
+            INLINE_CODE_CONTENT@67..71 "span"
+            INLINE_CODE_MARKER@71..72 "`"
+          EMPHASIS_MARKER@72..73 "*"
+      NEWLINE@73..74 "\n"
+  BLANK_LINE@74..75
+    BLANK_LINE@74..75 "\n"
+  LIST@75..98
+    LIST_ITEM@75..98
+      LIST_MARKER@75..76 "-"
+      WHITESPACE@76..77 " "
+      HEADING@77..98
+        ATX_HEADING_MARKER@77..81
+          ATX_HEADING_MARKER@77..81 "####"
+        WHITESPACE@81..82 " "
+        HEADING_CONTENT@82..97
+          INLINE_CODE@82..97
+            INLINE_CODE_MARKER@82..83 "`"
+            INLINE_CODE_CONTENT@83..88 "list\n"
+            LINE_PREFIX@88..90 "  "
+            INLINE_CODE_CONTENT@90..96 "  span"
+            INLINE_CODE_MARKER@96..97 "`"
+        NEWLINE@97..98 "\n"
+  BLANK_LINE@98..99
+    BLANK_LINE@98..99 "\n"
+  BLOCK_QUOTE@99..132
+    BLOCK_QUOTE_MARKER@99..100 ">"
+    WHITESPACE@100..101 " "
+    LIST@101..132
+      LIST_ITEM@101..132
+        LIST_MARKER@101..102 "-"
+        WHITESPACE@102..103 " "
+        HEADING@103..132
+          ATX_HEADING_MARKER@103..108
+            ATX_HEADING_MARKER@103..108 "#####"
+          WHITESPACE@108..109 " "
+          HEADING_CONTENT@109..131
+            INLINE_CODE@109..131
+              INLINE_CODE_MARKER@109..110 "`"
+              INLINE_CODE_CONTENT@110..122 "quoted list\n"
+              LINE_PREFIX@122..126 ">   "
+              INLINE_CODE_CONTENT@126..130 "span"
+              INLINE_CODE_MARKER@130..131 "`"
+          NEWLINE@131..132 "\n"
+  BLANK_LINE@132..133
+    BLANK_LINE@132..133 "\n"
+  BLOCK_QUOTE@133..176
+    BLOCK_QUOTE_MARKER@133..134 ">"
+    WHITESPACE@134..135 " "
+    HEADING@135..176
+      ATX_HEADING_MARKER@135..137
+        ATX_HEADING_MARKER@135..137 "##"
+      WHITESPACE@137..138 " "
+      HEADING_CONTENT@138..162
+        INLINE_CODE@138..162
+          INLINE_CODE_MARKER@138..139 "`"
+          INLINE_CODE_CONTENT@139..144 "with\n"
+          LINE_PREFIX@144..146 "> "
+          INLINE_CODE_CONTENT@146..150 "===\n"
+          LINE_PREFIX@150..152 "> "
+          INLINE_CODE_CONTENT@152..161 "underline"
+          INLINE_CODE_MARKER@161..162 "`"
+      WHITESPACE@162..163 " "
+      ATTRIBUTE@163..175
+        TEXT@163..164 "{"
+        ATTR_ID@164..174 "#underline"
+        TEXT@174..175 "}"
+      NEWLINE@175..176 "\n"
+  BLANK_LINE@176..177
+    BLANK_LINE@176..177 "\n"
+  LIST@177..220
+    LIST_ITEM@177..198
+      LIST_MARKER@177..178 "-"
+      WHITESPACE@178..179 " "
+      HEADING@179..198
+        ATX_HEADING_MARKER@179..183
+          ATX_HEADING_MARKER@179..183 "####"
+        WHITESPACE@183..184 " "
+        HEADING_CONTENT@184..197
+          INLINE_CODE@184..197
+            INLINE_CODE_MARKER@184..185 "`"
+            INLINE_CODE_CONTENT@185..196 "tab\n\tindent"
+            INLINE_CODE_MARKER@196..197 "`"
+        NEWLINE@197..198 "\n"
+    LIST_ITEM@198..220
+      LIST_MARKER@198..199 "-"
+      WHITESPACE@199..200 " "
+      HEADING@200..220
+        ATX_HEADING_MARKER@200..204
+          ATX_HEADING_MARKER@200..204 "####"
+        WHITESPACE@204..205 " "
+        HEADING_CONTENT@205..219
+          INLINE_CODE@205..219
+            INLINE_CODE_MARKER@205..206 "`"
+            INLINE_CODE_CONTENT@206..218 "lazy\n indent"
+            INLINE_CODE_MARKER@218..219 "`"
+        NEWLINE@219..220 "\n"
+  BLANK_LINE@220..221
+    BLANK_LINE@220..221 "\n"
+  HEADING@221..262
+    ATX_HEADING_MARKER@221..223
+      ATX_HEADING_MARKER@221..223 "##"
+    WHITESPACE@223..224 " "
+    HEADING_CONTENT@224..251
+      INLINE_CODE@224..237
+        INLINE_CODE_MARKER@224..225 "`"
+        INLINE_CODE_CONTENT@225..236 "chain\nfirst"
+        INLINE_CODE_MARKER@236..237 "`"
+      TEXT@237..238 " "
+      INLINE_CODE@238..251
+        INLINE_CODE_MARKER@238..239 "`"
+        INLINE_CODE_CONTENT@239..250 "second\npart"
+        INLINE_CODE_MARKER@250..251 "`"
+    WHITESPACE@251..252 " "
+    ATTRIBUTE@252..261
+      TEXT@252..253 "{"
+      ATTR_KEY_VALUE@253..260
+        ATTR_KEY@253..256 "key"
+        TEXT@256..257 "="
+        ATTR_VALUE@257..260 "\"`\""
+      TEXT@260..261 "}"
+    NEWLINE@261..262 "\n"
+  PARAGRAPH@262..271
+    TEXT@262..270 "outside`"
+    NEWLINE@270..271 "\n"
+  BLANK_LINE@271..272
+    BLANK_LINE@271..272 "\n"
+  HEADING@272..284
+    ATX_HEADING_MARKER@272..273
+      ATX_HEADING_MARKER@272..273 "#"
+    WHITESPACE@273..274 " "
+    HEADING_CONTENT@274..283
+      TEXT@274..283 "`unclosed"
+    NEWLINE@283..284 "\n"
+  BLANK_LINE@284..285
+    BLANK_LINE@284..285 "\n"
+  PARAGRAPH@285..294
+    TEXT@285..293 "outside`"
+    NEWLINE@293..294 "\n"

@@ -38,8 +38,8 @@ use super::super::blocks::fenced_divs::{
 };
 use super::super::blocks::fenced_divs::{emit_div_fence_close_with_prefix, emit_div_fence_open};
 use super::super::blocks::headings::{
-    emit_atx_heading, emit_setext_underline, prepare_jupyter_heading, try_parse_atx_heading,
-    try_parse_setext_heading,
+    HeadingCodeLookahead, emit_atx_heading, emit_setext_underline, prepare_jupyter_heading,
+    try_parse_atx_heading, try_parse_setext_heading,
 };
 use super::super::blocks::horizontal_rules::{
     emit_horizontal_rule_with_prefix, try_parse_horizontal_rule,
@@ -145,7 +145,7 @@ pub(super) enum Event<'a> {
     OpenAdmonition(&'a str, &'a str, AdmonitionOpen),
     CloseDiv(&'a str, &'a str),
     Atx(&'a str, usize),
-    JupyterAtx(ParagraphBuffer, usize),
+    BufferedAtx(ParagraphBuffer, usize),
     HugoAtx(PreparedShortcode, usize),
     Hugo(PreparedShortcode, bool),
     Svelte(&'a str, SvelteBlockInfo),
@@ -1024,6 +1024,7 @@ pub(super) struct Scope<'c> {
     pub(super) html_closer_line: Option<usize>,
     pub(super) fence_lookahead: &'c mut FenceLookahead,
     pub(super) display_closers: &'c mut DisplayMathClosers,
+    pub(super) heading_code: &'c HeadingCodeLookahead,
     /// The MyST opener recognized by document dispatch on the first input line.
     pub(super) first_directive_open: Option<DirectiveOpen>,
 }
@@ -1072,6 +1073,34 @@ pub(super) fn plan<'a>(
     let mut next_lazy_quote_fence = None::<fences::PendingLazyQuoteFence>;
     let mut inline_comment_end = None;
     let mut html_closers = html::MultilineClosers::default();
+    let prepare_heading_code =
+        |planner: &Planner<'_, '_>, pos, heading: &str, level, opened_item| {
+            if commonmark || !heading.contains('`') {
+                return None;
+            }
+            let ops = container_ops(&planner.frames);
+            let mut prefix = block_prefix(
+                &ops,
+                &planner.frames,
+                opened_item,
+                outer_div_indent,
+                options,
+            );
+            prefix.lazy_blockquote_gobble = true;
+            let definition = matches!(planner.frames.last(), Some(Frame::Definition { .. }));
+            scope.heading_code.prepare(
+                &StrippedLines::new(source_lines, start + pos, &prefix),
+                heading,
+                level,
+                start + planner.line_limit,
+                options,
+                |tail| {
+                    definition
+                        && (try_parse_definition_marker(tail).is_some()
+                            || marker(tail, options).is_some())
+                },
+            )
+        };
     'lines: loop {
         if pos == planner.line_limit
             && let Some((depth, Frame::VitePress { boundary, .. })) = planner
@@ -1157,7 +1186,12 @@ pub(super) fn plan<'a>(
         let after_pandoc_heading = !commonmark
             && matches!(
                 planner.events.last(),
-                Some(Event::Atx(..) | Event::Setext(..) | Event::HeldSetext(..))
+                Some(
+                    Event::Atx(..)
+                        | Event::BufferedAtx(..)
+                        | Event::Setext(..)
+                        | Event::HeldSetext(..)
+                )
             );
         let after_line_or_tex_block = !commonmark
             && matches!(planner.events.last(), Some(Event::LineBlock(..)))
@@ -2443,6 +2477,13 @@ pub(super) fn plan<'a>(
                 let (_, indent) = leading_indent(remaining);
                 planner.structural_prefixes(prefixes);
                 planner.events.push(Event::Whitespace(&remaining[..indent]));
+                if let Some((heading, consumed)) =
+                    prepare_heading_code(&planner, pos, &remaining[indent..], level, false)
+                {
+                    planner.events.push(Event::BufferedAtx(heading, level));
+                    pos += consumed;
+                    continue;
+                }
                 planner.events.push(Event::Atx(&remaining[indent..], level));
                 pos += 1;
                 continue;
@@ -3031,7 +3072,7 @@ pub(super) fn plan<'a>(
                         || is_blank_line(count_blockquote_markers(lines[pos - 1]).1)
                         || matches!(
                             planner.events.last(),
-                            Some(Event::Atx(..) | Event::Setext(..))
+                            Some(Event::Atx(..) | Event::BufferedAtx(..) | Event::Setext(..))
                         ))
                     && let Some(&next) = lines.get(pos + 1)
                     && let (depth, underline) = count_blockquote_markers(next)
@@ -3839,6 +3880,14 @@ pub(super) fn plan<'a>(
                     || indented_text)
             {
                 planner.structural_prefixes(prefixes);
+                if let Some(level) = try_parse_atx_heading(remaining)
+                    && let Some((heading, consumed)) =
+                        prepare_heading_code(&planner, pos, remaining, level, opened_item)
+                {
+                    planner.events.push(Event::BufferedAtx(heading, level));
+                    pos += consumed;
+                    continue;
+                }
                 let mut text = InlineContent::default();
                 text.push_text(remaining);
                 let prefix = ContainerPrefix::from_ops(&ops, false);
@@ -5284,11 +5333,13 @@ pub(super) fn plan<'a>(
                 || opened_item
                 || !matches!(planner.frames.last(), Some(Frame::Item { .. }))
                 || !remaining.starts_with([' ', '\t'])
-                || (matches!(planner.events.last(), Some(Event::Atx(..)))
-                    && planner
-                        .frames
-                        .iter()
-                        .any(|frame| matches!(frame, Frame::Quote(_)))
+                || (matches!(
+                    planner.events.last(),
+                    Some(Event::Atx(..) | Event::BufferedAtx(..))
+                ) && planner
+                    .frames
+                    .iter()
+                    .any(|frame| matches!(frame, Frame::Quote(_)))
                     && !prefixes
                         .iter()
                         .any(|prefix| matches!(prefix, Prefix::Quote(..)))))
@@ -5314,6 +5365,17 @@ pub(super) fn plan<'a>(
                     prefixes.pop();
                 }
                 planner.push_block_prefixes(prefixes);
+                if let Some((heading, consumed)) = prepare_heading_code(
+                    &planner,
+                    pos,
+                    &format!("{indent}{remaining}"),
+                    level,
+                    opened_item,
+                ) {
+                    planner.events.push(Event::BufferedAtx(heading, level));
+                    pos += consumed;
+                    continue;
+                }
                 planner
                     .events
                     .push(Event::AtxWithPrefix(remaining, level, indent));
@@ -5364,10 +5426,17 @@ pub(super) fn plan<'a>(
                     if let Some((math, consumed)) =
                         prepare_jupyter_heading(&window, buffered_list_item)
                     {
-                        planner.events.push(Event::JupyterAtx(math, level));
+                        planner.events.push(Event::BufferedAtx(math, level));
                         pos += consumed;
                         continue;
                     }
+                }
+                if let Some((heading, consumed)) =
+                    prepare_heading_code(&planner, pos, heading, level, opened_item)
+                {
+                    planner.events.push(Event::BufferedAtx(heading, level));
+                    pos += consumed;
+                    continue;
                 }
                 planner.events.push(Event::Atx(heading, level));
             }
@@ -5806,7 +5875,7 @@ pub(super) fn plan<'a>(
                 && matches!(planner.frames.last(), Some(Frame::Item { .. }))
                 && matches!(
                     planner.events.as_slice(),
-                    [.., Event::Item(..), Event::Atx(..)]
+                    [.., Event::Item(..), Event::Atx(..) | Event::BufferedAtx(..)]
                 );
             let after_definition_separator = planner.paragraph.is_empty()
                 && matches!(planner.frames.last(), Some(Frame::Definition { .. }))
@@ -6088,7 +6157,7 @@ pub(super) fn emit(
                 builder.finish_node();
             }
             Event::Atx(line, level) => emit_atx_heading(builder, line, level, options),
-            Event::JupyterAtx(heading, level) => {
+            Event::BufferedAtx(heading, level) => {
                 heading.emit_atx_heading(builder, level, options);
             }
             Event::HugoAtx(heading, level) => heading.emit_heading(builder, level, options),

@@ -1,5 +1,7 @@
 //! ATX heading parsing utilities.
 
+use std::{borrow::Cow, cell::OnceCell, collections::HashMap, ops::Range};
+
 use crate::options::{Dialect, Flavor, ParserOptions};
 use crate::parser::inlines::hard_breaks;
 use crate::parser::inlines::sink::InlineSink;
@@ -9,9 +11,214 @@ use rowan::GreenNodeBuilder;
 use crate::parser::utils::attributes::{
     emit_attribute_node, try_parse_trailing_attributes_allow_after_bracket,
 };
-use crate::parser::utils::helpers::trim_end_spaces_tabs;
+use crate::parser::utils::helpers::{is_blank_line, trim_end_newlines, trim_end_spaces_tabs};
 use crate::parser::utils::inline_emission;
 use crate::parser::utils::text_buffer::ParagraphBuffer;
+
+use super::container_prefix::StrippedLines;
+
+/// Index candidate closing runs once per document, on demand. A heading with
+/// an unmatched opener can then skip lookahead when no closer is in reach.
+#[derive(Default)]
+pub(crate) struct HeadingCodeLookahead(OnceCell<BacktickLines>);
+
+struct BacktickLines {
+    runs: HashMap<usize, Vec<usize>>,
+    blanks: Vec<usize>,
+}
+
+impl BacktickLines {
+    fn new(lines: &[&str]) -> Self {
+        let mut runs = HashMap::<_, Vec<_>>::new();
+        let mut blanks = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if is_blank_line(line) {
+                blanks.push(i);
+            }
+            for run in backtick_runs(line) {
+                let positions = runs.entry(run.len()).or_default();
+                if positions.last() != Some(&i) {
+                    positions.push(i);
+                }
+            }
+        }
+        Self { runs, blanks }
+    }
+
+    fn next_closer(&self, len: usize, after: usize) -> Option<usize> {
+        let lines = self.runs.get(&len)?;
+        lines
+            .get(lines.partition_point(|&line| line <= after))
+            .copied()
+    }
+}
+
+fn backtick_runs(text: &str) -> impl Iterator<Item = Range<usize>> {
+    let mut pos = 0;
+    std::iter::from_fn(move || {
+        let start = pos + text[pos..].find('`')?;
+        let len = text[start..]
+            .bytes()
+            .take_while(|&byte| byte == b'`')
+            .count();
+        pos = start + len;
+        Some(start..pos)
+    })
+}
+
+/// A physical newline ends the heading unless an inline code span owns it.
+/// Record unclaimed backticks on the last line to decide if it needs lookahead.
+struct HeadingCodeProbe<'a> {
+    source: &'a str,
+    offset: usize,
+    line: usize,
+    ended: bool,
+    pending: Vec<(usize, usize)>,
+}
+
+impl<'a> HeadingCodeProbe<'a> {
+    fn scan(source: &'a str, config: &ParserOptions) -> Self {
+        let mut probe = Self {
+            source,
+            offset: 0,
+            line: 0,
+            ended: false,
+            pending: Vec::new(),
+        };
+        inline_emission::emit_inlines(&mut probe, source, config, false);
+        probe
+    }
+}
+
+impl InlineSink for HeadingCodeProbe<'_> {
+    fn token(&mut self, kind: rowan::SyntaxKind, text: &str) {
+        if self.ended {
+            return;
+        }
+        if kind == SyntaxKind::INLINE_CODE_CONTENT.into() {
+            let breaks = text.bytes().filter(|&byte| byte == b'\n').count();
+            if breaks > 0 {
+                self.line += breaks;
+                self.pending.clear();
+            }
+            self.offset += text.len();
+        } else {
+            let first = text.split_once('\n');
+            let before = first.map_or(text, |(before, _)| before);
+            if kind == SyntaxKind::TEXT.into() {
+                for run in backtick_runs(before) {
+                    let start = self.offset + run.start;
+                    // A shorter span may have claimed a suffix of this run
+                    // while a closer for the full run is still in lookahead.
+                    let width = self.source[start..]
+                        .bytes()
+                        .take_while(|&byte| byte == b'`')
+                        .count();
+                    self.pending.push((start, width));
+                }
+            }
+            self.offset += before.len();
+            self.ended = first.is_some();
+        }
+    }
+
+    fn start_node(&mut self, _: rowan::SyntaxKind) {}
+    fn finish_node(&mut self) {}
+}
+
+impl HeadingCodeLookahead {
+    pub(crate) fn prepare(
+        &self,
+        lines: &StrippedLines<'_, '_>,
+        first: &str,
+        level: usize,
+        end: usize,
+        config: &ParserOptions,
+        ends_container: impl Fn(&str) -> bool,
+    ) -> Option<(ParagraphBuffer, usize)> {
+        if config.dialect != Dialect::Pandoc || !first.contains('`') || lines.pos() + 1 >= end {
+            return None;
+        }
+        let after_marker = &first.trim_start()[level..];
+        let content = after_marker.trim_start_matches([' ', '\t']);
+        let gap = after_marker.len() - content.len();
+        let mut text = Cow::Borrowed(content);
+        let start = lines.pos();
+        let mut tails = Vec::new();
+        let mut next = start + 1;
+
+        let consumed = loop {
+            let probe = HeadingCodeProbe::scan(&text, config);
+            let last = start + probe.line;
+            let consumed = probe.line + 1;
+            if probe.pending.is_empty() || next == end {
+                break consumed;
+            }
+
+            let heading = trim_end_newlines(&text[..probe.offset]);
+            let tail = split_atx_tail(heading, gap, config);
+            let index = self.0.get_or_init(|| BacktickLines::new(lines.raw()));
+            let blank = index.blanks.partition_point(|&line| line <= start);
+            let end = index.blanks.get(blank).copied().unwrap_or(end).min(end);
+            let candidate = probe
+                .pending
+                .into_iter()
+                .filter(|&(offset, _)| offset < tail.content.len())
+                // Pandoc can try a suffix of an unmatched opening run.
+                .flat_map(|(_, len)| 1..=len)
+                .filter_map(|len| index.next_closer(len, last))
+                .filter(|&line| line < end)
+                .max();
+            let Some(candidate) = candidate.filter(|&line| line >= next) else {
+                break consumed;
+            };
+
+            // Grow the window for chains of spans that open another span on
+            // the closing line. Each probe can then scan the whole window.
+            let target = candidate.max((next + (next - start - 1)).min(end - 1));
+
+            let before = next;
+            while next <= target {
+                let raw = lines.raw()[next];
+                let Some(tail) = lines.pandoc_inline_continuation(next) else {
+                    break;
+                };
+                if is_blank_line(tail)
+                    || lines.prefix().list_start_ends_line(raw)
+                    || ends_container(tail)
+                {
+                    break;
+                }
+                text.to_mut().push_str(tail);
+                tails.push(tail);
+                next += 1;
+                if next > candidate
+                    && config.extensions.header_attributes
+                    && tail.trim_end().ends_with('}')
+                {
+                    // This line may end the heading with attributes. Probe
+                    // before extending past a backtick in an attribute value.
+                    break;
+                }
+            }
+            if next == before {
+                break consumed;
+            }
+        };
+
+        if consumed == 1 {
+            return None;
+        }
+        let mut buffer = ParagraphBuffer::new();
+        buffer.push_text(first);
+        for (i, tail) in tails.into_iter().take(consumed - 1).enumerate() {
+            let raw = lines.raw_at(i + 1);
+            buffer.push_indent(&raw[..raw.len() - tail.len()]);
+            buffer.push_text(tail);
+        }
+        Some((buffer, consumed))
+    }
+}
 
 pub(crate) fn prepare_jupyter_heading(
     lines: &super::container_prefix::StrippedLines<'_, '_>,

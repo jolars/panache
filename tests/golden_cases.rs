@@ -883,6 +883,7 @@ golden_test_cases!(
     setext_headings,
     setext_after_indented_prose,
     atx_inline_attributes_pandoc,
+    atx_heading_multiline_code,
     setext_after_setext_pandoc,
     setext_heading_in_list_item,
     setext_multiline_commonmark,

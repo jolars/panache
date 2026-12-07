@@ -342,7 +342,14 @@ fn format_inline_node_with_options(
                 }
             }
 
-            let content = if matches!(config.tab_stops, crate::config::TabStopMode::Preserve) {
+            let pandoc_multiline_heading = multiline
+                && config.dialect() == Dialect::Pandoc
+                && node
+                    .ancestors()
+                    .any(|ancestor| ancestor.kind() == SyntaxKind::HEADING);
+            let content = if matches!(config.tab_stops, crate::config::TabStopMode::Preserve)
+                && !pandoc_multiline_heading
+            {
                 content
             } else {
                 expand_tabs_code_span(node, config)

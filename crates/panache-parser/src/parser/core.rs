@@ -29,8 +29,8 @@ use super::blocks::fenced_divs::{DivFenceInfo, is_div_closing_fence, try_parse_d
 use super::blocks::fenced_divs::{emit_div_fence_close_with_prefix, emit_div_fence_open};
 use super::blocks::figures::paragraph_is_standalone_image;
 use super::blocks::headings::{
-    emit_atx_heading, emit_setext_heading_body, prepare_jupyter_heading, try_parse_atx_heading,
-    try_parse_setext_heading,
+    HeadingCodeLookahead, emit_atx_heading, emit_setext_heading_body, prepare_jupyter_heading,
+    try_parse_atx_heading, try_parse_setext_heading,
 };
 use super::blocks::horizontal_rules::{emit_horizontal_rule, try_parse_horizontal_rule};
 use super::blocks::html_blocks::{
@@ -135,7 +135,7 @@ enum Block<'a> {
     Blank(usize),
     Paragraph(Range<usize>, K),
     Atx(usize, usize),
-    JupyterAtx(ParagraphBuffer, usize),
+    BufferedAtx(ParagraphBuffer, usize),
     HugoAtx(PreparedShortcode, usize),
     Setext(Range<usize>, usize),
     Rule(usize),
@@ -358,6 +358,7 @@ fn plan<'a>(
 ) -> Vec<Block<'a>> {
     let prefix = ContainerPrefix::from_ops(&[], false);
     let hugo_lookahead = RefCell::default();
+    let heading_code = HeadingCodeLookahead::default();
     let last_comment_close = LazyCell::new(|| lines.iter().rposition(|line| line.contains("-->")));
     let last_pi_close = LazyCell::new(|| lines.iter().rposition(|line| line.contains('>')));
     let mut blocks = Vec::new();
@@ -504,6 +505,7 @@ fn plan<'a>(
                         html_closer_line,
                         display_closers: &mut display_closers,
                         fence_lookahead: &mut fence_lookahead,
+                        heading_code: &heading_code,
                         first_directive_open,
                     },
                     &mut blocks,
@@ -599,7 +601,19 @@ fn plan<'a>(
                     false,
                 )
             {
-                blocks.push(Block::JupyterAtx(heading, level));
+                blocks.push(Block::BufferedAtx(heading, level));
+                pos += consumed;
+                continue;
+            }
+            if let Some((heading, consumed)) = heading_code.prepare(
+                &StrippedLines::new(lines, pos, &prefix),
+                line,
+                level,
+                lines.len(),
+                options,
+                |_| false,
+            ) {
+                blocks.push(Block::BufferedAtx(heading, level));
                 pos += consumed;
                 continue;
             }
@@ -677,6 +691,7 @@ fn plan<'a>(
                     Some(
                         Block::Blank(_)
                             | Block::Atx(..)
+                            | Block::BufferedAtx(..)
                             | Block::Setext(..)
                             | Block::OpenDiv(..)
                             | Block::PandocHtml(_)
@@ -876,6 +891,7 @@ fn plan<'a>(
                     html_closer_line,
                     display_closers: &mut display_closers,
                     fence_lookahead: &mut fence_lookahead,
+                    heading_code: &heading_code,
                     first_directive_open: None,
                 },
                 &mut blocks,
@@ -917,6 +933,7 @@ fn plan<'a>(
                     html_closer_line,
                     display_closers: &mut display_closers,
                     fence_lookahead: &mut fence_lookahead,
+                    heading_code: &heading_code,
                     first_directive_open: None,
                 },
                 &mut blocks,
@@ -986,6 +1003,7 @@ fn plan<'a>(
                     html_closer_line,
                     display_closers: &mut display_closers,
                     fence_lookahead: &mut fence_lookahead,
+                    heading_code: &heading_code,
                     first_directive_open: None,
                 },
                 &mut blocks,
@@ -1113,7 +1131,7 @@ fn parse_at(
                 builder.finish_node();
             }
             Block::Atx(pos, level) => emit_atx_heading(&mut builder, lines[pos], level, options),
-            Block::JupyterAtx(heading, level) => {
+            Block::BufferedAtx(heading, level) => {
                 heading.emit_atx_heading(&mut builder, level, options);
             }
             Block::HugoAtx(heading, level) => heading.emit_heading(&mut builder, level, options),

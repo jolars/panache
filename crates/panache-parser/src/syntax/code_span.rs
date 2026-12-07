@@ -69,7 +69,8 @@ fn expand_span_tabs(
     tab_width: usize,
 ) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
         match c {
             '\t' => {
                 let next = (*col / tab_width + 1) * tab_width;
@@ -84,6 +85,7 @@ fn expand_span_tabs(
                 *col = 0;
                 *in_indent = true;
             }
+            '\r' if chars.peek() == Some(&'\n') => {}
             '\r' => out.push(c),
             ' ' => {
                 out.push(c);

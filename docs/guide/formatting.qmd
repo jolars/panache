@@ -143,8 +143,8 @@ underline (Setext syntax) when emphasis spans multiple lines or the heading
 contains a hard line break. Panache removes decorative hashes at the end of ATX
 headings, adds blank lines around headings, and separates attributes with a
 single space. Escaped quotes inside attribute values are preserved. In Pandoc,
-Quarto, and R Markdown, Panache expands the `{-}` shorthand to the heading
-attribute `{.unnumbered}`.
+Quarto, and R Markdown, Panache joins multiline code spans in ATX headings with
+spaces and expands the `{-}` shorthand to the heading attribute `{.unnumbered}`.
 
 Input
 

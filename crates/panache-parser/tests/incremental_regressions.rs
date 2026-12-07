@@ -67,6 +67,17 @@ fn check_incremental(before: &str, old_edit: (usize, usize), insert: &str) {
     check_incremental_via(before, old_edit, insert, None);
 }
 
+#[test]
+fn closing_code_span_can_extend_an_earlier_atx_heading() {
+    let before = format!(
+        "{}# `unclosed\n## A\n## B\n## C\n## D\nLast line\n\n{}",
+        "Leading prose.\n\n".repeat(16),
+        "Trailing prose.\n\n".repeat(16),
+    );
+    let end = before.find("Last line\n").unwrap() + "Last line".len();
+    check_incremental(&before, (end, end), "`");
+}
+
 fn check_incremental_strategy(
     before: &str,
     old_edit: (usize, usize),

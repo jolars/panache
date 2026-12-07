@@ -1,0 +1,59 @@
+[ Header
+    1 ( "x-y" , [] , [] ) [ Code ( "" , [] , [] ) "x y" ]
+, Header
+    2
+    ( "outer-inner-code" , [] , [] )
+    [ Code ( "" , [ "sample" ] , [] ) "outer `inner` code" ]
+, BlockQuote
+    [ Header
+        3
+        ( "a-quoted-span" , [] , [] )
+        [ Emph
+            [ Str "A" , Space , Code ( "" , [] , [] ) "quoted span" ]
+        ]
+    ]
+, BulletList
+    [ [ Header
+          4
+          ( "list-span" , [] , [] )
+          [ Code ( "" , [] , [] ) "list   span" ]
+      ]
+    ]
+, BlockQuote
+    [ BulletList
+        [ [ Header
+              5
+              ( "quoted-list-span" , [] , [] )
+              [ Code ( "" , [] , [] ) "quoted list span" ]
+          ]
+        ]
+    ]
+, BlockQuote
+    [ Header
+        2
+        ( "underline" , [] , [] )
+        [ Code ( "" , [] , [] ) "with === underline" ]
+    ]
+, BulletList
+    [ [ Header
+          4
+          ( "tab-indent" , [] , [] )
+          [ Code ( "" , [] , [] ) "tab   indent" ]
+      ]
+    , [ Header
+          4
+          ( "lazy-indent" , [] , [] )
+          [ Code ( "" , [] , [] ) "lazy  indent" ]
+      ]
+    ]
+, Header
+    2
+    ( "chain-first-second-part" , [] , [ ( "key" , "`" ) ] )
+    [ Code ( "" , [] , [] ) "chain first"
+    , Space
+    , Code ( "" , [] , [] ) "second part"
+    ]
+, Para [ Str "outside`" ]
+, Header 1 ( "unclosed" , [] , [] ) [ Str "`unclosed" ]
+, Para [ Str "outside`" ]
+]
