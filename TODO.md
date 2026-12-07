@@ -803,9 +803,9 @@ finding specifies a different setting.
 
 ### Additional cases from the idempotency audit
 
-- [ ] CommonMark semantic wrapping can dedent `-` or `=` and turn prose into a
-  Setext heading (`commonmark-semantic-heading`,
-  `commonmark-semantic-heading2`).
+- [x] Preserve literal `-` and `=` continuation lines in CommonMark semantic
+  wrapping. Dedenting them could turn prose into a Setext heading
+  (`commonmark-semantic-heading`, `commonmark-semantic-heading2`).
 - [ ] CommonMark preserve mode can promote a literal `-` in a lazy blockquote
   continuation to a nested list. Both tabs and spaces trigger the change
   (`commonmark-quote-lazy-list`, `commonmark-quote-lazy-list2`).

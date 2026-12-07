@@ -7,9 +7,10 @@ use crate::formatter::sentence_wrap::{
 };
 use crate::formatter::smart::smart_token_text;
 use crate::syntax::{
-    ExampleListMarker, ImageAlt, LatexCommand, LinkDest, LinkRef, LinkText, ListItem, SyntaxKind,
-    SyntaxNode, UnresolvedReference, text_without_line_prefixes,
+    ExampleListMarker, ImageAlt, LatexCommand, LinkDest, LinkRef, LinkText, ListItem, Paragraph,
+    Plain, SyntaxKind, SyntaxNode, SyntaxToken, UnresolvedReference, text_without_line_prefixes,
 };
+use panache_parser::parser::blocks::headings::try_parse_setext_heading;
 use panache_parser::parser::inlines::subscript::try_parse_subscript;
 use rowan::NodeOrToken;
 use rowan::ast::AstNode;
@@ -466,6 +467,32 @@ fn is_atx_heading_marker_piece(piece: &str) -> bool {
 
 fn is_setext_or_thematic_marker_piece(piece: &str) -> bool {
     !piece.is_empty() && (piece.bytes().all(|b| b == b'=') || piece.bytes().all(|b| b == b'-'))
+}
+
+fn escape_setext_continuation(token: &SyntaxToken, text: &mut Cow<'_, str>) {
+    let trimmed = text.trim_start_matches(MARKDOWN_WHITESPACE);
+    if try_parse_setext_heading(&["text\n", trimmed], 0).is_none() {
+        return;
+    }
+
+    let previous = std::iter::successors(token.prev_token(), SyntaxToken::prev_token)
+        .find(|t| !matches!(t.kind(), SyntaxKind::LINE_PREFIX | SyntaxKind::WHITESPACE))
+        .filter(|t| matches!(t.kind(), SyntaxKind::NEWLINE | SyntaxKind::HARD_LINE_BREAK));
+    let Some(previous) = previous else {
+        return;
+    };
+    if token
+        .parent_ancestors()
+        .find(|parent| Paragraph::can_cast(parent.kind()) || Plain::can_cast(parent.kind()))
+        .is_some_and(|parent| parent.text_range().contains_range(previous.text_range()))
+        && std::iter::successors(token.next_token(), SyntaxToken::next_token)
+            .find(|t| t.kind() != SyntaxKind::WHITESPACE)
+            .is_none_or(|t| matches!(t.kind(), SyntaxKind::NEWLINE | SyntaxKind::HARD_LINE_BREAK))
+    {
+        // A preserved break followed by a dedented underline can turn prose into a heading.
+        let offset = text.len() - trimmed.trim_start().len();
+        text.to_mut().insert(offset, '\\');
+    }
 }
 
 struct StreamingCoreSink<'a> {
@@ -1067,11 +1094,14 @@ fn process_node_recursive(
                 }
                 SyntaxKind::EMPHASIS_MARKER | SyntaxKind::STRONG_MARKER => {}
                 SyntaxKind::TEXT => {
-                    let smart_text = super::paragraphs::escape_prose_block_marker(
+                    let mut smart_text = super::paragraphs::escape_prose_block_marker(
                         &t,
                         smart_token_text(&t, config),
                         config,
                     );
+                    if sink.preserve_newlines() && config.dialect() == Dialect::CommonMark {
+                        escape_setext_continuation(&t, &mut smart_text);
+                    }
                     let text = expand_tabs_with_width(&smart_text, config.tab_width);
                     let mut text_to_process = text.as_ref();
                     if sink.skip_next_leading_whitespace() {

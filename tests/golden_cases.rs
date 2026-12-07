@@ -1229,6 +1229,7 @@ golden_test_cases!(
     semantic_wrap_preserve_clause_breaks,
     semantic_wrap_abbreviations,
     semantic_wrap_presentation_pause,
+    semantic_wrap_literal_setext_commonmark,
     semantic_wrap_underindented_fancy_markers,
     table_with_caption,
     table_caption_duplicate,
