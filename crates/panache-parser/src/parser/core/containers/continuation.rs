@@ -116,12 +116,14 @@ impl<'a> Planner<'a, '_> {
             && !(!unmatched.is_empty()
                 && ((!options.extensions.blank_before_header && try_parse_atx_heading(remaining).is_some())
                     || options.extensions.raw_html && html::detect(remaining.trim_start(), false).is_some()))
-            && (options.extensions.blank_before_blockquote || quote_prefix(remaining).is_none())
+            && (options.extensions.blank_before_blockquote
+                || (verified_tail && options.dialect == Dialect::CommonMark)
+                || quote_prefix(remaining).is_none())
     }
 
-    /// Resolve all prefixes through a possible display closer before holding
-    /// a line that would otherwise open a list. A blank or a list transition
-    /// outside the current item ends the search.
+    /// Resolve all prefixes through a possible display closer. A blank or
+    /// a list transition ends the search. GFM requires explicit continuation
+    /// of every host container, while Pandoc can hold certain lazy lines.
     pub(super) fn plan_display_tail(
         &mut self,
         lines: &[&'a str],

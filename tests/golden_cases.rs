@@ -1537,6 +1537,7 @@ golden_test_cases!(
     pandoc_list_html_payload_after_marker_move,
     pandoc_tex_command_in_quoted_nested_list,
     commonmark_html_after_tabbed_nested_quotes,
+    gfm_display_math_in_containers,
     gfm_setext_after_display_math,
     pandoc_list_div_lazy_quote,
     pandoc_footnote_quoted_definition_list,

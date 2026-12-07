@@ -1,0 +1,165 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..193
+  LIST@0..27
+    LIST_ITEM@0..27
+      LIST_MARKER@0..1 "-"
+      WHITESPACE@1..2 " "
+      PLAIN@2..27
+        DISPLAY_MATH@2..26
+          DISPLAY_MATH_MARKER@2..4 "$$"
+          MATH_CONTENT@4..22
+            MATH_NEWLINE@4..5 "\n"
+            LINE_PREFIX@5..7 "  "
+            MATH_SPACE@7..9 "  "
+            MATH_WORD@9..10 "a"
+            MATH_COMMENT@10..13 "% b"
+            MATH_NEWLINE@13..14 "\n"
+            LINE_PREFIX@14..16 "  "
+            MATH_SPACE@16..18 "  "
+            MATH_WORD@18..19 "+"
+            MATH_SPACE@19..20 " "
+            MATH_WORD@20..21 "c"
+            MATH_NEWLINE@21..22 "\n"
+          LINE_PREFIX@22..24 "  "
+          DISPLAY_MATH_MARKER@24..26 "$$"
+        NEWLINE@26..27 "\n"
+  BLANK_LINE@27..28
+    BLANK_LINE@27..28 "\n"
+  BLOCK_QUOTE@28..55
+    BLOCK_QUOTE_MARKER@28..29 ">"
+    WHITESPACE@29..30 " "
+    PARAGRAPH@30..55
+      DISPLAY_MATH@30..54
+        DISPLAY_MATH_MARKER@30..32 "$$"
+        MATH_CONTENT@32..50
+          MATH_NEWLINE@32..33 "\n"
+          LINE_PREFIX@33..34 ">"
+          LINE_PREFIX@34..35 " "
+          MATH_SPACE@35..37 "  "
+          MATH_WORD@37..38 "a"
+          MATH_COMMENT@38..41 "% b"
+          MATH_NEWLINE@41..42 "\n"
+          LINE_PREFIX@42..43 ">"
+          LINE_PREFIX@43..44 " "
+          MATH_SPACE@44..46 "  "
+          MATH_WORD@46..47 "+"
+          MATH_SPACE@47..48 " "
+          MATH_WORD@48..49 "c"
+          MATH_NEWLINE@49..50 "\n"
+        LINE_PREFIX@50..51 ">"
+        LINE_PREFIX@51..52 " "
+        DISPLAY_MATH_MARKER@52..54 "$$"
+      NEWLINE@54..55 "\n"
+  BLANK_LINE@55..56
+    BLANK_LINE@55..56 "\n"
+  LIST@56..125
+    LIST_ITEM@56..91
+      LIST_MARKER@56..57 "-"
+      WHITESPACE@57..58 " "
+      BLOCK_QUOTE@58..91
+        BLOCK_QUOTE_MARKER@58..59 ">"
+        WHITESPACE@59..60 " "
+        PARAGRAPH@60..91
+          DISPLAY_MATH@60..90
+            DISPLAY_MATH_MARKER@60..62 "$$"
+            MATH_CONTENT@62..84
+              MATH_NEWLINE@62..63 "\n"
+              LINE_PREFIX@63..65 "  "
+              LINE_PREFIX@65..66 ">"
+              LINE_PREFIX@66..67 " "
+              MATH_SPACE@67..69 "  "
+              MATH_WORD@69..70 "a"
+              MATH_COMMENT@70..73 "% b"
+              MATH_NEWLINE@73..74 "\n"
+              LINE_PREFIX@74..76 "  "
+              LINE_PREFIX@76..77 ">"
+              LINE_PREFIX@77..78 " "
+              MATH_SPACE@78..80 "  "
+              MATH_WORD@80..81 ">"
+              MATH_SPACE@81..82 " "
+              MATH_WORD@82..83 "c"
+              MATH_NEWLINE@83..84 "\n"
+            LINE_PREFIX@84..86 "  "
+            LINE_PREFIX@86..87 ">"
+            LINE_PREFIX@87..88 " "
+            DISPLAY_MATH_MARKER@88..90 "$$"
+          NEWLINE@90..91 "\n"
+    BLANK_LINE@91..92
+      BLANK_LINE@91..92 "\n"
+    LIST_ITEM@92..120
+      LIST_MARKER@92..93 "-"
+      WHITESPACE@93..94 " "
+      PLAIN@94..97
+        TEXT@94..95 "$"
+        TEXT@95..96 "$"
+        NEWLINE@96..97 "\n"
+      LIST@97..120
+        LIST_ITEM@97..120
+          WHITESPACE@97..99 "  "
+          LIST_MARKER@99..100 "+"
+          WHITESPACE@100..101 " "
+          PLAIN@101..120
+            TEXT@101..119 "actual nested item"
+            NEWLINE@119..120 "\n"
+    LIST_ITEM@120..125
+      LIST_MARKER@120..121 "-"
+      WHITESPACE@121..122 " "
+      PLAIN@122..125
+        TEXT@122..123 "$"
+        TEXT@123..124 "$"
+        NEWLINE@124..125 "\n"
+  BLANK_LINE@125..126
+    BLANK_LINE@125..126 "\n"
+  BLOCK_QUOTE@126..157
+    BLOCK_QUOTE_MARKER@126..127 ">"
+    WHITESPACE@127..128 " "
+    PARAGRAPH@128..133
+      TEXT@128..129 "$"
+      TEXT@129..130 "$"
+      NEWLINE@130..131 "\n"
+      LINE_PREFIX@131..132 ">"
+      LINE_PREFIX@132..133 " "
+    LIST@133..157
+      LIST_ITEM@133..157
+        LIST_MARKER@133..134 "+"
+        WHITESPACE@134..135 " "
+        PLAIN@135..157
+          TEXT@135..153 "actual quoted list"
+          NEWLINE@153..154 "\n"
+          TEXT@154..155 "$"
+          TEXT@155..156 "$"
+          NEWLINE@156..157 "\n"
+  BLANK_LINE@157..158
+    BLANK_LINE@157..158 "\n"
+  BLOCK_QUOTE@158..193
+    BLOCK_QUOTE_MARKER@158..159 ">"
+    WHITESPACE@159..160 " "
+    PARAGRAPH@160..193
+      TEXT@160..165 "Intro"
+      NEWLINE@165..166 "\n"
+      LINE_PREFIX@166..167 ">"
+      LINE_PREFIX@167..168 " "
+      DISPLAY_MATH@168..192
+        DISPLAY_MATH_MARKER@168..170 "$$"
+        MATH_CONTENT@170..188
+          MATH_NEWLINE@170..171 "\n"
+          LINE_PREFIX@171..172 ">"
+          LINE_PREFIX@172..173 " "
+          MATH_SPACE@173..175 "  "
+          MATH_WORD@175..176 "a"
+          MATH_COMMENT@176..179 "% b"
+          MATH_NEWLINE@179..180 "\n"
+          LINE_PREFIX@180..181 ">"
+          LINE_PREFIX@181..182 " "
+          MATH_SPACE@182..184 "  "
+          MATH_WORD@184..185 "+"
+          MATH_SPACE@185..186 " "
+          MATH_WORD@186..187 "c"
+          MATH_NEWLINE@187..188 "\n"
+        LINE_PREFIX@188..189 ">"
+        LINE_PREFIX@189..190 " "
+        DISPLAY_MATH_MARKER@190..192 "$$"
+      NEWLINE@192..193 "\n"

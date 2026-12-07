@@ -743,10 +743,9 @@ finding specifies a different setting.
 - [x] Keep literal list markers in CommonMark blockquote continuations with
   `wrap = "preserve"`. Rebuilding the indentation could create a nested list
   (`commonmark-quote-lazy-list`, `commonmark-quote-lazy-list2`).
-- [ ] GFM display math inside a list or quote can become prose or nested list
-  content on the second pass. For example, `- $$\n  a% b\n  +c\n  $$\n`
-  exposes `+ c` as a list marker after the formatter changes the
-  indentation.
+- [x] Preserve GFM display math inside lists and quotes when formatting adds
+  spaces that make math operators look like Markdown markers
+  (`gfm_display_math_in_containers`).
 - [x] Preserve a dashed table after a bare Pandoc list marker. Joining the
   marker and table separator can create a thematic break
   (`list-empty-before-table2`).

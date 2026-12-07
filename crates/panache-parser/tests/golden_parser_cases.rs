@@ -716,6 +716,7 @@ golden_test_cases!(
     jupyter_math_braced_dollars,
     jupyter_math_headings,
     gfm_alert_block_boundaries,
+    gfm_display_math_in_containers,
     gfm_task_block_boundaries,
     jupyter_math_multiline_tables,
     jupyter_math_setext,

@@ -1301,6 +1301,32 @@ pub(super) fn plan<'a>(
             continue;
         }
 
+        if commonmark
+            && options.extensions.tex_math_gfm
+            && let Some(display @ OpenDisplayMath::Dollars(2)) = planner.math.display
+            && planner
+                .paragraph
+                .text()
+                .trim_end_matches(['\r', '\n'])
+                .rsplit('\n')
+                .next()
+                .is_some_and(|line| line.trim_start().starts_with("$$"))
+            && let Some(end) = scope
+                .display_closers
+                .next(source_lines, start + pos, display)
+                .map(|end| end - start)
+            && end < html_closer.unwrap_or(lines.len()).min(lines.len())
+            && let Some(tail) = planner.plan_display_tail(&lines[pos..=end], outer_div_indent)
+        {
+            // A closed GFM display owns its body, including text that would
+            // otherwise open a list or quote. Every line must match the host.
+            for (content, prefix) in tail {
+                planner.push_text(content, prefix);
+            }
+            pos = end + 1;
+            continue;
+        }
+
         if sibling.is_none()
             && new_list.is_none()
             && planner.math.holds(remaining, options)
