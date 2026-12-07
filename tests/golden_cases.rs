@@ -1532,6 +1532,7 @@ golden_test_cases!(
     commonmark_quoted_code_payload_tab,
     pandoc_quoted_tabbed_nested_list_siblings,
     pandoc_div_after_bare_item,
+    pandoc_list_table_after_bare_item,
     pandoc_lazy_pipe_table_in_list_div,
     pandoc_list_html_payload_after_marker_move,
     pandoc_tex_command_in_quoted_nested_list,

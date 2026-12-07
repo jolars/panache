@@ -2096,12 +2096,22 @@ impl Formatter {
                         );
                         let table_str = self.render_to_buffer(&child, content_indent, 0);
                         let first_line_indent = " ".repeat(content_indent);
-                        self.output.push_str(&prefix);
-                        self.output.push_str(
-                            table_str
-                                .strip_prefix(&first_line_indent)
-                                .unwrap_or(&table_str),
-                        );
+                        let table_body = table_str
+                            .strip_prefix(&first_line_indent)
+                            .unwrap_or(&table_str);
+                        let opening_line = table_body.lines().next().unwrap_or_default();
+                        // A dash marker and a dashed table separator can form a rule.
+                        if self.config.dialect() == panache_parser::Dialect::Pandoc
+                            && try_parse_horizontal_rule(&format!("{marker} {opening_line}"))
+                                .is_some()
+                        {
+                            self.output.push_str(prefix.trim_end());
+                            self.output.push('\n');
+                            self.output.push_str(&table_str);
+                        } else {
+                            self.output.push_str(&prefix);
+                            self.output.push_str(table_body);
+                        }
                     } else {
                         self.format_node_sync(&child, content_indent);
                     }

@@ -747,8 +747,8 @@ finding specifies a different setting.
   content on the second pass. For example, `- $$\n  a% b\n  +c\n  $$\n`
   exposes `+ c` as a list marker after the formatter changes the
   indentation.
-- [ ] Pandoc can lose a table inside an empty list item. After two passes,
-  `-\n---\nx\n---\n` becomes a thematic break and code
+- [x] Preserve a dashed table after a bare Pandoc list marker. Joining the
+  marker and table separator can create a thematic break
   (`list-empty-before-table2`).
 - [ ] Pandoc can read a tabbed line as part of a line block. Dedenting it
   exposes a pipe-table delimiter and changes the block type
