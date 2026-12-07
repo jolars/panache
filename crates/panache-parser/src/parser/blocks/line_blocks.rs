@@ -4,6 +4,7 @@ use rowan::GreenNodeBuilder;
 
 use super::blockquotes::count_blockquote_markers;
 use super::container_prefix::StrippedLines;
+use super::vitepress_containers::frame_indent;
 use crate::parser::utils::container_stack::leading_indent;
 use crate::parser::utils::helpers::strip_newline;
 use crate::parser::utils::inline_emission;
@@ -107,7 +108,7 @@ fn emit_line(
 
 /// Does this line continue the line above rather than open a line of its own?
 ///
-/// Pandoc's rule is "the line starts with a space"
+/// Pandoc expands tabs before applying its "the line starts with a space" rule
 /// (`many (try (char ' ' >> anyLine))` in `lineBlockLine`), applied to the
 /// text left after the enclosing containers have taken their prefix. `peek`
 /// is that text, so it decides the ordinary cases.
@@ -132,6 +133,10 @@ fn emit_line(
 fn continues_previous_line(peek: &str, raw_line: &str, list_content_col: usize) -> bool {
     if peek.starts_with(' ') {
         return true;
+    }
+    if peek.starts_with('\t') {
+        let consumed = &raw_line[..raw_line.len() - peek.len()];
+        return frame_indent(peek, consumed).0 > 0;
     }
     list_content_col > 0
         && raw_line.starts_with([' ', '\t'])

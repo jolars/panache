@@ -1740,9 +1740,18 @@ pub(crate) fn prepare_pipe_table(
         return None;
     }
 
-    if config.dialect != Dialect::CommonMark && !within_nonindent_spaces(frame.line(separator_pos))
-    {
-        return None;
+    if config.dialect != Dialect::CommonMark {
+        // Pandoc expands tabs before stripping containers. A tab after a
+        // quote marker can contribute fewer than four columns to the row.
+        let separator = frame.line(separator_pos);
+        let raw = lines[separator_pos];
+        let (indent, _) = super::vitepress_containers::frame_indent(
+            separator,
+            &raw[..raw.len() - separator.len()],
+        );
+        if indent >= 4 {
+            return None;
+        }
     }
 
     let separator = window.line(separator_pos);

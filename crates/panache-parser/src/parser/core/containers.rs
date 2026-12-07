@@ -4450,6 +4450,21 @@ pub(super) fn plan<'a>(
             let lazy_list_rows = in_list
                 && !in_quote
                 && (opened_item || bare_item_block || planner.div_source() != DivSource::Ordinary);
+            let lazy_quoted_pipe_row = |raw: &str| {
+                if !in_list || !in_quote {
+                    return false;
+                }
+                let tail = prefix.strip(raw);
+                let consumed = &raw[..raw.len() - tail.len()];
+                tail.contains('|')
+                    && consumed.bytes().filter(|&b| b == b'>').count() == prefix.bq_depth()
+            };
+            let strict_separator = ContainerPrefix::strip_required_ops(next, &ops);
+            // A quote can keep its table when a marked separator omits
+            // the enclosing list indent and supplies padding with a tab.
+            let lazy_quote_separator = strict_separator.is_none()
+                && lazy_quoted_pipe_row(next)
+                && prefix.strip(next).starts_with('\t');
             // Pandoc leaves an underindented separator at its original
             // column. A lazy separator still needs fewer than four spaces
             // of indent when the list cannot consume them.
@@ -4458,8 +4473,11 @@ pub(super) fn plan<'a>(
                 || bare_item_block
                 || (!opened_item && straddling_tab_prefix(remaining, dispatch)))
                 && ((options.extensions.table_captions && is_table_caption_start(dispatch))
-                    || ContainerPrefix::strip_required_ops(next, &ops)
-                        .or_else(|| lazy_separator(next).then(|| prefix.strip(next)))
+                    || strict_separator
+                        .or_else(|| {
+                            (lazy_separator(next) || lazy_quote_separator)
+                                .then(|| prefix.strip(next))
+                        })
                         .is_some_and(|tail| try_parse_pipe_separator(tail).is_some()))
             {
                 let mut end = pos + 1;
@@ -4500,13 +4518,16 @@ pub(super) fn plan<'a>(
                         break;
                     }
                     let Some(tail) = tail.or_else(|| {
-                        (in_list
-                            && (!in_quote && (separator_seen || lazy_separator(raw))
-                                || in_quote
-                                    && separator_seen
-                                    && raw.trim_start_matches([' ', '\t']).starts_with('|'))
-                            && !prefix.list_start_ends_line(raw))
-                        .then(|| prefix.strip(raw))
+                        let lazy_row = if !in_quote {
+                            separator_seen || lazy_separator(raw)
+                        } else if separator_seen {
+                            raw.trim_start_matches([' ', '\t']).starts_with('|')
+                                || lazy_quote_separator && lazy_quoted_pipe_row(raw)
+                        } else {
+                            end == pos + 1 && lazy_quote_separator
+                        };
+                        (in_list && lazy_row && !prefix.list_start_ends_line(raw))
+                            .then(|| prefix.strip(raw))
                     }) else {
                         break;
                     };

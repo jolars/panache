@@ -1,0 +1,96 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..101
+  LINE_BLOCK@0..14
+    LINE_BLOCK_LINE@0..6
+      LINE_BLOCK_MARKER@0..2 "| "
+      TEXT@2..5 "A |"
+      NEWLINE@5..6 "\n"
+    LINE_BLOCK_LINE@6..14
+      TEXT@6..13 "\t| -- |"
+      NEWLINE@13..14 "\n"
+  BLANK_LINE@14..15
+    BLANK_LINE@14..15 "\n"
+  BLOCK_QUOTE@15..33
+    BLOCK_QUOTE_MARKER@15..16 ">"
+    WHITESPACE@16..17 " "
+    PIPE_TABLE@17..33
+      TABLE_HEADER@17..23
+        TEXT@17..18 "|"
+        WHITESPACE@18..19 " "
+        TABLE_CELL@19..20
+          TEXT@19..20 "A"
+        WHITESPACE@20..21 " "
+        TEXT@21..22 "|"
+        NEWLINE@22..23 "\n"
+      TABLE_SEPARATOR@23..33
+        LINE_PREFIX@23..24 ">"
+        LINE_PREFIX@24..25 " "
+        TABLE_SEP_WHITESPACE@25..26 "\t"
+        TABLE_SEP_DELIM@26..27 "|"
+        TABLE_SEP_WHITESPACE@27..28 " "
+        TABLE_SEP_DASHES@28..30 "--"
+        TABLE_SEP_WHITESPACE@30..31 " "
+        TABLE_SEP_DELIM@31..32 "|"
+        NEWLINE@32..33 "\n"
+  BLANK_LINE@33..34
+    BLANK_LINE@33..34 "\n"
+  PARAGRAPH@34..54
+    TEXT@34..53 "Another line block."
+    NEWLINE@53..54 "\n"
+  BLANK_LINE@54..55
+    BLANK_LINE@54..55 "\n"
+  BLOCK_QUOTE@55..73
+    BLOCK_QUOTE_MARKER@55..56 ">"
+    WHITESPACE@56..57 " "
+    LINE_BLOCK@57..73
+      LINE_BLOCK_LINE@57..63
+        LINE_BLOCK_MARKER@57..59 "| "
+        TEXT@59..62 "A |"
+        NEWLINE@62..63 "\n"
+      LINE_BLOCK_LINE@63..73
+        LINE_PREFIX@63..64 " "
+        LINE_PREFIX@64..65 " "
+        LINE_PREFIX@65..66 ">"
+        LINE_BLOCK_MARKER@66..69 "\t| "
+        TEXT@69..72 "b |"
+        NEWLINE@72..73 "\n"
+  BLANK_LINE@73..74
+    BLANK_LINE@73..74 "\n"
+  LIST@74..101
+    LIST_ITEM@74..101
+      LIST_MARKER@74..75 "-"
+      WHITESPACE@75..76 " "
+      BLOCK_QUOTE@76..101
+        BLOCK_QUOTE_MARKER@76..77 ">"
+        WHITESPACE@77..78 " "
+        PIPE_TABLE@78..101
+          TABLE_HEADER@78..84
+            TEXT@78..79 "|"
+            WHITESPACE@79..80 " "
+            TABLE_CELL@80..81
+              TEXT@80..81 "A"
+            WHITESPACE@81..82 " "
+            TEXT@82..83 "|"
+            NEWLINE@83..84 "\n"
+          TABLE_SEPARATOR@84..93
+            LINE_PREFIX@84..85 ">"
+            TABLE_SEP_WHITESPACE@85..86 "\t"
+            TABLE_SEP_DELIM@86..87 "|"
+            TABLE_SEP_WHITESPACE@87..88 " "
+            TABLE_SEP_DASHES@88..90 "--"
+            TABLE_SEP_WHITESPACE@90..91 " "
+            TABLE_SEP_DELIM@91..92 "|"
+            NEWLINE@92..93 "\n"
+          TABLE_ROW@93..101
+            LINE_PREFIX@93..94 ">"
+            LINE_PREFIX@94..95 " "
+            TEXT@95..96 "|"
+            WHITESPACE@96..97 " "
+            TABLE_CELL@97..98
+              TEXT@97..98 "b"
+            WHITESPACE@98..99 " "
+            TEXT@99..100 "|"
+            NEWLINE@100..101 "\n"

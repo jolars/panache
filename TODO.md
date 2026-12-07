@@ -748,9 +748,8 @@ finding specifies a different setting.
 - [x] Preserve a dashed table after a bare Pandoc list marker. Joining the
   marker and table separator can create a thematic break
   (`list-empty-before-table2`).
-- [ ] Pandoc can read a tabbed line as part of a line block. Dedenting it
-  exposes a pipe-table delimiter and changes the block type
-  (`tab-table-min`).
+- [x] Keep a tab-indented Pandoc line block continuation from becoming a pipe
+  table when the formatter removes the indentation (`tab-table-min`).
 - [x] Pandoc can change an indented inline HTML comment into an HTML block
   (`comment-to-block2`).
 - [x] Preserve indented code after a closing Pandoc HTML div

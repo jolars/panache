@@ -1064,6 +1064,7 @@ golden_test_cases!(
     leading_blanklines,
     line_block_continuation_line,
     line_block_indented_marker_continues,
+    line_block_tab_continuation,
     line_block_on_list_marker_line,
     line_block_in_blockquote,
     line_blocks,
