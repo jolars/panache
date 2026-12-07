@@ -873,13 +873,28 @@ fn multiline_formatting_preserves_column_widths() {
     }
     let fixture =
         include_str!("../../../tests/fixtures/cases/multiline_table_reflow_stability/input.md");
+    let long_url = include_str!(
+        "../../../tests/fixtures/cases/multiline_table_indented_caption_unindented/input.md"
+    );
     let unbreakable = "-------------------\nA         B\n--------- ---------\none       `a long code span`\n\n-------------------\n";
+    let dash_run = "-----\none\n\nbefore ------------ after\n-----\n";
+    let overflow_into_gutter = "  -------------------\n  A         B\n  --------- ---------\n  abcdefghij\n\n  -------------------\n\n: Caption\n";
+    let overflowing_header = "-------------------\nA          an_unbreakable_label\n--------- ---------\none       two\n\n-------------------\n";
     let headerless = include_str!(
         "../../../tests/fixtures/cases/multiline_table_headerless_single_column/input.md"
     );
     let two_dashes =
         include_str!("../../../tests/fixtures/cases/multiline_table_two_dash_borders/input.md");
-    for source in [fixture, unbreakable, headerless, two_dashes] {
+    for source in [
+        fixture,
+        long_url,
+        unbreakable,
+        dash_run,
+        overflow_into_gutter,
+        overflowing_header,
+        headerless,
+        two_dashes,
+    ] {
         for wrap in [
             panache_formatter::WrapMode::Reflow,
             panache_formatter::WrapMode::Preserve,

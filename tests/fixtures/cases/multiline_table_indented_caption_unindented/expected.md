@@ -3,9 +3,9 @@ Intro.
   ------------------------------
   Tool      Link
   --------- --------------------
-  R         <https://cran.r-project.org/web/packages>
+  R project <https://cran.r-project.org/web/packages>
 
   Python    <https://python.org>
   ------------------------------
 
-: Tools used
+  : Tools used

@@ -2285,36 +2285,48 @@ fn format_multiline_table(
         return indent_table_block(&raw_table, indent);
     }
 
+    let columns = &table_data.column_positions;
+    let last_column = columns.len() - 1;
     let wrap_mode = config.wrap.clone().unwrap_or(WrapMode::Reflow);
     if wrap_mode != WrapMode::Preserve {
-        let col_widths: Vec<usize> = table_data
-            .column_positions
+        let col_widths: Vec<usize> = columns
             .iter()
             .map(|(start, end)| end.saturating_sub(*start))
             .collect();
         let body_start = usize::from(table_data.has_header);
-        for row in table_data.rows.iter_mut().skip(body_start) {
+        for (row_index, row) in table_data.rows.iter_mut().enumerate().skip(body_start) {
             for (col_idx, cell) in row.iter_mut().enumerate() {
                 let width = col_widths.get(col_idx).copied().unwrap_or(0);
-                if let Some(lines) =
+                let Some(lines) =
                     super::table_conversion::reflow_inline_cell(cell, width, config, str::width)
+                else {
+                    continue;
+                };
+                // Preserve line breaks in an overflowing last cell. Reflow can
+                // leave a dash run on its own line, where it looks like a border.
+                if row_index > 0
+                    && col_idx == last_column
+                    && lines.iter().any(|line| line.trim_end().width() > width)
                 {
-                    *cell = lines;
+                    continue;
                 }
+                *cell = lines;
             }
         }
     }
 
-    // Dash lengths encode output widths. If an atomic inline or preserved
-    // line cannot fit, retaining the source avoids widening the table or
-    // truncating cell content in the fixed-column renderer below.
-    if table_data.rows.iter().any(|row| {
-        row.iter()
-            .zip(&table_data.column_positions)
-            .any(|(cell, &(start, end))| {
-                cell.iter()
-                    .any(|line| line.trim_end().width() > end.saturating_sub(start))
-            })
+    // The last column runs to the end of the line, so it can exceed its dash
+    // width in later rows. The first row's padding determines alignment.
+    if table_data.rows.iter().enumerate().any(|(row_index, row)| {
+        let fixed_columns = if row_index == 0 {
+            columns.as_slice()
+        } else {
+            &columns[..last_column]
+        };
+        row.iter().zip(fixed_columns).any(|(cell, &(start, end))| {
+            cell.iter()
+                .any(|line| line.trim_end().width() > end.saturating_sub(start))
+        })
     }) {
         // A top-level caption can start at column zero while its table is
         // already indented. Inside a container, the caption needs its prefix.
@@ -2464,8 +2476,10 @@ fn format_multiline_table(
 
                     for (i, ch) in cell_text.trim_end().chars().enumerate() {
                         let target_pos = col_start + text_start_in_col + i;
-                        if target_pos < line_chars.len() {
-                            line_chars[target_pos] = ch;
+                        if let Some(slot) = line_chars.get_mut(target_pos) {
+                            *slot = ch;
+                        } else {
+                            line_chars.push(ch);
                         }
                     }
                 }
