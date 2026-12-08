@@ -995,3 +995,6 @@
 
 # A carriage return between quote markers preserves their nesting.
 629
+
+# A caption can follow a completed code block without a blank line.
+630

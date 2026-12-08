@@ -1,10 +1,10 @@
 Pandoc-native conformance report (pandoc 3.12)
-623 / 629 cases passing (99.0%)
+624 / 630 cases passing (99.0%)
 6 failing
 6 blocked-list entries
 
 === Per-section pass / fail ===
-  block: 80 pass / 0 fail
+  block: 81 pass / 0 fail
   citation: 1 pass / 0 fail
   definition: 1 pass / 0 fail
   html: 359 pass / 6 fail
@@ -637,6 +637,7 @@ Pandoc-native conformance report (pandoc 3.12)
 627
 628
 629
+630
 
 === Passing cases grouped by section ===
 # block
@@ -720,6 +721,7 @@ Pandoc-native conformance report (pandoc 3.12)
 627
 628
 629
+630
 
 # citation
 334

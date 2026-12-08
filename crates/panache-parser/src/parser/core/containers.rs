@@ -4361,6 +4361,18 @@ pub(super) fn plan<'a>(
                 }
             }
         }
+        let after_code_block = options.extensions.table_captions
+            && !opened_item
+            && !opened_body
+            && match planner.events.last() {
+                Some(Event::IndentedCode(..) | Event::PlannedIndentedCode(..)) => true,
+                Some(
+                    Event::Fence(_, _, _, _, body)
+                    | Event::PlannedFence(_, _, _, _, body, false)
+                    | Event::BodyFence(_, _, _, _, _, body, false),
+                ) => body.closed(),
+                _ => false,
+            };
         if !task_body
             && !opener_as_text
             && !definition_opener
@@ -4383,7 +4395,8 @@ pub(super) fn plan<'a>(
             } else {
                 ""
             };
-            let mut window = StrippedLines::new(lines, pos, &prefix);
+            let mut window =
+                StrippedLines::new(lines, pos, &prefix).with_preceding_code_block(after_code_block);
             if !task_body && (in_body || opened_item) {
                 window = window.with_dispatch_override(remaining, indent);
             }
@@ -4459,6 +4472,7 @@ pub(super) fn plan<'a>(
             };
             StrippedLines::new(lines, pos, prefix)
                 .with_dispatch_tail(tail, indent)
+                .with_preceding_code_block(after_code_block)
                 .with_run_end(html_closer.map(|line| (line, blank_at_closer)))
         });
         let on_list_marker =
@@ -4530,6 +4544,7 @@ pub(super) fn plan<'a>(
             let window = StrippedLines::new(lines, pos, &prefix)
                 .with_dispatch_tail(remaining, indent)
                 .with_required_continuation_ops(required_ops)
+                .with_preceding_code_block(after_code_block)
                 .with_jupyter_lookahead(jupyter_lines);
             if let Some(table) = prepare_pipe_table(&window, options) {
                 while matches!(prefixes.last(), Some(Prefix::Indent(_))) {
@@ -4669,7 +4684,8 @@ pub(super) fn plan<'a>(
                     separator_seen |= separator;
                     end += 1;
                 }
-                let window = StrippedLines::new(&lines[..end], pos, &prefix);
+                let window = StrippedLines::new(&lines[..end], pos, &prefix)
+                    .with_preceding_code_block(after_code_block);
                 if let Some(table) =
                     prepare_pipe_table(&window.with_jupyter_lookahead(jupyter_lines), options)
                 {

@@ -311,6 +311,9 @@ pipe, simple, and multiline tables by two spaces. Set
 them at the left margin. Grid tables stay at the left margin so Pandoc
 recognizes them as tables.
 
+A caption above a table stays there when the preceding paragraph begins with
+caption-like text.
+
 For multiline tables, Panache finds cell boundaries using the column positions
 after tabs have been expanded. When inline code is joined onto a single line,
 Panache removes any continuation lines in the row that this leaves empty, even

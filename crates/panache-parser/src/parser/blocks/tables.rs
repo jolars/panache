@@ -37,6 +37,10 @@ use super::reference_links::try_parse_footnote_marker;
 pub(crate) trait LineView {
     fn line(&self, i: usize) -> &str;
     fn line_count(&self) -> usize;
+    fn follows_code_block(&self, _i: usize) -> bool {
+        false
+    }
+
     fn frame_verdict(&self, i: usize) -> FrameVerdict<'_> {
         FrameVerdict::Inside { rest: self.line(i) }
     }
@@ -96,6 +100,9 @@ impl<'a, 'p> LineView for StrippedLines<'a, 'p> {
     }
     fn line_count(&self) -> usize {
         self.raw().len()
+    }
+    fn follows_code_block(&self, i: usize) -> bool {
+        StrippedLines::follows_code_block(self, i)
     }
     fn frame_verdict(&self, i: usize) -> FrameVerdict<'_> {
         if i == self.dispatch_pos() {
@@ -246,6 +253,9 @@ impl<'s, 'a, 'p> LineView for UniformStripView<'s, 'a, 'p> {
     }
     fn line_count(&self) -> usize {
         self.window.raw().len()
+    }
+    fn follows_code_block(&self, i: usize) -> bool {
+        self.window.follows_code_block(i)
     }
     fn frame_verdict(&self, i: usize) -> FrameVerdict<'_> {
         self.window.frame_verdict(i)
@@ -446,7 +456,8 @@ fn try_parse_caption_prefix(line: &str) -> Option<(usize, &str)> {
     }
 }
 
-pub(in crate::parser) fn is_table_caption_start(line: &str) -> bool {
+/// Whether the line begins with a table caption marker.
+pub fn is_table_caption_start(line: &str) -> bool {
     try_parse_caption_prefix(line).is_some()
 }
 
@@ -489,14 +500,17 @@ fn is_valid_caption_start_before_table(lines: &(impl LineView + ?Sized), pos: us
         return false;
     }
 
-    if is_bare_colon_caption_start(lines.line(pos))
-        && pos > 0
-        && !lines.line(pos - 1).trim().is_empty()
-        && !line_is_fenced_div_fence(lines.line(pos - 1))
-    {
+    if is_bare_colon_caption_start(lines.line(pos)) && !caption_starts_block(lines, pos) {
         return false;
     }
     true
+}
+
+fn caption_starts_block(lines: &(impl LineView + ?Sized), pos: usize) -> bool {
+    pos == 0
+        || lines.follows_code_block(pos)
+        || lines.line(pos - 1).trim().is_empty()
+        || line_is_fenced_div_fence(lines.line(pos - 1))
 }
 
 fn is_grid_table_start(line: &str) -> bool {
@@ -634,10 +648,9 @@ fn find_caption_before_table(
     }
     if end <= dispatch
         || !is_valid_caption_start_before_table(lines, dispatch)
-        || (dispatch > 0
-            && !lines.line(dispatch - 1).trim().is_empty()
-            && !line_is_fenced_div_fence(lines.line(dispatch - 1)))
-        || previous_nonblank_looks_like_table(lines, dispatch)
+        || !caption_starts_block(lines, dispatch)
+        || (!lines.follows_code_block(dispatch)
+            && previous_nonblank_looks_like_table(lines, dispatch))
         || (dispatch + 1..end)
             .any(|i| lines.line(i).trim().is_empty() || lines.ends_container_lines(i))
     {

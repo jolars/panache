@@ -687,10 +687,10 @@ fixtures. The counts below come from the changes between formatting passes.
   a lone carriage return separates two markers in `132c4cd8e9c98eaaefed.md`.
   CommonMark-based flavors preserve the line break. Pandoc-based flavors
   preserve the nested quote.
-- [ ] **Table caption attachment (32 pairs).** Keep standalone colon-prefixed
-  text from becoming a caption on reparse. In `ae5130defd17fa3c77e3.md` and
-  `b1937220381550d3cebd.md`, the second pass moves the newly attached
-  caption below the table.
+- [x] **Table caption attachment (32 pairs).** Attach a caption directly after a
+  completed code block (`ae5130defd17fa3c77e3.md`). Keep a leading caption
+  above the table when the preceding paragraph begins with caption-like text
+  (`b1937220381550d3cebd.md`).
 - [ ] **Code fence placement (22 pairs).** Preserve the boundaries of adjacent
   code blocks when emitting fences, and keep fence indentation stable inside
   lists and next to quotes. Cover tab-indented content and fence-like lines

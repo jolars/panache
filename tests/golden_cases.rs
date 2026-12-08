@@ -1436,6 +1436,8 @@ golden_test_cases!(
     pandoc_quoted_fence_after_bare_item,
     pandoc_list_div_lazy_html,
     pandoc_quoted_list_caption_boundary,
+    pandoc_pipe_caption_after_indented_code,
+    pandoc_pipe_caption_after_literal_colon_paragraph,
     quoted_tab_simple_table_header,
     nested_pipe_caption_before_reference,
     tab_list_code_before_rule,

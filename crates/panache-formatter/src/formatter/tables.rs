@@ -11,6 +11,7 @@ use crate::syntax::{
 };
 use panache_parser::analyze_grid;
 use panache_parser::grid_layout::{grid_char_width, grid_column_slice, grid_display_width};
+use panache_parser::parser::blocks::tables::is_table_caption_start;
 use panache_parser::parser::inlines::core::parse_inline_text_recursive;
 use panache_parser::parser::inlines::sink::InlineSink;
 use rowan::{GreenNodeBuilder, NodeOrToken};
@@ -1061,22 +1062,7 @@ pub(super) fn format_pipe_table(
 
     if let Some(ref caption_text) = table_data.caption {
         let formatted_caption = format_table_caption(caption_text, config, node, sentence_profile);
-        if node
-            .first_child()
-            .is_some_and(|child| child.kind() == SyntaxKind::TABLE_CAPTION)
-            && node
-                .next_sibling()
-                .is_some_and(|next| next.kind() == SyntaxKind::REFERENCE_DEFINITION)
-        {
-            let caption = formatted_caption
-                .strip_prefix(':')
-                .unwrap_or(&formatted_caption);
-            output.insert_str(0, &format!("Table:{caption}\n\n"));
-        } else {
-            output.push('\n');
-            output.push_str(&formatted_caption);
-            output.push('\n');
-        }
+        place_table_caption(&mut output, &formatted_caption, node);
     }
     let block_indent = if indent == 0 {
         top_level_table_indent(node, config)
@@ -1106,6 +1092,7 @@ pub(super) fn format_pipe_table(
 /// is read from the alignment-bearing separator's colons rather than guessed.
 fn format_unified_spanning_grid_table(
     raw_table: &str,
+    node: &SyntaxNode,
     config: &FormatContext,
     profile: ResolvedProfile<'_>,
     indent: usize,
@@ -1319,9 +1306,7 @@ fn format_unified_spanning_grid_table(
 
     if let Some(caption) = caption {
         let caption = format_table_caption_with_language(&caption, config, profile);
-        out.push('\n');
-        out.push_str(&caption);
-        out.push('\n');
+        place_table_caption(&mut out, &caption, node);
     }
     indent_table_block(&out, indent)
 }
@@ -1523,7 +1508,7 @@ pub(super) fn format_grid_table(
         .iter()
         .any(|cell| cell.row_span > 1 || cell.col_span > 1)
     {
-        return format_unified_spanning_grid_table(&raw_table, config, profile, indent);
+        return format_unified_spanning_grid_table(&raw_table, node, config, profile, indent);
     }
 
     let Some(mut table_data) = extract_grid_table_data(node, &layout, config) else {
@@ -1631,10 +1616,8 @@ pub(super) fn format_grid_table(
     }
 
     if let Some(ref caption_text) = table_data.caption {
-        output.push('\n');
         let formatted_caption = format_table_caption(caption_text, config, node, sentence_profile);
-        output.push_str(&formatted_caption);
-        output.push('\n');
+        place_table_caption(&mut output, &formatted_caption, node);
     }
     indent_table_block(&output, indent)
 }
@@ -1839,20 +1822,36 @@ pub(super) fn pad_simple_cell(cell: &str, width: usize, alignment: Alignment) ->
     }
 }
 
-/// Format a simple table the way pandoc normalizes them.
-///
-/// Output geometry is recomputed purely from cell content: each column's dash
-/// run (and field width) is `max-content-width + 2`, columns are separated by a
-/// single space, and cell text is aligned within its field. This makes the
-/// result independent of the incoming column spacing, so two documents that
-/// parse to the same table format identically and the output is idempotent.
-/// A dash border on the marker line can turn the whole line into a rule.
-fn place_dash_table_caption(block: &mut String, caption: &str, table: &SyntaxNode) {
-    if table
-        .parent()
-        .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM)
-        && table.prev_sibling().is_none()
-    {
+fn place_table_caption(block: &mut String, caption: &str, table: &SyntaxNode) {
+    // A dash border on the marker line can turn the line into a rule.
+    let on_list_marker = matches!(
+        table.kind(),
+        SyntaxKind::SIMPLE_TABLE | SyntaxKind::MULTILINE_TABLE
+    ) && table.prev_sibling().is_none()
+        && table
+            .parent()
+            .is_some_and(|parent| parent.kind() == SyntaxKind::LIST_ITEM);
+    let followed_by_reference = table.kind() == SyntaxKind::PIPE_TABLE
+        && table
+            .next_sibling()
+            .is_some_and(|next| next.kind() == SyntaxKind::REFERENCE_DEFINITION);
+    let preserve_leading_caption = table
+        .first_child()
+        .is_some_and(|child| TableCaption::can_cast(child.kind()))
+        && (followed_by_reference
+            || std::iter::successors(table.prev_sibling(), SyntaxNode::prev_sibling)
+                .find(|previous| previous.kind() != SyntaxKind::BLANK_LINE)
+                .filter(|previous| {
+                    matches!(previous.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN)
+                })
+                .is_some_and(|previous| {
+                    let text = text_without_line_prefixes(&previous);
+                    let text = text.trim_start();
+                    // The definition-list guard can escape a colon on the first pass.
+                    is_table_caption_start(text)
+                        || (text.starts_with("\\:") && is_table_caption_start(&text[1..]))
+                }));
+    if on_list_marker || preserve_leading_caption {
         let caption = caption.strip_prefix(':').unwrap_or(caption);
         block.insert_str(0, &format!("Table:{caption}\n\n"));
     } else {
@@ -1862,6 +1861,13 @@ fn place_dash_table_caption(block: &mut String, caption: &str, table: &SyntaxNod
     }
 }
 
+/// Format a simple table the way pandoc normalizes them.
+///
+/// Output geometry is recomputed purely from cell content: each column's dash
+/// run (and field width) is `max-content-width + 2`, columns are separated by a
+/// single space, and cell text is aligned within its field. This makes the
+/// result independent of the incoming column spacing, so two documents that
+/// parse to the same table format identically and the output is idempotent.
 fn format_simple_table(
     node: &SyntaxNode,
     config: &FormatContext,
@@ -1950,7 +1956,7 @@ fn format_simple_table(
 
     if let Some(ref caption_text) = table_data.caption {
         let caption = format_table_caption(caption_text, config, node, sentence_profile);
-        place_dash_table_caption(&mut output, &caption, node);
+        place_table_caption(&mut output, &caption, node);
     }
     indent_simple_or_multiline_table(&output, node, config, indent)
 }
@@ -2517,7 +2523,7 @@ fn format_multiline_table(
 
     if let Some(ref caption_text) = table_data.caption {
         let caption = format_table_caption(caption_text, config, node, sentence_profile);
-        place_dash_table_caption(&mut output, &caption, node);
+        place_table_caption(&mut output, &caption, node);
     }
     indent_simple_or_multiline_table(&output, node, config, indent)
 }

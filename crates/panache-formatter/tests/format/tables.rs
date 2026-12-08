@@ -106,6 +106,15 @@ fn test_pipe_table_with_caption_before() {
 }
 
 #[test]
+fn test_leading_caption_stays_above_table_after_escaping_preceding_colon() {
+    let input = "# Heading\n\n: Note\n\n: Caption\n\nA | B\n--|--\nc | d\n";
+    let result = format(input, None, None);
+
+    assert!(result.starts_with("# Heading\n\n\\: Note\n\n  Table: Caption\n\n"));
+    assert_eq!(format(&result, None, None), result);
+}
+
+#[test]
 fn test_pipe_table_with_multiple_captions_preserves_both() {
     let input = ": A\n\n| a | b |\n|---|---|\n| A | B |\n\nTable: B";
     let expected = "  | a   | b   |\n  | --- | --- |\n  | A   | B   |\n\n  : A\n\nTable: B\n";

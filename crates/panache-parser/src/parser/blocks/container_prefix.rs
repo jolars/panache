@@ -1249,6 +1249,7 @@ pub(crate) struct StrippedLines<'a, 'p> {
     dispatch: usize,
     dispatch_override: Option<(&'a str, &'a str)>,
     required_continuation_ops: Option<usize>,
+    after_code_block: bool,
     run_end: Option<(usize, bool)>,
     html_trailing_probe: bool,
     prefix: &'p ContainerPrefix,
@@ -1266,6 +1267,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
             prefix,
             dispatch_override: None,
             required_continuation_ops: None,
+            after_code_block: false,
             run_end: None,
             html_trailing_probe: false,
             hugo_lookahead: None,
@@ -1289,6 +1291,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
             prefix,
             dispatch_override: None,
             required_continuation_ops: None,
+            after_code_block: false,
             run_end: None,
             html_trailing_probe: false,
             hugo_lookahead: None,
@@ -1326,6 +1329,15 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
             .map(|count| &self.prefix.ops()[..count])
     }
 
+    pub(crate) fn with_preceding_code_block(mut self, after_code_block: bool) -> Self {
+        self.after_code_block = after_code_block;
+        self
+    }
+
+    pub(crate) fn follows_code_block(&self, line: usize) -> bool {
+        line == self.dispatch && self.after_code_block
+    }
+
     /// Bound a scan at a line owned by the enclosing block.
     pub(crate) fn with_run_end(mut self, run_end: Option<(usize, bool)>) -> Self {
         self.run_end = run_end;
@@ -1353,6 +1365,7 @@ impl<'a, 'p> StrippedLines<'a, 'p> {
             base,
             dispatch,
             dispatch_override: self.dispatch_override.filter(|_| dispatch == self.dispatch),
+            after_code_block: self.follows_code_block(dispatch),
             ..*self
         }
     }

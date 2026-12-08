@@ -395,6 +395,14 @@ fn plan<'a>(
             .last()
             .map(|&indent| prefix.clone().with_div_closer_boundary(Some(indent), true));
         let table_prefix = div_prefix.as_ref().unwrap_or(&prefix);
+        let after_code_block = match blocks.last() {
+            Some(Block::IndentedCode(_)) => true,
+            Some(Block::Code(_, _, body)) => body.closed(),
+            _ => false,
+        };
+        let table_window = |pos| {
+            StrippedLines::new(lines, pos, table_prefix).with_preceding_code_block(after_code_block)
+        };
         let dash_candidate = |pos: usize| {
             (content.starts_with('-')
                 || lines
@@ -768,7 +776,7 @@ fn plan<'a>(
             && options.extensions.grid_tables
             && (line.starts_with('+')
                 || (options.extensions.table_captions && is_table_caption_start(line)))
-            && let Some(table) = prepare_grid_table(&StrippedLines::new(lines, pos, table_prefix))
+            && let Some(table) = prepare_grid_table(&table_window(pos))
         {
             let consumed = table.lines_consumed;
             blocks.push(Block::GridTable(pos, table));
@@ -778,7 +786,7 @@ fn plan<'a>(
             && options.extensions.multiline_tables
             && dash_candidate(pos)
             && let Some(table) = prepare_dash_table_at(
-                &StrippedLines::new(lines, pos, table_prefix).with_run_end(table_run_end),
+                &table_window(pos).with_run_end(table_run_end),
                 options,
                 DashTableKind::Multiline,
             )
@@ -798,7 +806,7 @@ fn plan<'a>(
                 || !try_parse_list_marker(line, options, OpenListHint::None)
                     .is_some_and(|marker| matches!(marker.marker, ListMarker::Bullet(_))))
             && let Some(table) = prepare_pipe_table(
-                &StrippedLines::new(lines, pos, table_prefix).with_jupyter_lookahead(jupyter_lines),
+                &table_window(pos).with_jupyter_lookahead(jupyter_lines),
                 options,
             )
         {
@@ -810,7 +818,7 @@ fn plan<'a>(
             && options.extensions.simple_tables
             && dash_candidate(pos)
             && let Some(table) = prepare_dash_table_at(
-                &StrippedLines::new(lines, pos, table_prefix).with_run_end(table_run_end),
+                &table_window(pos).with_run_end(table_run_end),
                 options,
                 DashTableKind::Simple,
             )
