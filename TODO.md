@@ -652,14 +652,15 @@ fails at a definition list boundary in Pandoc-based profiles. Use the audit
 inputs and profile configurations to reduce each group to focused regression
 fixtures. The counts below come from the changes between formatting passes.
 
-- [ ] **Spacing around format-ignore regions (131 pairs).** Keep blank lines
+- [x] **Spacing around format-ignore regions (131 pairs).** Keep blank lines
   stable around `panache-ignore-format` markers, including when an indented
   start marker becomes code or the end marker sits next to a heading,
   reference definition, or fence. Inputs are `3c6b331c8efa1a2772cd.md`,
   `3efe1df549fe93fc1432.md`, `4cd2e345f5afc6b20af1.md`,
   `683417735eb59dacd512.md`, `6b9377e2cfef1d67b878.md`,
   `8f8c4875094418c1a93f.md`, `bc91f11e1d377a37c19a.md`,
-  `d804ad75c5411a112aa6.md`, and `d8f27c1bb53a60fa897c.md`.
+  `d804ad75c5411a112aa6.md`, and `d8f27c1bb53a60fa897c.md`. Reset blank-line
+  tracking before copying verbatim blocks.
 - [ ] **Footnote continuations (87 pairs).** Keep the boundary of a footnote
   stable when it meets a table, fenced code block, executable chunk, or div
   marker. Reparse can pull a fence into the note, recognize a table there,

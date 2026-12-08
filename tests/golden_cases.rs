@@ -1007,6 +1007,8 @@ golden_test_cases!(
     html_inline_span_idempotent,
     html_inline_span_container_prefixes,
     ignore_directives,
+    ignore_directives_inline_heading,
+    ignore_directives_start_in_code,
     images,
     implicit_figure_in_containers,
     indented_code,

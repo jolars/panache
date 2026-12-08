@@ -910,6 +910,11 @@ impl Formatter {
     }
 
     pub(super) fn format_node_sync(&mut self, node: &SyntaxNode, indent: usize) {
+        // Verbatim blocks end a run of blank lines too.
+        if node.kind() != SyntaxKind::BLANK_LINE {
+            self.consecutive_blank_lines = 0;
+        }
+
         if self.directive_tracker.is_formatting_ignored()
             && node.kind() != SyntaxKind::DOCUMENT
             && node.kind() != SyntaxKind::COMMENT
@@ -947,10 +952,6 @@ impl Formatter {
                     self.directive_tracker.process_directive(&directive);
                 }
             }
-        }
-
-        if node.kind() != SyntaxKind::BLANK_LINE {
-            self.consecutive_blank_lines = 0;
         }
 
         match node.kind() {
