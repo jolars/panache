@@ -1515,6 +1515,8 @@ golden_test_cases!(
     pandoc_indented_prose_after_quoted_tex,
     pandoc_footnote_adjacent_lazy_fence,
     pandoc_literal_fence_before_tab_code,
+    pandoc_literal_div_marker_before_text,
+    pandoc_literal_div_marker_before_comment,
     pandoc_definition_div_after_html,
     pandoc_footnote_lazy_fence_and_table,
     pandoc_footnote_lazy_colon_prose,

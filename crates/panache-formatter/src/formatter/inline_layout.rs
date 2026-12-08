@@ -1024,6 +1024,37 @@ impl<'a> TraversalBuilder<'a> {
     }
 }
 
+fn leading_literal_div_marker_line(node: &SyntaxNode) -> Option<(String, SyntaxToken)> {
+    if node.kind() != SyntaxKind::PARAGRAPH {
+        return None;
+    }
+
+    let mut line = String::new();
+    for token in node
+        .children_with_tokens()
+        .map_while(NodeOrToken::into_token)
+    {
+        match token.kind() {
+            SyntaxKind::LINE_PREFIX | SyntaxKind::BLOCK_QUOTE_MARKER => {}
+            SyntaxKind::TEXT | SyntaxKind::WHITESPACE
+                if token
+                    .text()
+                    .bytes()
+                    .all(|byte| matches!(byte, b':' | b' ' | b'\t')) =>
+            {
+                line.push_str(token.text());
+            }
+            SyntaxKind::NEWLINE if token.next_sibling_or_token().is_some() => {
+                line.truncate(line.trim_end_matches([' ', '\t']).len());
+                return is_bare_div_marker(line.trim_start_matches([' ', '\t']))
+                    .then_some((line, token));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn process_node_recursive(
     config: &FormatContext,
     node: &SyntaxNode,
@@ -1034,6 +1065,16 @@ fn process_node_recursive(
     in_inline_footnote: bool,
 ) {
     let mut children = node.children_with_tokens().peekable();
+    if !sink.preserve_newlines()
+        && config.parser_extensions.fenced_divs
+        && let Some((line, newline)) = leading_literal_div_marker_line(node)
+    {
+        // Joining this literal marker with the next word could open a div.
+        let _ = children
+            .by_ref()
+            .find(|child| child.as_token() == Some(&newline));
+        sink.push_verbatim_block(&line);
+    }
     let mut prev_is_text = false;
     while let Some(el) = children.next() {
         let current_is_text = matches!(&el, NodeOrToken::Token(t) if t.kind() == SyntaxKind::TEXT);
@@ -1716,6 +1757,10 @@ pub(super) fn wrapped_lines_for_node(
     lines
 }
 
+fn is_bare_div_marker(line: &str) -> bool {
+    line.len() >= 3 && line.bytes().all(|byte| byte == b':')
+}
+
 fn is_fence_like_triplet_paragraph(node: &SyntaxNode) -> bool {
     if node.kind() != SyntaxKind::PARAGRAPH {
         return false;
@@ -1739,8 +1784,7 @@ fn is_fence_like_triplet_paragraph(node: &SyntaxNode) -> bool {
     let middle = lines[1].trim();
     let last = lines[2].trim();
 
-    let is_fence = |line: &str| line.len() >= 3 && line.chars().all(|c| c == ':');
-    is_fence(first) && is_fence(last) && !middle.is_empty()
+    is_bare_div_marker(first) && is_bare_div_marker(last) && !middle.is_empty()
 }
 
 /// True when a paragraph contains a continuation line that begins with a

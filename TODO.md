@@ -695,10 +695,9 @@ fixtures. The counts below come from the changes between formatting passes.
   a later indented code block gets a fence (`168b199eba6d45752ecc.md`,
   `d9fed1add4d1288546b5.md`, and `e4c5c71f67682914588e.md`). Keep the div
   and following prose inside the definition in `235c0e13a8590bfdb850.md`.
-- [ ] **Fenced div openers formed during wrapping (14 pairs).** Keep a literal
-  `:::` from becoming an opener when wrapping joins it with the following
-  text or HTML comment. The second pass emits a closing fence in
-  `315d4ae54090c0361e54.md` and `5c9407a3d74e5e865c07.md`.
+- [x] **Fenced div openers formed during wrapping (14 pairs).** Keep the line
+  break after a leading literal `:::` when wrapping the following text or
+  HTML comment (`315d4ae54090c0361e54.md` and `5c9407a3d74e5e865c07.md`).
 - [ ] **MultiMarkdown title blocks formed during formatting (10 pairs).**
   Preserve the opening block's meaning when formatting leaves a colon on its
   first line. Escaped abbreviations, indented reference definitions, and
