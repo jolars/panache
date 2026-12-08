@@ -1,5 +1,56 @@
 # Changelog
 
+## [0.37.1](https://github.com/jolars/panache/compare/panache-parser-v0.37.0...panache-parser-v0.37.1) (2026-12-08)
+
+### Bug Fixes
+
+- preserve block boundaries under semantic wrapping ([`2c1bf5f`](https://github.com/jolars/panache/commit/2c1bf5f95ed258836877b873f01bf96b9a9c2a8a)), refs [#658](https://github.com/jolars/panache/issues/658)
+- **parser:** validate MultiMarkdown title keys ([`d8b0ebf`](https://github.com/jolars/panache/commit/d8b0ebf9a64a948f235383aa036493f545b2e8dc)), refs [#658](https://github.com/jolars/panache/issues/658)
+- preserve Pandoc code fence boundaries ([`7d5420e`](https://github.com/jolars/panache/commit/7d5420ec47ac7e05b3153bd7c12cf74881078e74)), refs [#658](https://github.com/jolars/panache/issues/658)
+- preserve table caption attachment ([`3602741`](https://github.com/jolars/panache/commit/3602741d48a05e3baa9177a6aee43cb4bb093b2c)), refs [#658](https://github.com/jolars/panache/issues/658)
+- **parser:** handle carriage returns between quote markers ([`459e892`](https://github.com/jolars/panache/commit/459e8921e6158af2346adf9bab5447d6397be9ac)), refs [#658](https://github.com/jolars/panache/issues/658)
+- **parser:** preserve Pandoc list item boundaries ([`6fb1db8`](https://github.com/jolars/panache/commit/6fb1db8f772d41f47084506e575f3ea2d2fa03fb)), refs [#658](https://github.com/jolars/panache/issues/658)
+- **parser:** preserve definition list boundaries ([`e36fb90`](https://github.com/jolars/panache/commit/e36fb908fa543634fabf23a41bb89fb158bd1d27)), refs [#658](https://github.com/jolars/panache/issues/658)
+- **parser:** preserve Pandoc footnote continuation boundaries ([`d2096d7`](https://github.com/jolars/panache/commit/d2096d7e0a4611d24503e9326e100882e6274e1f)), refs [#658](https://github.com/jolars/panache/issues/658)
+- **parser:** recognize VitePress rules after reference definitions ([`47aa868`](https://github.com/jolars/panache/commit/47aa8686d649da81db4e7ac05e3c8b0c388d6762)), refs [#658](https://github.com/jolars/panache/issues/658)
+- **parser:** recognize lazy quoted definitions after HTML ([`de35afa`](https://github.com/jolars/panache/commit/de35afa0db591ddf157a8d4414c2d35f2657be85)), refs [#658](https://github.com/jolars/panache/issues/658)
+- **parser:** recognize comments after bare list markers ([`c054ad4`](https://github.com/jolars/panache/commit/c054ad4b1ded398c96ff05f368e9cab06a6d78bb)), refs [#658](https://github.com/jolars/panache/issues/658)
+- **parser:** preserve fence context in incremental reparsing ([`a5d89a7`](https://github.com/jolars/panache/commit/a5d89a76732c4fd6ec39496dd7ed60a060d24e78))
+- **parser:** preserve tab-indented Pandoc line blocks ([`b67f781`](https://github.com/jolars/panache/commit/b67f781370d572cced942e63780230193b07d4eb))
+- **formatter:** preserve literal tabs in CommonMark code spans ([`052aead`](https://github.com/jolars/panache/commit/052aead5093aa7599f7914267498dca2d1e661c6))
+- **parser:** preserve GFM display math in containers ([`69179f0`](https://github.com/jolars/panache/commit/69179f0a54bba59a9767f0ee7e03b905309f748a))
+- **parser:** preserve indented code after HTML divs ([`6a078f2`](https://github.com/jolars/panache/commit/6a078f2c02c2feae849cb81edf7b69358781e6c3))
+- **parser:** preserve multiline link titles in ATX headings ([`0a334de`](https://github.com/jolars/panache/commit/0a334de2e409995b894475442b05488a39cf969f))
+- **formatter:** preserve paragraphs after quoted lists ([`3b5ecb4`](https://github.com/jolars/panache/commit/3b5ecb412583ac3ab7c647ca944691ee3007dc4f))
+- **formatter:** preserve multiline code spans in ATX headings ([`8dd5f1e`](https://github.com/jolars/panache/commit/8dd5f1ebcb07cf64f0c6051b43ab815e6ec6361a))
+- **parser:** keep inline attributes inside headings ([`afb768e`](https://github.com/jolars/panache/commit/afb768e2714aa7f394f9d20f72145d2b281a74ea))
+- **formatter:** keep indented raw HTML inline ([`43e5756`](https://github.com/jolars/panache/commit/43e575655483efefe040611d6f8cebe80b633c0c))
+- **parser:** recognize indented Pandoc Setext text ([`a844776`](https://github.com/jolars/panache/commit/a8447766e90a39fb97e0c3404705e5c6ff84294a))
+- **parser:** preserve empty alphabetic list items ([`9df4dd6`](https://github.com/jolars/panache/commit/9df4dd632da25cd1fbfe064faf5891fdd464e91e))
+- **parser:** preserve indented code after Pandoc blockquotes ([`1859bd1`](https://github.com/jolars/panache/commit/1859bd13a5f69d5f618f06df819763c81b072f5f))
+- **parser:** preserve Pandoc lazy quoted code span content ([`36a3c6d`](https://github.com/jolars/panache/commit/36a3c6dce50d56283227c9224e9518422a3bbec5))
+- **formatter:** preserve literal dashes after reference definitions ([`9e5c32f`](https://github.com/jolars/panache/commit/9e5c32f13c585b7341084710ea7a5bcf1b8c8b8b))
+- **formatter:** preserve ordered-marker prose after reference definitions ([`bdf21a2`](https://github.com/jolars/panache/commit/bdf21a20d379cd1f3655c368bb6da19458ee5909))
+- **parser:** preserve Pandoc Setext headings starting with ordered markers ([`ca9bdba`](https://github.com/jolars/panache/commit/ca9bdba3f28e272a49a939c459bb6a6f7693084b))
+- **parser:** preserve reference images in links ([`708e36c`](https://github.com/jolars/panache/commit/708e36c0821419d5b47f984481ad8aa8fa1dcb91)), fixes [#652](https://github.com/jolars/panache/issues/652)
+- **parser:** resolve caret-prefixed CommonMark references ([`8e27a86`](https://github.com/jolars/panache/commit/8e27a863639781b903f598e5f73a3a9f52ed24bf))
+- **formatter:** preserve escaped quotes in Markdown attributes ([`6e7233d`](https://github.com/jolars/panache/commit/6e7233d2d92270d15e3c6995e99990be7d65d297))
+- **parser:** keep unmatched backticks in lazy quote prose ([`f9c6759`](https://github.com/jolars/panache/commit/f9c67595ee3e16e346282c9eb1a05c1f5f72072f))
+- **parser:** recognize lazy fenced div closers inside quotes ([`4fa1e29`](https://github.com/jolars/panache/commit/4fa1e29bee52129a2aae3dce04969fce1c0a7e6f))
+- **parser:** attach table captions across multiple blank lines ([`30b09c4`](https://github.com/jolars/panache/commit/30b09c4013c110c7f2a009229d3a7d759b27e52f))
+- **parser:** recognize lazy pipe tables after a quoted blank line ([`52c1a68`](https://github.com/jolars/panache/commit/52c1a68878f5bdffb57d0c5ae5f4c8fbf62fd639))
+- **parser:** end lazy footnotes before a reference label ([`7ee0c55`](https://github.com/jolars/panache/commit/7ee0c55ed877333f1bad4a9323f7626c2dac918f))
+- **parser:** keep inline emission within its planned range ([`133c6b0`](https://github.com/jolars/panache/commit/133c6b0619c3eaf1f113b7cc97b127e1fc35ab68))
+- **parser:** recognize definition markers at reparse boundaries ([`a7e8f75`](https://github.com/jolars/panache/commit/a7e8f750d1711b2ed6e5addd663d77e8ddf06141))
+- **parser:** preserve whitespace after MultiMarkdown heading IDs ([`f95c526`](https://github.com/jolars/panache/commit/f95c52684fe45f69e459070178885374d23ea9fb))
+- **parser:** preserve grid rows ending in `+` ([`830c223`](https://github.com/jolars/panache/commit/830c223f7dc3fef782339d9799da354c09dfb5b2))
+- **parser:** preserve line endings in raw TeX blocks ([`a687dd0`](https://github.com/jolars/panache/commit/a687dd05c423079ced811438e210d5a0af2a48a7)), fixes [#646](https://github.com/jolars/panache/issues/646)
+- **parser:** preserve Pandoc code spans in quoted lists ([`248a132`](https://github.com/jolars/panache/commit/248a132d07593ce0a16581250b0d8ee3edd39ee0))
+
+### Performance Improvements
+
+- **parser:** speed up incremental reparsing ([`b87abfc`](https://github.com/jolars/panache/commit/b87abfc3e3e700ae270e1a03c32b46b4b690ed15)), refs [#656](https://github.com/jolars/panache/issues/656)
+
 ## [0.37.0](https://github.com/jolars/panache/compare/panache-parser-v0.36.0...panache-parser-v0.37.0) (2026-11-26)
 
 ### Features
