@@ -3,7 +3,7 @@
   "failing": 6,
   "pandoc_version": "3.12",
   "pass_pct": 99.0,
-  "passing": 624,
+  "passing": 625,
   "passing_ids": [
     1,
     2,
@@ -628,13 +628,14 @@
     627,
     628,
     629,
-    630
+    630,
+    631
   ],
   "sections": [
     {
       "fail": 0,
       "name": "block",
-      "pass": 81
+      "pass": 82
     },
     {
       "fail": 0,
@@ -672,5 +673,5 @@
       "pass": 1
     }
   ],
-  "total_cases": 630
+  "total_cases": 631
 }

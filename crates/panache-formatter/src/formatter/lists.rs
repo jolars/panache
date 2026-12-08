@@ -2,7 +2,7 @@ use crate::config::{Flavor, WrapMode};
 use crate::formatter::indent_utils::{calculate_list_item_indent, is_alignable_marker};
 use crate::formatter::inline_layout::{self, WrapStrategy};
 use crate::syntax::{
-    AstNode, CodeBlock, DefinitionItem, FencedDiv, SyntaxKind, SyntaxNode,
+    AstNode, CodeBlock, DefinitionItem, FencedDiv, HtmlBlock, SyntaxKind, SyntaxNode,
     text_without_line_prefixes,
 };
 use panache_parser::parser::blocks::definition_lists::try_parse_definition_marker;
@@ -84,13 +84,23 @@ impl Formatter {
                 .is_some_and(|previous| previous.kind() == SyntaxKind::PLAIN);
         }
         self.config.dialect() == panache_parser::Dialect::Pandoc
-            && block.kind() == SyntaxKind::CODE_BLOCK
-            && block
-                .prev_sibling()
-                .is_some_and(|block| block.kind() == SyntaxKind::PLAIN)
-            && block
-                .children()
-                .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN)
+            && match block.kind() {
+                SyntaxKind::CODE_BLOCK => {
+                    block
+                        .prev_sibling()
+                        .is_some_and(|block| block.kind() == SyntaxKind::PLAIN)
+                        && block
+                            .children()
+                            .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN)
+                }
+                SyntaxKind::FENCED_DIV => block.prev_sibling().is_some_and(|html| {
+                    HtmlBlock::can_cast(html.kind())
+                        && html
+                            .prev_sibling()
+                            .is_some_and(|previous| previous.kind() == SyntaxKind::PLAIN)
+                }),
+                _ => false,
+            }
     }
 
     pub(super) fn format_definition_item(&mut self, node: &SyntaxNode, indent: usize) {

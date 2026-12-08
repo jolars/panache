@@ -998,3 +998,6 @@
 
 # A caption can follow a completed code block without a blank line.
 630
+
+# A div and its continuation can follow HTML inside a definition.
+631

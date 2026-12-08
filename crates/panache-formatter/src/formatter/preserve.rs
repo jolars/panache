@@ -289,10 +289,11 @@ fn is_bare_fence_before_indented_code(
         && token
             .next_token()
             .is_none_or(|next| next.kind() == SyntaxKind::NEWLINE)
-        && std::iter::successors(node.next_sibling(), SyntaxNode::next_sibling)
-            .find(|next| !matches!(next.kind(), SyntaxKind::BLANK_LINE | SyntaxKind::HTML_BLOCK))
-            .and_then(CodeBlock::cast)
-            .is_some_and(|code| code.opening_fence().is_none())
+        && node
+            .siblings(rowan::Direction::Next)
+            .skip(1)
+            .filter_map(CodeBlock::cast)
+            .any(|code| code.opening_fence().is_none())
 }
 
 fn list_marker_escape_offset(token: &SyntaxToken, text: &str) -> Option<usize> {

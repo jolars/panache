@@ -691,12 +691,10 @@ fixtures. The counts below come from the changes between formatting passes.
   completed code block (`ae5130defd17fa3c77e3.md`). Keep a leading caption
   above the table when the preceding paragraph begins with caption-like text
   (`b1937220381550d3cebd.md`).
-- [ ] **Code fence placement (22 pairs).** Preserve the boundaries of adjacent
-  code blocks when emitting fences, and keep fence indentation stable inside
-  lists and next to quotes. Cover tab-indented content and fence-like lines
-  that move into or out of a code block. Inputs are
-  `168b199eba6d45752ecc.md`, `235c0e13a8590bfdb850.md`,
-  `d9fed1add4d1288546b5.md`, and `e4c5c71f67682914588e.md`.
+- [x] **Code fence placement (22 pairs).** Keep literal backticks in prose when
+  a later indented code block gets a fence (`168b199eba6d45752ecc.md`,
+  `d9fed1add4d1288546b5.md`, and `e4c5c71f67682914588e.md`). Keep the div
+  and following prose inside the definition in `235c0e13a8590bfdb850.md`.
 - [ ] **Fenced div openers formed during wrapping (14 pairs).** Keep a literal
   `:::` from becoming an opener when wrapping joins it with the following
   text or HTML comment. The second pass emits a closing fence in

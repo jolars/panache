@@ -1526,17 +1526,25 @@ pub(super) fn plan<'a>(
             && sibling.is_none()
             && pos > 0
             && !is_blank_line(lines[pos - 1])
-            && matches!(planner.frames.get(matched), Some(Frame::Item { .. }))
-            && let Some(div_offset) = planner.frames[matched..]
-                .iter()
-                .position(|frame| !matches!(frame, Frame::List { .. } | Frame::Item { .. }))
+            && matches!(
+                planner.frames.get(matched),
+                Some(Frame::Item { .. } | Frame::Definition { .. })
+            )
+            && let Some(div_offset) = planner.frames[matched..].iter().position(|frame| {
+                !matches!(
+                    frame,
+                    Frame::List { .. } | Frame::Item { .. } | Frame::Definition { .. }
+                )
+            })
             && let [Frame::Div { .. }, quotes @ ..] = &planner.frames[matched + div_offset..]
             && quotes.iter().all(|frame| matches!(frame, Frame::Quote(_)))
             && !is_blank_line(remaining)
             && marker(remaining, options).is_none()
+            && !(matches!(planner.frames[matched], Frame::Definition { .. })
+                && try_parse_definition_marker(remaining).is_some())
             && !(outer_div_indent.is_some() && is_div_closing_fence(remaining))
         {
-            // The items can be lazy while the quotes within the div still
+            // The enclosing items or definition can be lazy while quotes in the div
             // carry all of their markers.
             let prefix_start = prefixes.len();
             let mut tail = remaining;
@@ -2667,8 +2675,12 @@ pub(super) fn plan<'a>(
                             && try_parse_line_block_start(remaining).is_some()))
                 || ((continues_after_html || continues_after_special_block)
                     && try_parse_atx_heading(remaining).is_some())
-                || (continues_after_html
-                    && matches!(planner.frames[matched..], [Frame::Item { .. }])
+                || (after_html
+                    && sibling.is_none()
+                    && matches!(
+                        planner.frames[matched..],
+                        [Frame::Item { .. } | Frame::Definition { .. }]
+                    )
                     && planner.paragraph.is_empty()
                     && options.extensions.fenced_divs
                     && remaining.starts_with(':')

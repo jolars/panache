@@ -1,0 +1,11 @@
+[ DefinitionList
+    [ ( [ Str "```" ]
+      , [ [ Plain [ Str "Caption" ]
+          , RawBlock (Format "html") "</div>"
+          , Div ( "" , [ "tip" ] , [] ) [ Para [ Str "text" ] ]
+          , Plain [ Str "alpha" , Space , Str "text" ]
+          ]
+        ]
+      )
+    ]
+]
