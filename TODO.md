@@ -698,13 +698,12 @@ fixtures. The counts below come from the changes between formatting passes.
 - [x] **Fenced div openers formed during wrapping (14 pairs).** Keep the line
   break after a leading literal `:::` when wrapping the following text or
   HTML comment (`315d4ae54090c0361e54.md` and `5c9407a3d74e5e865c07.md`).
-- [ ] **MultiMarkdown title blocks formed during formatting (10 pairs).**
-  Preserve the opening block's meaning when formatting leaves a colon on its
-  first line. Escaped abbreviations, indented reference definitions, and
-  directives or chunks rendered as inline code can reparse as title metadata
-  and gain a blank line. Inputs are `23f8dfcb535e60cb6c3c.md`,
-  `454aa7f22dbf55a1cd03.md`, `6e6624beb51faf47aa05.md`,
-  `9417264d6ffaf86f8712.md`, and `d6a17f9c3e05e68c9e9f.md`.
+- [x] **MultiMarkdown title blocks formed during formatting (10 pairs).**
+  Validate title metadata keys so escaped abbreviations, indented reference
+  definitions, and inline code retain their meaning after formatting. Inputs
+  are `23f8dfcb535e60cb6c3c.md`, `454aa7f22dbf55a1cd03.md`,
+  `6e6624beb51faf47aa05.md`, `9417264d6ffaf86f8712.md`, and
+  `d6a17f9c3e05e68c9e9f.md`.
 - [ ] **Block boundaries under semantic wrapping (10 pairs).** Preserve the role
   of lines beginning with heading, list, or rule markers when wrapping
   changes line breaks or indentation. CommonMark cases gain blank lines or

@@ -894,6 +894,21 @@ fn multimarkdown_plans_only_complete_document_title_blocks() {
 }
 
 #[test]
+fn multimarkdown_title_blocks_require_valid_keys() {
+    let options = ParserOptions::for_flavor(Flavor::MultiMarkdown);
+    for (input, expected) in [
+        ("\\*[xx]: a term\n\n## Heading\n", K::PARAGRAPH),
+        ("  [x]: /a\n\n[x]\n", K::REFERENCE_DEFINITION),
+        ("`{note} :class: special`\n\nBody.\n", K::PARAGRAPH),
+        ("Title: example\n[x]: /a\n\nBody.\n", K::PARAGRAPH),
+        ("Título_2 - Draft\t: example\n\nBody.\n", K::MMD_TITLE_BLOCK),
+    ] {
+        let tree = check(input, &options);
+        assert_eq!(tree.first_child().unwrap().kind(), expected, "{input:?}");
+    }
+}
+
+#[test]
 fn multimarkdown_reference_attributes_follow_the_definition() {
     let mut options = ParserOptions::for_flavor(Flavor::MultiMarkdown);
     let input = include_str!("fixtures/cases/mmd_link_attributes/input.md");

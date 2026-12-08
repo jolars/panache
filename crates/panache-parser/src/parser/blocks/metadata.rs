@@ -8,6 +8,7 @@ use crate::parser::utils::tree_copy::copy_green_children;
 use crate::parser::yaml::{YamlValidationContext, parse_stream, validate_yaml_with_context_tree};
 use crate::syntax::{SyntaxKind, SyntaxNode};
 use rowan::{GreenNode, GreenNodeBuilder, TextRange};
+use unicode_general_category::get_general_category;
 
 /// Reconstruct the content between the delimiters as a contiguous byte
 /// string. The lines returned by `split_lines_inclusive` are non-overlapping
@@ -324,15 +325,24 @@ pub(crate) fn emit_pandoc_title_block(lines: &[&str], builder: &mut GreenNodeBui
     builder.finish_node();
 }
 
-fn mmd_key_value(line: &str) -> Option<(&str, &str)> {
+fn mmd_title_value(line: &str) -> Option<&str> {
     let (key, value) = line.split_once(':')?;
-    (!key.trim().is_empty()).then(|| (key.trim(), value.trim()))
+    let key = key.trim_matches([' ', '\t']);
+    // Pandoc accepts Unicode letters and numbers and expands tabs to spaces.
+    let valid_key = !key.is_empty()
+        && key.chars().all(|ch| {
+            matches!(ch, ' ' | '\t' | '-' | '_')
+                || get_general_category(ch)
+                    .abbreviation()
+                    .starts_with(['L', 'N'])
+        });
+    valid_key.then(|| value.trim())
 }
 
 /// Return the end of a MultiMarkdown title block, including its required blank line.
 /// Callers must check that the block starts at the beginning of the document.
 pub(crate) fn mmd_title_block_end(lines: &[&str]) -> Option<usize> {
-    let (_, value) = mmd_key_value(lines.first()?)?;
+    let value = mmd_title_value(lines.first()?)?;
     if value.is_empty() {
         return None;
     }
@@ -340,7 +350,7 @@ pub(crate) fn mmd_title_block_end(lines: &[&str]) -> Option<usize> {
         if line.trim().is_empty() {
             return Some(index + 1);
         }
-        if !line.starts_with([' ', '\t']) && mmd_key_value(line).is_none() {
+        if !line.starts_with([' ', '\t']) && mmd_title_value(line).is_none() {
             return None;
         }
     }

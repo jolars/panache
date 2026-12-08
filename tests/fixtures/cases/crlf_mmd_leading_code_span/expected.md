@@ -1,0 +1,3 @@
+`{note} :class: special`
+
+Body.
