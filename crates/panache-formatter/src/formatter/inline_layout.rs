@@ -1,4 +1,5 @@
 use super::FormatContext;
+use super::paragraphs::is_literal_setext_underline;
 use super::utils::MARKDOWN_WHITESPACE;
 use crate::config::{Config, Dialect};
 use crate::formatter::sentence_wrap::{
@@ -10,7 +11,7 @@ use crate::syntax::{
     ExampleListMarker, ImageAlt, LatexCommand, LinkDest, LinkRef, LinkText, ListItem, Paragraph,
     Plain, SyntaxKind, SyntaxNode, SyntaxToken, UnresolvedReference, text_without_line_prefixes,
 };
-use panache_parser::parser::blocks::headings::try_parse_setext_heading;
+use panache_parser::parser::blocks::horizontal_rules::try_parse_horizontal_rule;
 use panache_parser::parser::inlines::subscript::try_parse_subscript;
 use rowan::NodeOrToken;
 use rowan::ast::AstNode;
@@ -469,29 +470,56 @@ fn is_setext_or_thematic_marker_piece(piece: &str) -> bool {
     !piece.is_empty() && (piece.bytes().all(|b| b == b'=') || piece.bytes().all(|b| b == b'-'))
 }
 
-fn escape_setext_continuation(token: &SyntaxToken, text: &mut Cow<'_, str>) {
-    let trimmed = text.trim_start_matches(MARKDOWN_WHITESPACE);
-    if try_parse_setext_heading(&["text\n", trimmed], 0).is_none() {
-        return;
-    }
-
+fn starts_prose_continuation(token: &SyntaxToken) -> bool {
     let previous = std::iter::successors(token.prev_token(), SyntaxToken::prev_token)
         .find(|t| !matches!(t.kind(), SyntaxKind::LINE_PREFIX | SyntaxKind::WHITESPACE))
         .filter(|t| matches!(t.kind(), SyntaxKind::NEWLINE | SyntaxKind::HARD_LINE_BREAK));
     let Some(previous) = previous else {
-        return;
+        return false;
     };
-    if token
+    token
         .parent_ancestors()
         .find(|parent| Paragraph::can_cast(parent.kind()) || Plain::can_cast(parent.kind()))
         .is_some_and(|parent| parent.text_range().contains_range(previous.text_range()))
-        && std::iter::successors(token.next_token(), SyntaxToken::next_token)
-            .find(|t| t.kind() != SyntaxKind::WHITESPACE)
-            .is_none_or(|t| matches!(t.kind(), SyntaxKind::NEWLINE | SyntaxKind::HARD_LINE_BREAK))
+}
+
+fn ends_prose_line(token: &SyntaxToken) -> bool {
+    std::iter::successors(token.next_token(), SyntaxToken::next_token)
+        .find(|t| t.kind() != SyntaxKind::WHITESPACE)
+        .is_none_or(|t| matches!(t.kind(), SyntaxKind::NEWLINE | SyntaxKind::HARD_LINE_BREAK))
+}
+
+fn escape_commonmark_continuation_marker(token: &SyntaxToken, text: &mut Cow<'_, str>) {
+    let line = text.trim_start_matches(MARKDOWN_WHITESPACE);
+    let indent = text.len() - line.len();
+    let marker_offset = if (is_literal_setext_underline(line)
+        || line.starts_with('-') && try_parse_horizontal_rule(line).is_some())
+        && ends_prose_line(token)
     {
-        // A preserved break followed by a dedented underline can turn prose into a heading.
-        let offset = text.len() - trimmed.trim_start().len();
-        text.to_mut().insert(offset, '\\');
+        Some(0)
+    } else if indent == 0 {
+        None
+    } else if line.starts_with('>') {
+        Some(0)
+    } else {
+        let word = line.split(MARKDOWN_WHITESPACE).next().unwrap_or_default();
+        let ends_word = word.len() < line.len()
+            || token
+                .next_token()
+                .is_none_or(|next| next.text().starts_with(MARKDOWN_WHITESPACE));
+        if ends_word && (is_atx_heading_marker_piece(word) || matches!(word, "+" | "-")) {
+            Some(0)
+        } else if ends_word && word.len() <= 10 && is_decimal_ordered_list_marker_piece(word) {
+            Some(word.len() - 1)
+        } else {
+            None
+        }
+    };
+    if let Some(offset) = marker_offset
+        && starts_prose_continuation(token)
+    {
+        // Dedenting a preserved continuation can turn its text into a new block.
+        text.to_mut().insert(indent + offset, '\\');
     }
 }
 
@@ -933,6 +961,10 @@ impl<'a> TraversalBuilder<'a> {
         self.preserve_newlines
     }
 
+    fn follows_single_line(&self) -> bool {
+        matches!(self.sink.out.as_slice(), [line] if !line.is_empty() && !line.contains('\n'))
+    }
+
     fn escape_literal_tildes(&self) -> bool {
         self.escape_literal_tildes
     }
@@ -1140,8 +1172,21 @@ fn process_node_recursive(
                         smart_token_text(&t, config),
                         config,
                     );
-                    if sink.preserve_newlines() && config.dialect() == Dialect::CommonMark {
-                        escape_setext_continuation(&t, &mut smart_text);
+                    if sink.preserve_newlines() {
+                        if config.dialect() == Dialect::CommonMark {
+                            escape_commonmark_continuation_marker(&t, &mut smart_text);
+                        } else {
+                            let line = smart_text.trim_start_matches([' ', '\t']);
+                            if is_literal_setext_underline(line)
+                                && (line.len() < smart_text.len() || sink.follows_single_line())
+                                && ends_prose_line(&t)
+                                && starts_prose_continuation(&t)
+                            {
+                                // Indent the underline so Pandoc reads it as prose punctuation.
+                                sink.push_piece(&format!("    {}", line.trim_end()));
+                                continue;
+                            }
+                        }
                     }
                     let text = expand_tabs_with_width(&smart_text, config.tab_width);
                     let mut text_to_process = text.as_ref();

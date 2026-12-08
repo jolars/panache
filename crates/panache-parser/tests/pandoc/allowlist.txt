@@ -1001,3 +1001,6 @@
 
 # A div and its continuation can follow HTML inside a definition.
 631
+
+# An outdented Setext underline can follow the text after a bare list marker.
+632

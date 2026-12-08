@@ -704,16 +704,16 @@ fixtures. The counts below come from the changes between formatting passes.
   are `23f8dfcb535e60cb6c3c.md`, `454aa7f22dbf55a1cd03.md`,
   `6e6624beb51faf47aa05.md`, `9417264d6ffaf86f8712.md`, and
   `d6a17f9c3e05e68c9e9f.md`.
-- [ ] **Block boundaries under semantic wrapping (10 pairs).** Preserve the role
-  of lines beginning with heading, list, or rule markers when wrapping
-  changes line breaks or indentation. CommonMark cases gain blank lines or
-  turn a dash run into a thematic break. Pandoc cases turn dashes into
-  Setext heading underlines. Inputs are `11c931db446281f0a513.md`,
-  `1796df230e6717f62353.md`, `1d23c6f5d18c1d480bd7.md`,
-  `5116ee7af2a96ee59a68.md`, `92cb8c74b30e078e5766.md`,
-  `a21c49161b0c31539229.md`, `b7811fd75181f007d9e1.md`,
-  `e9bf875654c6be6ba9c4.md`, `ef485ce4ae614a7d6788.md` under
-  `pandoc-semantic`, and `f65df4d0eba87e4c2b07.md`.
+- [x] **Block boundaries under semantic wrapping (10 pairs).** Keep literal
+  heading, list, and rule markers in prose when wrapping changes
+  indentation. Recognize Setext headings after indented paragraph lines in
+  CommonMark and after bare list markers with outdented underlines in
+  Pandoc. Inputs are `11c931db446281f0a513.md`, `1796df230e6717f62353.md`,
+  `1d23c6f5d18c1d480bd7.md`, `5116ee7af2a96ee59a68.md`,
+  `92cb8c74b30e078e5766.md`, `a21c49161b0c31539229.md`,
+  `b7811fd75181f007d9e1.md`, `e9bf875654c6be6ba9c4.md`,
+  `ef485ce4ae614a7d6788.md` under `pandoc-semantic`, and
+  `f65df4d0eba87e4c2b07.md`.
 
 ## Additional Markdown flavors
 

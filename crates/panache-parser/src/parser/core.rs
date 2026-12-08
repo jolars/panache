@@ -590,7 +590,12 @@ fn plan<'a>(
                 && options.extensions.blank_before_header
                 && range.start > 0
                 && !is_blank_line(lines[range.start - 1]))
-            && try_parse_setext_heading(lines, pos - 1).is_some()
+            // CommonMark can underline a paragraph whose last text line is indented.
+            && try_parse_setext_heading(
+                &[if commonmark { "text\n" } else { lines[pos - 1] }, line],
+                0,
+            )
+            .is_some()
         {
             let range = range.clone();
             *blocks.last_mut().unwrap() = Block::Setext(range, pos);

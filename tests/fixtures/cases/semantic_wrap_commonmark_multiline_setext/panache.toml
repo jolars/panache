@@ -1,0 +1,5 @@
+flavor = "commonmark"
+
+[format]
+wrap = "semantic"
+line-width = 25

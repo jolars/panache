@@ -6,19 +6,15 @@ use crate::syntax::{
     text_without_line_prefixes,
 };
 use panache_parser::parser::blocks::definition_lists::try_parse_definition_marker;
-use panache_parser::parser::blocks::headings::{try_parse_atx_heading, try_parse_setext_heading};
+use panache_parser::parser::blocks::headings::try_parse_atx_heading;
 use panache_parser::parser::blocks::horizontal_rules::try_parse_horizontal_rule;
 use panache_parser::parser::blocks::tables::try_parse_pipe_separator;
 use rowan::NodeOrToken;
 
 use super::Formatter;
-use super::paragraphs::trim_prose_indent;
+use super::paragraphs::{is_literal_setext_underline, trim_prose_indent};
 use super::preserve::{preserve_lines, preserve_lines_unprefixed};
 use super::utils::is_block_element;
-
-fn is_literal_setext_underline(line: &str) -> bool {
-    line.starts_with(['=', '-']) && try_parse_setext_heading(&["text\n", line], 0).is_some()
-}
 
 fn is_html_comment_block(block: &SyntaxNode) -> bool {
     block.kind() == SyntaxKind::HTML_BLOCK_RAW
@@ -401,7 +397,8 @@ impl Formatter {
                                 self.output.push('\n');
                                 for line in lines.iter().skip(1) {
                                     self.output.push_str(&" ".repeat(def_indent));
-                                    self.output.push_str(trim_prose_indent(n, line));
+                                    self.output
+                                        .push_str(trim_prose_indent(n, line, &self.config));
                                     self.output.push('\n');
                                 }
                             }
@@ -1709,7 +1706,7 @@ impl Formatter {
                     } else if matches!(wrap_mode, WrapMode::Preserve) {
                         line
                     } else {
-                        trim_prose_indent(node, line)
+                        trim_prose_indent(node, line, &self.config)
                     });
                 }
                 if !has_only_empty_nested_list {

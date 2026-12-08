@@ -156,7 +156,7 @@ impl Formatter {
                         self.output.push_str(&paragraph_indent);
                     }
                     self.output.push_str(if indent > 0 {
-                        paragraphs::trim_prose_indent(node, line)
+                        paragraphs::trim_prose_indent(node, line, &self.config)
                     } else {
                         line
                     });
@@ -250,7 +250,7 @@ impl Formatter {
                     }
                     self.output
                         .push_str(if needs_indent || (in_definition && i > 0) {
-                            paragraphs::trim_prose_indent(node, line)
+                            paragraphs::trim_prose_indent(node, line, &self.config)
                         } else {
                             line
                         });
@@ -291,7 +291,7 @@ impl Formatter {
                         self.output.push_str(&" ".repeat(indent));
                     }
                     let rendered = if i > 0 && indent > 0 {
-                        paragraphs::trim_prose_indent(node, line)
+                        paragraphs::trim_prose_indent(node, line, &self.config)
                     } else {
                         line.as_str()
                     };
@@ -324,7 +324,7 @@ impl Formatter {
                         self.output.push_str(&" ".repeat(indent));
                     }
                     let rendered = if i > 0 && indent > 0 {
-                        paragraphs::trim_prose_indent(node, line)
+                        paragraphs::trim_prose_indent(node, line, &self.config)
                     } else {
                         line.as_str()
                     };

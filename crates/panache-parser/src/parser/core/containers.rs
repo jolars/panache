@@ -1901,7 +1901,7 @@ pub(super) fn plan<'a>(
             // The first block can start on a lazy line after a bare marker.
             matched = planner.frames.len();
         }
-        if !commonmark
+        let lazy_list_setext = !commonmark
             && sibling.is_none()
             && new_list.is_none()
             && matched < planner.frames.len()
@@ -1910,12 +1910,11 @@ pub(super) fn plan<'a>(
             && planner.frames[matched..]
                 .iter()
                 .all(|frame| matches!(frame, Frame::List { .. } | Frame::Item { .. }))
-            && !planner.paragraph.text().trim().is_empty()
-            && planner.paragraph.text().lines().count() == 1
+            && planner.paragraph.text().trim_start().lines().count() == 1
             && try_parse_setext_heading(&["text\n", remaining], 0).is_some()
-            && marker(remaining, options).is_none()
-        {
-            // Pandoc collects a lazy underline at the start of the item line.
+            && marker(remaining, options).is_none();
+        if lazy_list_setext {
+            // The newline after an empty list marker can precede the heading text.
             matched = planner.frames.len();
         }
         if !commonmark
@@ -5734,7 +5733,7 @@ pub(super) fn plan<'a>(
                             vitepress::frame_indent(tail, &line[..line.len() - tail.len()]).0 < 4
                         })
             })
-            && (commonmark || planner.paragraph.text().lines().count() == 1)
+            && (commonmark || lazy_list_setext || planner.paragraph.text().lines().count() == 1)
             && !planner.paragraph.text().trim().is_empty()
         {
             let mut buffer = std::mem::take(&mut planner.paragraph);

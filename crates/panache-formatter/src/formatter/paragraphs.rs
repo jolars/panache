@@ -1,9 +1,9 @@
 use super::FormatContext;
-use crate::config::Dialect;
+use crate::config::{Dialect, WrapMode};
 use crate::syntax::{
     AstNode, HugoShortcode, InlineExecutable, LinkDestUrl, SyntaxKind, SyntaxNode, SyntaxToken,
 };
-use panache_parser::parser::blocks::headings::try_parse_atx_heading;
+use panache_parser::parser::blocks::headings::{try_parse_atx_heading, try_parse_setext_heading};
 use panache_parser::parser::blocks::html_blocks::pandoc_html_needs_inline_indent;
 use panache_parser::parser::blocks::lists::starts_with_ordered_list_marker;
 use std::borrow::Cow;
@@ -128,7 +128,20 @@ fn starts_paragraph_after_reference(token: &SyntaxToken) -> bool {
 /// Container indentation is separate from whitespace inside opaque content.
 /// Layout already removes `LINE_PREFIX` tokens, so trimming continuation
 /// lines can change string values, language syntax, or template input.
-pub(super) fn trim_prose_indent<'a>(node: &SyntaxNode, line: &'a str) -> &'a str {
+pub(super) fn trim_prose_indent<'a>(
+    node: &SyntaxNode,
+    line: &'a str,
+    config: &FormatContext,
+) -> &'a str {
+    if config.wrap == Some(WrapMode::Semantic)
+        && config.dialect() == Dialect::Pandoc
+        && line
+            .strip_prefix("    ")
+            .is_some_and(is_literal_setext_underline)
+    {
+        // Semantic wrapping pads literal underlines relative to the content column.
+        return line;
+    }
     if line.starts_with(char::is_whitespace)
         && (node
             .descendants()
@@ -147,6 +160,10 @@ pub(super) fn trim_prose_indent<'a>(node: &SyntaxNode, line: &'a str) -> &'a str
     } else {
         line.trim_start()
     }
+}
+
+pub(super) fn is_literal_setext_underline(line: &str) -> bool {
+    line.starts_with(['=', '-']) && try_parse_setext_heading(&["text\n", line], 0).is_some()
 }
 
 pub(super) fn contains_latex_command(node: &SyntaxNode) -> bool {

@@ -67,7 +67,9 @@ impl Formatter {
                         WrapMode::Preserve => {
                             preserve_lines_unprefixed_normalized(child, &self.config)
                                 .iter()
-                                .map(|line| trim_prose_indent(child, line).to_string())
+                                .map(|line| {
+                                    trim_prose_indent(child, line, &self.config).to_string()
+                                })
                                 .collect()
                         }
                         WrapMode::Reflow => {
@@ -78,7 +80,8 @@ impl Formatter {
                     };
                     for line in lines {
                         self.output.push_str(&" ".repeat(child_indent));
-                        self.output.push_str(trim_prose_indent(child, &line));
+                        self.output
+                            .push_str(trim_prose_indent(child, &line, &self.config));
                         self.output.push('\n');
                     }
                     self.guard_definition_marker_start(para_start, child_indent);
@@ -160,11 +163,13 @@ impl Formatter {
                     };
                     if !lines.is_empty() {
                         self.output.push(' ');
-                        self.output.push_str(trim_prose_indent(child, &lines[0]));
+                        self.output
+                            .push_str(trim_prose_indent(child, &lines[0], &self.config));
                         self.output.push('\n');
                         for line in lines.iter().skip(1) {
                             self.output.push_str(&" ".repeat(child_indent));
-                            self.output.push_str(trim_prose_indent(child, line));
+                            self.output
+                                .push_str(trim_prose_indent(child, line, &self.config));
                             self.output.push('\n');
                         }
                         continue;
@@ -204,14 +209,16 @@ impl Formatter {
                         WrapMode::Preserve => {
                             for line in preserve_lines_unprefixed_normalized(child, &self.config) {
                                 self.output.push_str(&" ".repeat(child_indent));
-                                self.output.push_str(trim_prose_indent(child, &line));
+                                self.output
+                                    .push_str(trim_prose_indent(child, &line, &self.config));
                                 self.output.push('\n');
                             }
                         }
                         WrapMode::Reflow => {
                             for line in self.wrapped_lines_for_paragraph(child, available_width) {
                                 self.output.push_str(&" ".repeat(child_indent));
-                                self.output.push_str(trim_prose_indent(child, &line));
+                                self.output
+                                    .push_str(trim_prose_indent(child, &line, &self.config));
                                 self.output.push('\n');
                             }
                         }
@@ -223,7 +230,8 @@ impl Formatter {
                             };
                             for line in lines {
                                 self.output.push_str(&" ".repeat(child_indent));
-                                self.output.push_str(trim_prose_indent(child, &line));
+                                self.output
+                                    .push_str(trim_prose_indent(child, &line, &self.config));
                                 self.output.push('\n');
                             }
                         }

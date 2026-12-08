@@ -1,0 +1,7 @@
+[ OrderedList
+    ( 1 , Decimal , Period )
+    [ [ Header 2 ( "head" , [] , [] ) [ Str "Head" ]
+      , Plain [ Str "text" ]
+      ]
+    ]
+]

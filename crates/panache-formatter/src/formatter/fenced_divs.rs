@@ -176,7 +176,7 @@ impl Formatter {
                 let literal_heading = self.paragraph_starts_with_atx_heading_candidate(child);
                 for (line_index, line) in paragraph.split_inclusive('\n').enumerate() {
                     let line = if indent == 0 && !line.trim().is_empty() {
-                        super::paragraphs::trim_prose_indent(child, line)
+                        super::paragraphs::trim_prose_indent(child, line, &self.config)
                     } else {
                         line
                     };

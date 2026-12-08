@@ -4559,6 +4559,14 @@ fn commonmark_reference_candidates_leave_quote_markers_and_underlines_to_blocks(
 }
 
 #[test]
+fn commonmark_setext_heading_includes_indented_paragraph_lines() {
+    let options = ParserOptions::for_flavor(Flavor::CommonMark);
+    let tree = check("a\n    ## Heading\n---\n", &options);
+    let blocks: Vec<_> = tree.children().map(|node| node.kind()).collect();
+    assert_eq!(blocks, [K::HEADING]);
+}
+
+#[test]
 fn commonmark_setext_underline_cannot_start_at_column_four() {
     let options = ParserOptions::for_flavor(Flavor::CommonMark);
     let tree = check("alpha\n\t=\n", &options);

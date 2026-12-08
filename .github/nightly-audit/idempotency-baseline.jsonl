@@ -3,12 +3,9 @@
 {"input": "\n-\n  ```\n   | hi\n|    bye\n[^x]: note\n\\begin{equation}\na=b\n\\end{equation}\n", "configurations": ["multimarkdown-reflow"]}
 {"input": "    $$\na + b=c + d\n$$\n<div class=\"note\">\ntext\n</div>\n>\n>\n[some text](<foo bar> \"title\") and ![alt](url)\n", "configurations": ["pandoc-math", "pandoc-mathpreserve", "pandoc-reflow", "pandoc-smart", "quarto-math", "quarto-reflow", "quarto-smart", "rmarkdown-reflow"]}
 {"input": "    -\n>\n    1.\n(a) item\n(b) child\n<!-- panache-ignore-format-start -->\nb    c\n<!-- panache-ignore-format-end -->\n   <!-- panache-ignore-format-start -->\nb    c\n<!-- panache-ignore-format-end -->\n", "configurations": ["multimarkdown-default", "multimarkdown-reflow", "pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
-{"input": "    ::: tip\ntext\n:::\n饅頭。 sushi. 右。\n    - [ ] foo\n- [x] bar\n```{r my_chunk, echo=FALSE}\n1 + 2\n```\n [^x]: note\n<!-- comment -->\n{#x .s}\n", "configurations": ["commonmark-semantic"]}
 {"input": "    [some text](<foo bar> \"title\") and ![alt](url)\n    <pre>\n   \tfoo\n</pre>\n  <!-- comment -->\n*\n ```{r}\n#| echo: false\n1 + 2\n```\n", "configurations": ["multimarkdown-default", "multimarkdown-reflow", "pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-reflow", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": "   -\n\tcode here\n* item\n---\ntitle: ok\n---\n  A | B\n--|--\nc | d\n* item\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "   - item\n- child\n\n\nA | B\n--|--\nc | d\n\n\n  : Caption\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
-{"input": "   1.\r\n5. item\r\n    ---\r\n  {{< meta title >}}\n", "configurations": ["pandoc-semantic"]}
-{"input": "   :::\n    ## Heading\n[^x]: note\n\n    another\n``` {.text #a .tag k=\"v\"}\nabc\n```\nSome  *bold* with  `c` and $a+b$ and trailing spaces  \n\\begin{equation}\na=b\n\\end{equation}\n", "configurations": ["commonmark-semantic"]}
 {"input": "   <!--\ncomment\n-->\n\"a\"... -- b --- and x.\n*[xx]: a term\n[some text](<foo bar> \"title\") and ![alt](url)\n~~~ {.text}\nabc\n~~~\n{{< meta title >}}\n", "configurations": ["multimarkdown-default", "multimarkdown-reflow", "pandoc-default", "pandoc-reflow", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": "   <!--\ncomment\n-->\n## Heading\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-reflow", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": "   <div class=\"note\">\ntext\n</div>\n   ```{r my_chunk, echo=FALSE}\n1 + 2\n```\n: Caption\n", "configurations": ["pandoc-semantic"]}
@@ -18,7 +15,6 @@
 {"input": "  | hi\r\n|    bye\r\n\r\n99. item\r\n100. child\r\nSome  *bold* with  `c` and $a+b$ and trailing spaces  \r\n   ::: {.note}\r\ntext\r\n:::\r\n\"a\"... -- b --- and x.\n", "configurations": ["multimarkdown-reflow"]}
 {"input": " ## Heading\r\n(a) item\r\n(b) child\r\n    *\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": " (a) item\n(b) child\n</div>\n---\n::: {.note}\ntext\n:::\n| hi\n|    bye\n  ------- -----\nA       B\n------- -----\na       b\n------- -----\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
-{"input": " ::: {.note}\ntext\n:::\n| A | B |\n| :-- | --: |\n| a | b |\n    - [ ] foo\n- [x] bar\n", "configurations": ["commonmark-semantic"]}
 {"input": " term\n: definition\n------- -----\nA       B\n------- -----\na       b\n------- -----\n  <div class=\"note\">\ntext\n</div>\n\\begin{equation}\na=b\n\\end{equation}\n", "configurations": ["multimarkdown-default", "multimarkdown-reflow", "pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": "## Heading\n\n---\n\n    ```text\n\tline\n ```\n\n:::{note}\ntext\n:::\n\n   ```\n```\n\n~~~ {.text}\nabc\n~~~\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "*\n:::\n------- -----\nA       B\n------- -----\na       b\n------- -----\n   *[xx]: a term\n\tcode here\n", "configurations": ["pandoc-default", "pandoc-smart", "quarto-default", "quarto-smart", "rmarkdown-default"]}
@@ -28,37 +24,31 @@
 {"input": "-\n    1.\n  before\\\nafter\n<div class=\"note\">\ntext\n</div>\n>\n>\n", "configurations": ["multimarkdown-default", "multimarkdown-reflow", "pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": "-\n---\ntitle: ok\n---\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": "-\n------- -----\nA       B\n------- -----\na       b\n------- -----\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
-{"input": "-\nHead\n----\n", "configurations": ["pandoc-semantic"]}
 {"input": "- $$\n  \\text{words words words words words} + \\sum_{i=1}^{n} x_i = 5\n  $$\n", "configurations": ["gfm-reflow", "gfm-sentence"]}
 {"input": "- $$\n  a + a + a + a = b + b + b + b\n  $$\n", "configurations": ["gfm-reflow", "gfm-sentence"]}
 {"input": "- $$\n  a% commented\n+a^b\n  $$\n", "configurations": ["gfm-default", "gfm-reflow", "gfm-sentence"]}
 {"input": "- $$\n  a+\\overbrace{b=c}^{\\text{xxx}}\n  $$\n", "configurations": ["gfm-reflow", "gfm-sentence"]}
-{"input": "- Head\n\t----\n\nlast\n", "configurations": ["pandoc-semantic"]}
-{"input": "- Head\n\t----\nlast\n", "configurations": ["pandoc-semantic"]}
-{"input": "- Head\n    ----\n\nlast\n", "configurations": ["pandoc-semantic"]}
-{"input": "- Head\n    ----\nlast\n", "configurations": ["pandoc-semantic"]}
-{"input": "- [ ] foo\r\n- [x] bar\r\nterm\r\n: definition\r\n ---\r\niii. item\r\n::: {.note}\r\n    alpha text\r\n    ------- -----\r\nA       B\r\n------- -----\r\na       b\r\n------- -----\n", "configurations": ["commonmark-semantic"]}
 {"input": "- \\begin{equation}\n\ta=b\n\t\\end{equation}\n\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "- \\begin{equation}\n\ta=b\n\t\\end{equation}\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "---\n   :::{note}\ntext\n:::\n:::\n[x]:  /a   \"a title\"\n*\n    alpha text\n-\n", "configurations": ["commonmark-semantic"]}
 {"input": "---\n# Outside flow collection:\n- ::vector\n- \": - ()\"\n- Up, up, and away!\n- -123\n- http://example.com/foo#bar\n# Inside flow collection:\n- [ ::vector,\n  \": - ()\",\n  \"Up, up and away!\",\n  -123,\n  http://example.com/foo#bar ]\n---\n\nBody.\n", "configurations": ["multimarkdown-reflow"]}
 {"input": "---\n- [ YAML : separate ]\n- [ \"JSON like\":adjacent ]\n- [ {JSON: like}:adjacent ]\n---\n\nBody.\n", "configurations": ["multimarkdown-reflow"]}
-{"input": "---\n--- !<tag:clarkevans.com,2002:invoice>\ninvoice: 34843\ndate   : 2001-01-23\nbill-to: &id001\n    given  : Chris\n    family : Dumars\n    address:\n        lines: |\n            458 Walkman Dr.\n            Suite #292\n        city    : Royal Oak\n        state   : MI\n        postal  : 48046\nship-to: *id001\nproduct:\n    - sku         : BL394D\n      quantity    : 4\n      description : Basketball\n      price       : 450.00\n    - sku         : BL4438H\n      quantity    : 1\n      description : Super Hoop\n      price       : 2392.00\ntax  : 251.42\ntotal: 4443.52\ncomments:\n    Late afternoon is best.\n    Backup contact is Nancy\n    Billsmer @ 338-4338.\n---\n\nBody.\n", "configurations": ["commonmark-reflow", "commonmark-semantic", "jupyter-math", "jupyter-mathpreserve", "jupyter-reflow", "multimarkdown-reflow"]}
-{"input": "---\nfoo:\n- |\n      - item\n        > child\n        tail\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
+{"input": "---\n--- !<tag:clarkevans.com,2002:invoice>\ninvoice: 34843\ndate   : 2001-01-23\nbill-to: &id001\n    given  : Chris\n    family : Dumars\n    address:\n        lines: |\n            458 Walkman Dr.\n            Suite #292\n        city    : Royal Oak\n        state   : MI\n        postal  : 48046\nship-to: *id001\nproduct:\n    - sku         : BL394D\n      quantity    : 4\n      description : Basketball\n      price       : 450.00\n    - sku         : BL4438H\n      quantity    : 1\n      description : Super Hoop\n      price       : 2392.00\ntax  : 251.42\ntotal: 4443.52\ncomments:\n    Late afternoon is best.\n    Backup contact is Nancy\n    Billsmer @ 338-4338.\n---\n\nBody.\n", "configurations": ["multimarkdown-reflow"]}
+{"input": "---\nfoo:\n- |\n      - item\n        > child\n        tail\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve"]}
 {"input": "---\nfoo:\n- |\n      ---\n      xyz\n- baz\n---\n\nBody\n", "configurations": ["commonmark-semantic"]}
-{"input": "---\nfoo:\n- |\n      a: b\n      # c\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
-{"input": "---\nfoo:\n- |+\n      - item\n        > child\n        tail\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
+{"input": "---\nfoo:\n- |\n      a: b\n      # c\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve"]}
+{"input": "---\nfoo:\n- |+\n      - item\n        > child\n        tail\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve"]}
 {"input": "---\nfoo:\n- |+\n      ---\n      xyz\n- baz\n---\n\nBody\n", "configurations": ["commonmark-semantic"]}
-{"input": "---\nfoo:\n- |+\n      a: b\n      # c\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
-{"input": "---\nfoo:\n- |2-\n      - item\n        > child\n        tail\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
+{"input": "---\nfoo:\n- |+\n      a: b\n      # c\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve"]}
+{"input": "---\nfoo:\n- |2-\n      - item\n        > child\n        tail\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve"]}
 {"input": "---\nfoo:\n- |2-\n      ---\n      xyz\n- baz\n---\n\nBody\n", "configurations": ["commonmark-semantic"]}
-{"input": "---\nfoo:\n- |2-\n      a: b\n      # c\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
-{"input": "---\nfoo:\n- |4\n      - item\n        > child\n        tail\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
+{"input": "---\nfoo:\n- |2-\n      a: b\n      # c\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve"]}
+{"input": "---\nfoo:\n- |4\n      - item\n        > child\n        tail\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve"]}
 {"input": "---\nfoo:\n- |4\n      ---\n      xyz\n- baz\n---\n\nBody\n", "configurations": ["commonmark-semantic"]}
-{"input": "---\nfoo:\n- |4\n      a: b\n      # c\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
-{"input": "---\nfoo:\n- |4+\n      - item\n        > child\n        tail\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
+{"input": "---\nfoo:\n- |4\n      a: b\n      # c\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve"]}
+{"input": "---\nfoo:\n- |4+\n      - item\n        > child\n        tail\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve"]}
 {"input": "---\nfoo:\n- |4+\n      ---\n      xyz\n- baz\n---\n\nBody\n", "configurations": ["commonmark-semantic"]}
-{"input": "---\nfoo:\n- |4+\n      a: b\n      # c\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
+{"input": "---\nfoo:\n- |4+\n      a: b\n      # c\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve"]}
 {"input": "---\ntitle: ok\n---\n<!--\ncomment\n-->\n  * item\n</div>\n>\n>\n $$\na + b=c + d\n$$\nalpha text. The next sentence starts here.\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": "10. ------- -----\n  A       B\n  ------- -----\n  a       b\n  ------- -----\n\nlast\n", "configurations": ["pandoc-preserve", "pandoc-semantic", "quarto-preserve"]}
 {"input": "10. ------- -----\n  A       B\n  ------- -----\n  a       b\n  ------- -----\nlast\n", "configurations": ["pandoc-preserve", "pandoc-semantic", "quarto-preserve"]}
@@ -70,15 +60,11 @@
 {"input": "10. ::: {.note}\n  text\n  :::\nlast\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-reflow", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": "10. :::{note}\n  text\n  :::\n\nlast\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-reflow", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": "10. :::{note}\n  text\n  :::\nlast\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-reflow", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
-{"input": "10. Head\n  ----\n\nlast\n", "configurations": ["pandoc-semantic"]}
-{"input": "10. Head\n  ----\nlast\n", "configurations": ["pandoc-semantic"]}
 {"input": "10. \\begin{equation}\n  a=b\n  \\end{equation}\n\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "10. \\begin{equation}\n  a=b\n  \\end{equation}\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
-{"input": "99. item\n100. child\n ---\ntitle: ok\n---\n>\n>\n   *\nA | B\n--|--\nc | d\n::: {.note}\ntext\n:::\n", "configurations": ["pandoc-semantic"]}
 {"input": ": Caption\n\n::: {.note}\n\n```\n\n| hi\n|    bye\n\n~~~ {.text}\nabc\n~~~\n\n<pre>\n   \tfoo\n</pre>\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": ":::\niii. item\n*[xx]: a term\n{{< meta title >}}\n<div class=\"note\">\ntext\n</div>\n1.\n1. item\n2. child\n", "configurations": ["pandoc-sentence"]}
 {"input": "::: {.note}\ntext\n:::\n</div>\n   ```text\n> abc\n```\n* item\n</div>\n    <!-- panache-ignore-format-start -->\nb    c\n<!-- panache-ignore-format-end -->\n", "configurations": ["multimarkdown-default", "multimarkdown-reflow", "pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
-{"input": "<!--\ncomment\n-->\nHead\n----\n[some text](<foo bar> \"title\") and ![alt](url)\n    alpha text\n    + item\n1.\n:::{note}\ntext\n:::\n", "configurations": ["commonmark-semantic"]}
 {"input": "<!--\ncomment\n-->\n[x]: /a\n```{note}\n:class: special\ntext\n```\n------- -----\nA       B\n------- -----\na       b\n------- -----\n------- -----\nA       B\n------- -----\na       b\n------- -----\n", "configurations": ["pandoc-semantic"]}
 {"input": "<!-- comment -->\n\n    ```{r my_chunk, echo=FALSE}\n1 + 2\n```\n\n~~~ {.text}\nabc\n~~~\n\n</div>\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "<!-- comment -->\n------- -----\nA       B\n------- -----\na       b\n------- -----\na. item\n| hi\n|    bye\n<!--\ncomment\n-->\n---\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
@@ -90,9 +76,9 @@
 {"input": "> $$\n> a% commented\n+a^b\n> $$\n", "configurations": ["gfm-default", "gfm-reflow", "gfm-sentence"]}
 {"input": "> $$\n> a+\\overbrace{b=c}^{\\text{xxx}}\n> $$\n", "configurations": ["gfm-reflow", "gfm-sentence"]}
 {"input": "> - [ ] foo\n\t- [x] bar\nlast\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
-{"input": "> - [ ] foo\n    - [x] bar\nlast\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
+{"input": "> - [ ] foo\n    - [x] bar\nlast\n", "configurations": ["commonmark-preserve"]}
 {"input": "> - item\n\t- child\nlast\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
-{"input": "> - item\n    - child\nlast\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
+{"input": "> - item\n    - child\nlast\n", "configurations": ["commonmark-preserve"]}
 {"input": "> ------- -----\n    A       B\n    ------- -----\n    a       b\n    ------- -----\n\nlast\n", "configurations": ["pandoc-preserve", "pandoc-semantic", "quarto-preserve"]}
 {"input": "> ------- -----\n    A       B\n    ------- -----\n    a       b\n    ------- -----\nlast\n", "configurations": ["pandoc-preserve", "pandoc-semantic", "quarto-preserve"]}
 {"input": "> ::: tip\n    text\n    :::\n\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
@@ -101,8 +87,8 @@
 {"input": "> ::: {.note}\n    text\n    :::\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "> :::{note}\n    text\n    :::\n\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "> :::{note}\n    text\n    :::\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
-{"input": "> > q\n\t> > r\n\t>\n\t> q\nlast\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
-{"input": "> > q\n    > > r\n    >\n    > q\nlast\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
+{"input": "> > q\n\t> > r\n\t>\n\t> q\nlast\n", "configurations": ["commonmark-preserve"]}
+{"input": "> > q\n    > > r\n    >\n    > q\nlast\n", "configurations": ["commonmark-preserve"]}
 {"input": "> A | B\n\t--|--\n\tc | d\n\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "> A | B\n\t--|--\n\tc | d\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "> A | B\n    --|--\n    c | d\n\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
@@ -113,8 +99,8 @@
 {"input": "> \\begin{equation}\n    a=b\n    \\end{equation}\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "> \\begin{equation}\n  a=b\n  \\end{equation}\n\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "> \\begin{equation}\n  a=b\n  \\end{equation}\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
-{"input": "> q\n\t> > r\n\t>\n\t> q\nlast\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
-{"input": "> q\n    > > r\n    >\n    > q\nlast\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
+{"input": "> q\n\t> > r\n\t>\n\t> q\nlast\n", "configurations": ["commonmark-preserve"]}
+{"input": "> q\n    > > r\n    >\n    > q\nlast\n", "configurations": ["commonmark-preserve"]}
 {"input": "> q\n> > r\n>\n> q\n    ~~~ {.text}\nabc\n~~~\n```text\nabc\n```\n---\n{{< meta title >}}\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
 {"input": "> | A | B |\n\t| :-- | --: |\n\t| a | b |\n\nlast\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": "> | A | B |\n\t| :-- | --: |\n\t| a | b |\nlast\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "rmarkdown-default", "rmarkdown-reflow"]}
@@ -123,30 +109,22 @@
 {"input": "A | B\n--|--\nc | d\n\n```{r my_chunk, echo=FALSE}\n1 + 2\n```\n\n```\n\n1. item\n2. child\n\n        alpha text\n\n饅頭。 sushi. 右。\n\n iii. item\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "A | B\n--|--\nc | d\n   {#x .s}\nalpha text. The next sentence starts here.\n    ---\n  [x]: /a\n", "configurations": ["commonmark-semantic"]}
 {"input": "A | B\n--|--\nc | d\n  <!--\ncomment\n-->\n    | hi\n|    bye\n", "configurations": ["multimarkdown-default", "multimarkdown-reflow", "pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-reflow", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
-{"input": "Head\n\t----\n\nlast\n", "configurations": ["commonmark-semantic", "pandoc-semantic"]}
-{"input": "Head\n\t----\nlast\n", "configurations": ["commonmark-semantic", "pandoc-semantic"]}
-{"input": "Head\n    ----\n\nlast\n", "configurations": ["commonmark-semantic", "pandoc-semantic"]}
-{"input": "Head\n    ----\nlast\n", "configurations": ["commonmark-semantic", "pandoc-semantic"]}
+{"input": "Head\n\t----\n\nlast\n", "configurations": ["commonmark-semantic"]}
+{"input": "Head\n\t----\nlast\n", "configurations": ["commonmark-semantic"]}
+{"input": "Head\n    ----\n\nlast\n", "configurations": ["commonmark-semantic"]}
+{"input": "Head\n    ----\nlast\n", "configurations": ["commonmark-semantic"]}
 {"input": "Head\n----\n\n*\n\n  <!-- panache-ignore-format-start -->\nb    c\n<!-- panache-ignore-format-end -->\n\n<div class=\"note\">\ntext\n</div>\n", "configurations": ["multimarkdown-default", "pandoc-default", "pandoc-sentence", "pandoc-wide", "quarto-default", "rmarkdown-default"]}
 {"input": "[^x]: note\n\n    another\n## Heading\n  [x]: /a\nalpha text. The next sentence starts here.\n   ```text\n> abc\n```\n1.\n <div class=\"note\">\ntext\n</div>\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "[^x]: note\n```text\nabc\n```\n5. item\nterm\n: definition\n$$\na + b=c + d\n$$\n> q\n> > r\n>\n> q\n ```{note}\n:class: special\ntext\n```\n", "configurations": ["multimarkdown-reflow"]}
 {"input": "[a]\n  [x]\n(@x) item\n    ---\n", "configurations": ["commonmark-semantic"]}
 {"input": "[one] [x] [^x]\n\n\n::: {.note}\n\n\n  ```text\nabc\n```\n\n\n| A | B |\n| :-- | --: |\n| a | b |\n\n\n   : Caption\n\n\n    ~~~ {.text}\nabc\n~~~\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": "[x]: /a\n[^x]: note\n\n    another\n  before\\\nafter\n ```text\nline\n```\n ```text\n\tline\n ```\n5. item\nalpha text. The next sentence starts here.\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
-{"input": "```\n    ---\ntitle: ok\n---\n   :::\n<div class=\"note\">\ntext\n</div>\n", "configurations": ["pandoc-semantic"]}
 {"input": "```text\n> abc\n```\n\n\n   + item\n\n\n   [some text](<foo bar> \"title\") and ![alt](url)\n\n\n99. item\n100. child\n\n\n<!--\ncomment\n-->\n", "configurations": ["commonmark-preserve", "pandoc-preserve", "quarto-preserve"]}
 {"input": "```{note}\n:class: special\ntext\n```\niii. item\n<!--\ncomment\n-->\n    5. item\n{{< a \"b\" >}}\n<!-- panache-ignore-format-start -->\nb    c\n<!-- panache-ignore-format-end -->\n", "configurations": ["quarto-default", "quarto-math", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
-{"input": "```{r my_chunk, echo=FALSE}\n1 + 2\n```\n-\n", "configurations": ["pandoc-semantic"]}
-{"input": "```{r my_chunk, echo=FALSE}\n1 + 2\n```\n---\n", "configurations": ["pandoc-semantic"]}
-{"input": "```{r my_chunk, echo=FALSE}\n1 + 2\n```\n---\ntitle: ok\n---\n", "configurations": ["pandoc-semantic"]}
 {"input": "```{r my_chunk, echo=FALSE}\n1 + 2\n```\n------- -----\nA       B\n------- -----\na       b\n------- -----\n", "configurations": ["pandoc-semantic"]}
 {"input": "```{r my_chunk, echo=FALSE}\n1 + 2\n```\n: Caption\n", "configurations": ["pandoc-semantic"]}
-{"input": "```{r}\n#| echo: false\n1 + 2\n```\n-\n", "configurations": ["pandoc-semantic"]}
-{"input": "```{r}\n#| echo: false\n1 + 2\n```\n---\n", "configurations": ["pandoc-semantic"]}
-{"input": "```{r}\n#| echo: false\n1 + 2\n```\n---\ntitle: ok\n---\n", "configurations": ["pandoc-semantic"]}
 {"input": "```{r}\n#| echo: false\n1 + 2\n```\n------- -----\nA       B\n------- -----\na       b\n------- -----\n", "configurations": ["pandoc-semantic"]}
 {"input": "```{r}\n#| echo: false\n1 + 2\n```\n: Caption\n", "configurations": ["pandoc-semantic"]}
-{"input": "before\\\nafter\n[^x]: note\n    - [ ] foo\n- [x] bar\n- item\n- child\n", "configurations": ["commonmark-semantic"]}
 {"input": "term\n\t: definition\n\nlast\n", "configurations": ["pandoc-semantic"]}
 {"input": "term\n\t: definition\nlast\n", "configurations": ["pandoc-semantic"]}
 {"input": "term\n    : definition\n\nlast\n", "configurations": ["pandoc-semantic"]}
