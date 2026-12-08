@@ -193,12 +193,10 @@ fn closing_fence_len(line: &str, prefix: &str) -> usize {
 }
 
 pub(in crate::parser) fn prefix_column(prefix: &str) -> usize {
-    prefix.bytes().fold(0, |column, byte| {
-        if byte == b'\t' {
-            column + 4 - column % 4
-        } else {
-            column + 1
-        }
+    prefix.bytes().fold(0, |column, byte| match byte {
+        b'\t' => column + 4 - column % 4,
+        b'\r' => column,
+        _ => column + 1,
     })
 }
 

@@ -992,3 +992,6 @@
 
 # A fenced div can follow HTML at the content column of a bare list item.
 628
+
+# A carriage return between quote markers preserves their nesting.
+629

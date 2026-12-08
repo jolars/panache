@@ -113,14 +113,16 @@ fn emit_indented_code_line_with_prefix(
 ) {
     if bq_depth > 0 && !first_line {
         use super::blockquotes::emit_one_line_prefix_marker;
-        use crate::parser::utils::marker_utils::parse_blockquote_marker_info;
+        use crate::parser::utils::marker_utils::try_parse_blockquote_marker;
 
         let prefix = &line[..line.len() - inner.len()];
-        if prefix.contains('\t') {
+        if prefix.contains(['\t', '\r']) {
             builder.token(SyntaxKind::LINE_PREFIX.into(), prefix);
         } else {
-            for info in parse_blockquote_marker_info(prefix) {
-                emit_one_line_prefix_marker(builder, info.leading_spaces, info.has_trailing_space);
+            let mut prefix = prefix;
+            while let Some((marker_end, content)) = try_parse_blockquote_marker(prefix) {
+                emit_one_line_prefix_marker(builder, marker_end - 1, &prefix[marker_end..content]);
+                prefix = &prefix[content..];
             }
         }
     }

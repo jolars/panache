@@ -1,4 +1,5 @@
 use super::sink::InlineSink;
+use crate::Dialect;
 /// Parsing for backslash escape sequences
 ///
 /// Per Pandoc spec (all_symbols_escapable extension):
@@ -43,6 +44,19 @@ pub fn try_parse_escape(text: &str) -> Option<(usize, char, EscapeType)> {
 
     let total_len = 1 + next_char.len_utf8(); // backslash + character
     Some((total_len, next_char, escape_type))
+}
+
+pub(super) fn try_parse_escape_in_dialect(
+    text: &str,
+    dialect: Dialect,
+) -> Option<(usize, char, EscapeType)> {
+    let (len, ch, kind) = try_parse_escape(text)?;
+    let kind = if dialect == Dialect::CommonMark && ch == '\r' {
+        EscapeType::HardLineBreak
+    } else {
+        kind
+    };
+    Some((len, ch, kind))
 }
 
 #[derive(Debug, PartialEq, Eq)]

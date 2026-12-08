@@ -1,19 +1,14 @@
 //! Shared utilities for block parsing.
 
-use crate::syntax::SyntaxKind;
+use crate::{Dialect, syntax::SyntaxKind};
 use rowan::GreenNodeBuilder;
 
-/// Helper to emit a line's text and newline tokens separately.
-/// Lines from split_lines_inclusive contain trailing newlines (LF or CRLF) that must be separated.
+/// Emit a line's text and newline tokens separately.
 pub(crate) fn emit_line_tokens(builder: &mut GreenNodeBuilder<'static>, line: &str) {
-    if let Some(text) = line.strip_suffix("\r\n") {
-        builder.token(SyntaxKind::TEXT.into(), text);
-        builder.token(SyntaxKind::NEWLINE.into(), "\r\n");
-    } else if let Some(text) = line.strip_suffix('\n') {
-        builder.token(SyntaxKind::TEXT.into(), text);
-        builder.token(SyntaxKind::NEWLINE.into(), "\n");
-    } else {
-        builder.token(SyntaxKind::TEXT.into(), line);
+    let (text, newline) = strip_newline(line);
+    builder.token(SyntaxKind::TEXT.into(), text);
+    if !newline.is_empty() {
+        builder.token(SyntaxKind::NEWLINE.into(), newline);
     }
 }
 
@@ -96,15 +91,27 @@ pub(crate) fn strip_leading_spaces(line: &str) -> &str {
     strip_leading_spaces_n(line, 3)
 }
 
-/// Strip trailing newline (LF or CRLF) from a line, returning the content and the newline string.
+/// Strip one trailing LF, CRLF, or CR from a line.
 /// Returns (content_without_newline, newline_str).
 pub(crate) fn strip_newline(line: &str) -> (&str, &str) {
     if let Some(content) = line.strip_suffix("\r\n") {
         (content, "\r\n")
     } else if let Some(content) = line.strip_suffix('\n') {
         (content, "\n")
+    } else if let Some(content) = line.strip_suffix('\r') {
+        (content, "\r")
     } else {
         (line, "")
+    }
+}
+
+/// Byte length of the line ending at the scanner's current position.
+pub(crate) fn line_ending_len(bytes: &[u8], pos: usize, dialect: Dialect) -> usize {
+    match bytes[pos] {
+        b'\n' => 1,
+        b'\r' if bytes.get(pos + 1) == Some(&b'\n') => 2,
+        b'\r' if dialect == Dialect::CommonMark => 1,
+        _ => 0,
     }
 }
 
@@ -199,37 +206,26 @@ pub(crate) fn space_run(n: usize) -> std::borrow::Cow<'static, str> {
     }
 }
 
-/// Split input into lines while preserving line endings (LF or CRLF).
-/// This is like split_inclusive but handles both \n and \r\n.
-pub(crate) fn split_lines_inclusive(input: &str) -> Vec<&str> {
-    if input.is_empty() {
-        return vec![];
+/// Split input into lines without changing the source bytes. CommonMark also
+/// treats a lone carriage return as a line ending.
+pub(crate) fn split_lines_inclusive(input: &str, dialect: Dialect) -> Vec<&str> {
+    if dialect == Dialect::Pandoc {
+        return input.split_inclusive('\n').collect();
     }
 
+    let bytes = input.as_bytes();
     let mut lines = Vec::new();
     let mut start = 0;
-    let bytes = input.as_bytes();
-    let len = bytes.len();
-
-    let mut i = 0;
-    while i < len {
-        if bytes[i] == b'\n' {
-            lines.push(&input[start..=i]);
-            start = i + 1;
-            i += 1;
-        } else if bytes[i] == b'\r' && i + 1 < len && bytes[i + 1] == b'\n' {
-            lines.push(&input[start..=i + 1]);
-            start = i + 2;
-            i += 2;
-        } else {
-            i += 1;
+    for end in memchr::memchr2_iter(b'\n', b'\r', bytes) {
+        if bytes[end] == b'\r' && bytes.get(end + 1) == Some(&b'\n') {
+            continue;
         }
+        lines.push(&input[start..=end]);
+        start = end + 1;
     }
-
-    if start < len {
+    if start < bytes.len() {
         lines.push(&input[start..]);
     }
-
     lines
 }
 
@@ -250,6 +246,7 @@ mod tests {
     fn test_strip_newline() {
         assert_eq!(strip_newline("text\n"), ("text", "\n"));
         assert_eq!(strip_newline("text\r\n"), ("text", "\r\n"));
+        assert_eq!(strip_newline("text\r"), ("text", "\r"));
         assert_eq!(strip_newline("text"), ("text", ""));
     }
 

@@ -56,7 +56,7 @@ pub(crate) enum InjectedMarker<'a> {
     /// A blockquote's `>` plus the whitespace around it.
     BlockQuote {
         leading_spaces: usize,
-        has_trailing_space: bool,
+        padding: &'a str,
     },
     /// A list item's continuation indent, up to its content column.
     Indent(&'a str),
@@ -115,15 +115,15 @@ impl<'a, 'b> MarkerInjectingSink<'a, 'b> {
             match marker {
                 InjectedMarker::BlockQuote {
                     leading_spaces,
-                    has_trailing_space,
+                    padding,
                 } => {
                     if leading_spaces > 0 {
                         self.inner
                             .token(SyntaxKind::LINE_PREFIX.into(), &space_run(leading_spaces));
                     }
                     self.inner.token(SyntaxKind::LINE_PREFIX.into(), ">");
-                    if has_trailing_space {
-                        self.inner.token(SyntaxKind::LINE_PREFIX.into(), " ");
+                    if !padding.is_empty() {
+                        self.inner.token(SyntaxKind::LINE_PREFIX.into(), padding);
                     }
                 }
                 InjectedMarker::Indent(indent) => {

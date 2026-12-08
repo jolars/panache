@@ -699,6 +699,8 @@ golden_test_cases!(
     pandoc_multiline_code_span_quote,
     code_spans_unmatched_backtick_run_commonmark,
     commonmark_code_fence_info_string_preserved,
+    cr_blockquote_commonmark,
+    cr_blockquote_pandoc,
     crlf_basic,
     crlf_code_spans_commonmark,
     crlf_hard_breaks_commonmark,

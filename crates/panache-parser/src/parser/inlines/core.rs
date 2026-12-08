@@ -29,7 +29,7 @@ use super::citations::{
 };
 use super::code_spans::{CodeSpanMatch, emit_code_span};
 use super::emoji::{emit_emoji, try_parse_emoji};
-use super::escapes::{EscapeType, emit_escape, try_parse_escape};
+use super::escapes::{EscapeType, emit_escape, try_parse_escape_in_dialect};
 use super::hard_breaks;
 use super::inline_executable::{emit_inline_executable, try_parse_inline_executable};
 use super::inline_footnotes::{
@@ -62,6 +62,7 @@ use super::strikeout::{emit_strikeout, try_parse_strikeout_with_hugo};
 use super::subscript::{emit_subscript, try_parse_subscript};
 use super::superscript::{emit_superscript, try_parse_superscript};
 use super::svelte::{emit_svelte_template, try_parse_svelte_template};
+use crate::parser::utils::helpers::line_ending_len;
 
 #[derive(Clone, Copy, Default)]
 struct InlineParseMode {
@@ -934,7 +935,9 @@ fn parse_inline_range_impl(
                 continue;
             }
 
-            if let Some((len, ch, escape_type)) = try_parse_escape(&text[pos..]) {
+            if let Some((len, ch, escape_type)) =
+                try_parse_escape_in_dialect(&text[pos..end], config.dialect)
+            {
                 let escape_enabled = match escape_type {
                     EscapeType::HardLineBreak => {
                         config.extensions.escaped_line_breaks
@@ -966,7 +969,14 @@ fn parse_inline_range_impl(
                 }
 
                 log::trace!("Matched escape at pos {}: \\{}", pos, ch);
-                emit_escape(builder, &text[text_end..pos], ch, escape_type);
+                if escape_type == EscapeType::HardLineBreak {
+                    builder.token(
+                        SyntaxKind::HARD_LINE_BREAK.into(),
+                        &text[text_end..pos + len],
+                    );
+                } else {
+                    emit_escape(builder, "", ch, escape_type);
+                }
                 pos += len;
                 text_start = pos;
                 continue;
@@ -1588,78 +1598,24 @@ fn parse_inline_range_impl(
             }
         }
 
-        if byte == b'\r' && pos + 1 < end && text.as_bytes()[pos + 1] == b'\n' {
-            let text_before = &text[text_start..pos];
-
+        let newline_len = line_ending_len(&text.as_bytes()[..end], pos, config.dialect);
+        if newline_len != 0 {
+            let newline_end = pos + newline_len;
             let (ws_start, wide_enough) =
                 hard_breaks::trailing_ws_run(text.as_bytes(), text_start, pos);
-            if wide_enough && !hard_breaks::ends_block(text, pos + 2, end) {
-                let text_content = &text[text_start..ws_start];
-                if !text_content.is_empty() {
-                    builder.token(SyntaxKind::TEXT.into(), text_content);
-                }
-                builder.token(
-                    SyntaxKind::HARD_LINE_BREAK.into(),
-                    &format!("{}\r\n", &text[ws_start..pos]),
-                );
-                pos += 2;
-                text_start = pos;
-                continue;
+            let (text_end, kind) =
+                if wide_enough && !hard_breaks::ends_block(text, newline_end, end) {
+                    (ws_start, SyntaxKind::HARD_LINE_BREAK)
+                } else if config.extensions.hard_line_breaks {
+                    (pos, SyntaxKind::HARD_LINE_BREAK)
+                } else {
+                    (pos, SyntaxKind::NEWLINE)
+                };
+            if text_end > text_start {
+                builder.token(SyntaxKind::TEXT.into(), &text[text_start..text_end]);
             }
-
-            if config.extensions.hard_line_breaks {
-                if !text_before.is_empty() {
-                    builder.token(SyntaxKind::TEXT.into(), text_before);
-                }
-                builder.token(SyntaxKind::HARD_LINE_BREAK.into(), "\r\n");
-                pos += 2;
-                text_start = pos;
-                continue;
-            }
-
-            if !text_before.is_empty() {
-                builder.token(SyntaxKind::TEXT.into(), text_before);
-            }
-            builder.token(SyntaxKind::NEWLINE.into(), "\r\n");
-            pos += 2;
-            text_start = pos;
-            continue;
-        }
-
-        if byte == b'\n' {
-            let text_before = &text[text_start..pos];
-
-            let (ws_start, wide_enough) =
-                hard_breaks::trailing_ws_run(text.as_bytes(), text_start, pos);
-            if wide_enough && !hard_breaks::ends_block(text, pos + 1, end) {
-                let text_content = &text[text_start..ws_start];
-                if !text_content.is_empty() {
-                    builder.token(SyntaxKind::TEXT.into(), text_content);
-                }
-                builder.token(
-                    SyntaxKind::HARD_LINE_BREAK.into(),
-                    &format!("{}\n", &text[ws_start..pos]),
-                );
-                pos += 1;
-                text_start = pos;
-                continue;
-            }
-
-            if config.extensions.hard_line_breaks {
-                if !text_before.is_empty() {
-                    builder.token(SyntaxKind::TEXT.into(), text_before);
-                }
-                builder.token(SyntaxKind::HARD_LINE_BREAK.into(), "\n");
-                pos += 1;
-                text_start = pos;
-                continue;
-            }
-
-            if !text_before.is_empty() {
-                builder.token(SyntaxKind::TEXT.into(), text_before);
-            }
-            builder.token(SyntaxKind::NEWLINE.into(), "\n");
-            pos += 1;
+            builder.token(kind.into(), &text[text_end..newline_end]);
+            pos = newline_end;
             text_start = pos;
             continue;
         }

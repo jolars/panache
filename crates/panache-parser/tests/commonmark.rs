@@ -127,6 +127,17 @@ fn commonmark_blockquote_after_list() {
 }
 
 #[test]
+fn commonmark_blockquote_with_carriage_return() {
+    let input = ">\r>text\n";
+    let tree = parse(input, Some(commonmark_options()));
+    assert_eq!(tree.text().to_string(), input);
+    assert_eq!(
+        html_renderer::render(&tree),
+        "<blockquote>\n<p>text</p>\n</blockquote>\n"
+    );
+}
+
+#[test]
 fn commonmark_blockquote_interrupts_list_item() {
     let expected =
         "<ul>\n<li>x</li>\n</ul>\n<blockquote>\n<ul>\n<li>q</li>\n</ul>\n</blockquote>\n";

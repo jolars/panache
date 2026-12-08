@@ -517,7 +517,7 @@ impl<'a> Planner<'a, '_> {
                         && remaining[..indent_bytes].contains('\t')
                         && prefixes
                             .iter()
-                            .any(|prefix| matches!(prefix, Prefix::Quote(_, true))))
+                            .any(|prefix| matches!(prefix, Prefix::Quote(_, padding) if padding.contains(' '))))
                     .then(|| {
                         let start = vitepress::prefix_column(&line[..line.len() - remaining.len()]);
                         match_indent(remaining, start, *column)

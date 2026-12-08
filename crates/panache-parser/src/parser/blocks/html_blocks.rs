@@ -4169,7 +4169,8 @@ mod tests {
     #[test]
     fn test_parse_html_comment_block() {
         let input = "<!-- comment -->\n";
-        let lines: Vec<&str> = crate::parser::utils::helpers::split_lines_inclusive(input);
+        let lines: Vec<&str> =
+            crate::parser::utils::helpers::split_lines_inclusive(input, crate::Dialect::Pandoc);
         let mut builder = GreenNodeBuilder::new();
 
         let block_type = try_parse_html_block_start(lines[0], false).unwrap();
@@ -4196,7 +4197,8 @@ mod tests {
     #[test]
     fn test_parse_div_block() {
         let input = "<div>\ncontent\n</div>\n";
-        let lines: Vec<&str> = crate::parser::utils::helpers::split_lines_inclusive(input);
+        let lines: Vec<&str> =
+            crate::parser::utils::helpers::split_lines_inclusive(input, crate::Dialect::Pandoc);
         let mut builder = GreenNodeBuilder::new();
 
         let block_type = try_parse_html_block_start(lines[0], false).unwrap();
@@ -4223,7 +4225,8 @@ mod tests {
     #[test]
     fn test_parse_html_block_no_closing() {
         let input = "<div>\ncontent\n";
-        let lines: Vec<&str> = crate::parser::utils::helpers::split_lines_inclusive(input);
+        let lines: Vec<&str> =
+            crate::parser::utils::helpers::split_lines_inclusive(input, crate::Dialect::Pandoc);
         let mut builder = GreenNodeBuilder::new();
 
         let block_type = try_parse_html_block_start(lines[0], false).unwrap();
@@ -4256,7 +4259,8 @@ mod tests {
         // div parser is depth-aware (mirrors `htmlInBalanced`).
         let input =
             "<div id=\"outer\">\n\n<div id=\"inner\">\n\ndeep content\n\n</div>\n\n</div>\n";
-        let lines: Vec<&str> = crate::parser::utils::helpers::split_lines_inclusive(input);
+        let lines: Vec<&str> =
+            crate::parser::utils::helpers::split_lines_inclusive(input, crate::Dialect::Pandoc);
         let mut builder = GreenNodeBuilder::new();
 
         // is_commonmark = false → Pandoc dialect.
@@ -4288,7 +4292,8 @@ mod tests {
         // <div>foo</div> on a single line: opens=1, closes=1, depth=0 →
         // close on first line. Depth-aware tracking must not regress this.
         let input = "<div>foo</div>\n";
-        let lines: Vec<&str> = crate::parser::utils::helpers::split_lines_inclusive(input);
+        let lines: Vec<&str> =
+            crate::parser::utils::helpers::split_lines_inclusive(input, crate::Dialect::Pandoc);
         let mut builder = GreenNodeBuilder::new();
 
         let block_type = try_parse_html_block_start(lines[0], false).unwrap();
@@ -4318,7 +4323,8 @@ mod tests {
         // bogus inner `<script>` inside a JS string; the outer block
         // still closes at the first `</script>`.
         let input = "<script>\nlet x = '<script>';\n</script>\n";
-        let lines: Vec<&str> = crate::parser::utils::helpers::split_lines_inclusive(input);
+        let lines: Vec<&str> =
+            crate::parser::utils::helpers::split_lines_inclusive(input, crate::Dialect::Pandoc);
         let mut builder = GreenNodeBuilder::new();
 
         // is_commonmark = true.
@@ -4358,7 +4364,8 @@ mod tests {
         //
         // Open tag spans lines 0..=3. Content starts at line 4.
         let input = "<div\n  id=\"x\"\n  class=\"y\"\n>\n\nfoo\n\n</div>\n";
-        let lines: Vec<&str> = crate::parser::utils::helpers::split_lines_inclusive(input);
+        let lines: Vec<&str> =
+            crate::parser::utils::helpers::split_lines_inclusive(input, crate::Dialect::Pandoc);
         let mut builder = GreenNodeBuilder::new();
 
         let block_type = try_parse_html_block_start(lines[0], false).unwrap();
@@ -4408,7 +4415,8 @@ mod tests {
         // line (case 0262 already covers this pattern; pin behavior to
         // also ensure HTML_ATTRS structural exposure).
         let input = "<div\n  id=\"x\"\n  class=\"y\">\nfoo\n</div>\n";
-        let lines: Vec<&str> = crate::parser::utils::helpers::split_lines_inclusive(input);
+        let lines: Vec<&str> =
+            crate::parser::utils::helpers::split_lines_inclusive(input, crate::Dialect::Pandoc);
         let mut builder = GreenNodeBuilder::new();
 
         let block_type = try_parse_html_block_start(lines[0], false).unwrap();
@@ -4452,7 +4460,8 @@ mod tests {
     #[test]
     fn test_commonmark_type6_blank_line_terminates() {
         let input = "<div>\nfoo\n\nbar\n";
-        let lines: Vec<&str> = crate::parser::utils::helpers::split_lines_inclusive(input);
+        let lines: Vec<&str> =
+            crate::parser::utils::helpers::split_lines_inclusive(input, crate::Dialect::Pandoc);
         let mut builder = GreenNodeBuilder::new();
 
         let block_type = try_parse_html_block_start(lines[0], true).unwrap();

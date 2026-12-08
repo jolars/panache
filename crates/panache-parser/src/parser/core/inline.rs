@@ -32,12 +32,12 @@ impl<'a> InlineContent<'a> {
         }
     }
 
-    pub(super) fn push_marker(&mut self, leading_spaces: usize, has_trailing_space: bool) {
+    pub(super) fn push_marker(&mut self, leading_spaces: usize, padding: &'a str) {
         self.prefixes.push((
             self.text.len(),
             InjectedMarker::BlockQuote {
                 leading_spaces,
-                has_trailing_space,
+                padding,
             },
         ));
     }
@@ -61,13 +61,11 @@ impl<'a> InlineContent<'a> {
                 InjectedMarker::Indent(indent) => raw.push_str(indent),
                 InjectedMarker::BlockQuote {
                     leading_spaces,
-                    has_trailing_space,
+                    padding,
                 } => {
                     raw.push_str(&space_run(leading_spaces));
                     raw.push('>');
-                    if has_trailing_space {
-                        raw.push(' ');
-                    }
+                    raw.push_str(padding);
                 }
             }
             start = offset;

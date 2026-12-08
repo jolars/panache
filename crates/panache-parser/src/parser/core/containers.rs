@@ -101,8 +101,8 @@ use crate::syntax::SyntaxKind as K;
 pub(super) enum Event<'a> {
     Open(K),
     Close,
-    QuoteMarker(usize, bool),
-    QuoteLinePrefix(usize, bool),
+    QuoteMarker(usize, &'a str),
+    QuoteLinePrefix(usize, &'a str),
     Alert(&'a str, &'a str, &'a str, usize),
     Item(&'a str, ListMarkerMatch, bool),
     Paragraph(K, InlineContent<'a>, bool, bool),
@@ -238,7 +238,7 @@ enum DivSource {
 }
 
 pub(super) enum Prefix<'a> {
-    Quote(usize, bool),
+    Quote(usize, &'a str),
     Indent(&'a str),
 }
 
@@ -350,7 +350,9 @@ impl<'a> Planner<'a, '_> {
     fn structural_prefixes(&mut self, prefixes: Vec<Prefix<'a>>) {
         for prefix in prefixes {
             match prefix {
-                Prefix::Quote(indent, space) => self.events.push(Event::QuoteMarker(indent, space)),
+                Prefix::Quote(indent, padding) => {
+                    self.events.push(Event::QuoteMarker(indent, padding))
+                }
                 Prefix::Indent(indent) => self.events.push(Event::Whitespace(indent)),
             }
         }
@@ -360,10 +362,10 @@ impl<'a> Planner<'a, '_> {
         let in_list_item = matches!(self.frames.last(), Some(Frame::Item { .. }));
         for prefix in prefixes {
             let event = match prefix {
-                Prefix::Quote(indent, space) if in_list_item => {
-                    Event::QuoteLinePrefix(indent, space)
+                Prefix::Quote(indent, padding) if in_list_item => {
+                    Event::QuoteLinePrefix(indent, padding)
                 }
-                Prefix::Quote(indent, space) => Event::QuoteMarker(indent, space),
+                Prefix::Quote(indent, padding) => Event::QuoteMarker(indent, padding),
                 Prefix::Indent(indent) => Event::Whitespace(indent),
             };
             self.events.push(event);
@@ -415,8 +417,8 @@ impl<'a> Planner<'a, '_> {
             self.flush();
             for prefix in prefixes {
                 match prefix {
-                    Prefix::Quote(indent, space) => {
-                        self.events.push(Event::QuoteLinePrefix(indent, space))
+                    Prefix::Quote(indent, padding) => {
+                        self.events.push(Event::QuoteLinePrefix(indent, padding))
                     }
                     Prefix::Indent(indent) => self.events.push(Event::Whitespace(indent)),
                 }
@@ -462,7 +464,7 @@ impl<'a> Planner<'a, '_> {
         }
         for prefix in prefixes {
             match prefix {
-                Prefix::Quote(indent, space) => self.paragraph.push_marker(indent, space),
+                Prefix::Quote(indent, padding) => self.paragraph.push_marker(indent, padding),
                 Prefix::Indent(indent) => self.paragraph.push_indent(indent),
             }
         }
@@ -485,7 +487,7 @@ impl<'a> Planner<'a, '_> {
 fn quote_prefix(line: &str) -> Option<(Prefix<'_>, &str)> {
     let matched = match_quote_prefix(line, None)?;
     Some((
-        Prefix::Quote(matched.leading_spaces, matched.trailing_space),
+        Prefix::Quote(matched.leading_spaces, matched.padding),
         matched.tail,
     ))
 }
@@ -500,7 +502,7 @@ fn quote_prefix_with_indent<'a>(
         prefixes.push(Prefix::Indent(matched.indent));
     }
     Some((
-        Prefix::Quote(matched.leading_spaces, matched.trailing_space),
+        Prefix::Quote(matched.leading_spaces, matched.padding),
         matched.tail,
     ))
 }
@@ -1731,8 +1733,8 @@ pub(super) fn plan<'a>(
                 {
                     planner.flush();
                     for prefix in prefixes.drain(..) {
-                        if let Prefix::Quote(indent, space) = prefix {
-                            planner.events.push(Event::QuoteLinePrefix(indent, space));
+                        if let Prefix::Quote(indent, padding) = prefix {
+                            planner.events.push(Event::QuoteLinePrefix(indent, padding));
                         }
                     }
                 }
@@ -2948,8 +2950,8 @@ pub(super) fn plan<'a>(
                 planner.flush();
                 for part in prefixes.drain(..) {
                     match part {
-                        Prefix::Quote(indent, space) => {
-                            planner.events.push(Event::QuoteLinePrefix(indent, space));
+                        Prefix::Quote(indent, padding) => {
+                            planner.events.push(Event::QuoteLinePrefix(indent, padding));
                         }
                         Prefix::Indent(indent) => planner.events.push(Event::Whitespace(indent)),
                     }
@@ -2970,8 +2972,8 @@ pub(super) fn plan<'a>(
                     planner.flush();
                     for prefix in prefixes.drain(..=index) {
                         match prefix {
-                            Prefix::Quote(indent, space) => {
-                                planner.events.push(Event::QuoteLinePrefix(indent, space));
+                            Prefix::Quote(indent, padding) => {
+                                planner.events.push(Event::QuoteLinePrefix(indent, padding));
                             }
                             Prefix::Indent(indent) => {
                                 planner.events.push(Event::Whitespace(indent));
@@ -3021,8 +3023,8 @@ pub(super) fn plan<'a>(
                 planner.close_to(matched + 1);
                 for prefix in prefixes.drain(..) {
                     match prefix {
-                        Prefix::Quote(indent, space) => {
-                            planner.events.push(Event::QuoteLinePrefix(indent, space))
+                        Prefix::Quote(indent, padding) => {
+                            planner.events.push(Event::QuoteLinePrefix(indent, padding))
                         }
                         Prefix::Indent(indent) => planner.events.push(Event::Whitespace(indent)),
                     }
@@ -3499,15 +3501,15 @@ pub(super) fn plan<'a>(
                     item_line = &line[line.len() - remaining.len() - bytes..];
                     for prefix in prefixes.drain(..) {
                         match prefix {
-                            Prefix::Quote(indent, space) => {
+                            Prefix::Quote(indent, padding) => {
                                 let event = if (continuing_list && !commonmark)
                                     || matches!(
                                         planner.frames.last(),
                                         Some(Frame::VitePress { .. })
                                     ) {
-                                    Event::QuoteMarker(indent, space)
+                                    Event::QuoteMarker(indent, padding)
                                 } else {
-                                    Event::QuoteLinePrefix(indent, space)
+                                    Event::QuoteLinePrefix(indent, padding)
                                 };
                                 planner.events.push(event);
                             }
@@ -4202,8 +4204,8 @@ pub(super) fn plan<'a>(
                     if in_list && (owns_indent || interrupted || after_line_or_tex_block) {
                         for prefix in prefixes {
                             match prefix {
-                                Prefix::Quote(indent, space) => {
-                                    planner.events.push(Event::QuoteLinePrefix(indent, space));
+                                Prefix::Quote(indent, padding) => {
+                                    planner.events.push(Event::QuoteLinePrefix(indent, padding));
                                 }
                                 Prefix::Indent(indent) => {
                                     planner.events.push(Event::LinePrefix(indent));
@@ -4297,8 +4299,8 @@ pub(super) fn plan<'a>(
                         block.join_dispatch_indent();
                         for part in prefixes {
                             match part {
-                                Prefix::Quote(indent, space) => {
-                                    planner.events.push(Event::QuoteLinePrefix(indent, space));
+                                Prefix::Quote(indent, padding) => {
+                                    planner.events.push(Event::QuoteLinePrefix(indent, padding));
                                 }
                                 Prefix::Indent(indent) => {
                                     planner.events.push(Event::Whitespace(indent))
@@ -5123,8 +5125,8 @@ pub(super) fn plan<'a>(
             {
                 for prefix in prefixes.into_iter().take(last_quote + 1) {
                     match prefix {
-                        Prefix::Quote(indent, space) => {
-                            planner.events.push(Event::QuoteMarker(indent, space))
+                        Prefix::Quote(indent, padding) => {
+                            planner.events.push(Event::QuoteMarker(indent, padding))
                         }
                         Prefix::Indent(indent) => planner.events.push(Event::Whitespace(indent)),
                     }
@@ -5513,8 +5515,8 @@ pub(super) fn plan<'a>(
                     planner.push_text("", prefixes);
                 } else {
                     for part in prefixes {
-                        if let Prefix::Quote(indent, space) = part {
-                            planner.paragraph.push_marker(indent, space);
+                        if let Prefix::Quote(indent, padding) = part {
+                            planner.paragraph.push_marker(indent, padding);
                         }
                     }
                 }
@@ -5522,8 +5524,8 @@ pub(super) fn plan<'a>(
             } else {
                 planner.flush();
                 for part in prefixes {
-                    if let Prefix::Quote(indent, space) = part {
-                        planner.events.push(Event::QuoteLinePrefix(indent, space));
+                    if let Prefix::Quote(indent, padding) = part {
+                        planner.events.push(Event::QuoteLinePrefix(indent, padding));
                     }
                 }
             }
@@ -5944,7 +5946,7 @@ pub(super) fn plan<'a>(
                 let first = restore_trailing_indent(line, remaining, &mut prefixes);
                 for part in prefixes {
                     let event = match part {
-                        Prefix::Quote(indent, space) => Event::QuoteLinePrefix(indent, space),
+                        Prefix::Quote(indent, padding) => Event::QuoteLinePrefix(indent, padding),
                         Prefix::Indent(indent) => Event::LinePrefix(indent),
                     };
                     planner.events.push(event);
@@ -6228,9 +6230,11 @@ pub(super) fn emit(
         match event {
             Event::Open(kind) => builder.start_node(kind.into()),
             Event::Close => builder.finish_node(),
-            Event::QuoteMarker(indent, space) => emit_one_blockquote_marker(builder, indent, space),
-            Event::QuoteLinePrefix(indent, space) => {
-                emit_one_line_prefix_marker(builder, indent, space)
+            Event::QuoteMarker(indent, padding) => {
+                emit_one_blockquote_marker(builder, indent, padding)
+            }
+            Event::QuoteLinePrefix(indent, padding) => {
+                emit_one_line_prefix_marker(builder, indent, padding)
             }
             Event::Alert(header, newline, indent, marker_len) => {
                 emit_alert_header(builder, header, newline, indent, marker_len);
@@ -6430,8 +6434,8 @@ pub(super) fn emit(
                 buffer.emit_setext_heading_text(builder, options);
                 for prefix in prefixes {
                     match prefix {
-                        Prefix::Quote(indent, space) => {
-                            emit_one_line_prefix_marker(builder, indent, space)
+                        Prefix::Quote(indent, padding) => {
+                            emit_one_line_prefix_marker(builder, indent, padding)
                         }
                         Prefix::Indent(indent) => builder.token(K::LINE_PREFIX.into(), indent),
                     }

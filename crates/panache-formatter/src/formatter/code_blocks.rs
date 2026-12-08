@@ -376,7 +376,11 @@ pub(super) fn fenced_content(block: &CodeBlock, config: &Config) -> Option<Strin
     } else {
         block.fenced_content()
     }?;
-    Some(content.replace("\r\n", "\n"))
+    let content = content.replace("\r\n", "\n");
+    if config.dialect() == panache_parser::Dialect::CommonMark && content.contains('\r') {
+        return Some(content.replace('\r', "\n"));
+    }
+    Some(content)
 }
 
 fn extract_indented_code(node: &SyntaxNode, flavor: Flavor) -> String {

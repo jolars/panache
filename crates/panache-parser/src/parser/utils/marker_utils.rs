@@ -3,13 +3,6 @@
 //! This module provides common functionality for parsing markers that follow
 //! similar patterns: optional leading spaces, marker character(s), optional trailing space.
 
-/// Information about a single blockquote marker.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct BlockQuoteMarkerInfo {
-    pub leading_spaces: usize,
-    pub has_trailing_space: bool,
-}
-
 /// Check if line starts with a blockquote marker (up to 3 spaces + >).
 /// Returns (marker_end_byte, content_start_byte) if found.
 pub(crate) fn try_parse_blockquote_marker(line: &str) -> Option<(usize, usize)> {
@@ -27,10 +20,22 @@ pub(crate) fn try_parse_blockquote_marker(line: &str) -> Option<(usize, usize)> 
     }
     let marker_end = i + 1;
 
-    let content_start = if marker_end < bytes.len() && bytes[marker_end] == b' ' {
-        marker_end + 1
+    // Inside a Pandoc line, the next marker can use the optional padding
+    // space and its own indentation, with carriage returns at zero width.
+    let mut gap_end = marker_end;
+    let mut spaces = 0;
+    while let Some(&byte) = bytes.get(gap_end) {
+        match byte {
+            b' ' if spaces < 4 => spaces += 1,
+            b'\r' => {}
+            _ => break,
+        }
+        gap_end += 1;
+    }
+    let content_start = if gap_end - marker_end > spaces && bytes.get(gap_end) == Some(&b'>') {
+        gap_end
     } else {
-        marker_end
+        marker_end + usize::from(bytes.get(marker_end) == Some(&b' '))
     };
 
     Some((marker_end, content_start))
@@ -47,43 +52,6 @@ pub(crate) fn count_blockquote_markers(line: &str) -> (usize, &str) {
     }
 
     (depth, remaining)
-}
-
-/// Parse all blockquote markers from a line and return detailed info about each.
-/// Returns Vec of BlockQuoteMarkerInfo for each marker found.
-/// This is useful for lossless parsing where we need to preserve exact whitespace.
-pub(crate) fn parse_blockquote_marker_info(line: &str) -> Vec<BlockQuoteMarkerInfo> {
-    let mut markers = Vec::new();
-    let mut remaining = line;
-
-    loop {
-        let bytes = remaining.as_bytes();
-        let mut i = 0;
-
-        let mut spaces = 0;
-        while i < bytes.len() && bytes[i] == b' ' && spaces < 3 {
-            spaces += 1;
-            i += 1;
-        }
-
-        if i >= bytes.len() || bytes[i] != b'>' {
-            break;
-        }
-        i += 1; // skip '>'
-
-        let has_trailing_space = i < bytes.len() && bytes[i] == b' ';
-        if has_trailing_space {
-            i += 1;
-        }
-
-        markers.push(BlockQuoteMarkerInfo {
-            leading_spaces: spaces,
-            has_trailing_space,
-        });
-        remaining = &remaining[i..];
-    }
-
-    markers
 }
 
 #[cfg(test)]
@@ -118,28 +86,7 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_marker_info_single() {
-        let markers = parse_blockquote_marker_info("> text");
-        assert_eq!(markers.len(), 1);
-        assert_eq!(markers[0].leading_spaces, 0);
-        assert!(markers[0].has_trailing_space);
-    }
-
-    #[test]
-    fn test_parse_marker_info_nested() {
-        let markers = parse_blockquote_marker_info("> > > nested");
-        assert_eq!(markers.len(), 3);
-        assert_eq!(markers[0].leading_spaces, 0);
-        assert_eq!(markers[1].leading_spaces, 0);
-        assert_eq!(markers[2].leading_spaces, 0);
-        assert!(markers.iter().all(|m| m.has_trailing_space));
-    }
-
-    #[test]
-    fn test_parse_marker_info_with_leading_spaces() {
-        let markers = parse_blockquote_marker_info("  > text");
-        assert_eq!(markers.len(), 1);
-        assert_eq!(markers[0].leading_spaces, 2);
-        assert!(markers[0].has_trailing_space);
+    fn test_count_nested_with_carriage_return() {
+        assert_eq!(count_blockquote_markers(">  \r >text"), (2, "text"));
     }
 }

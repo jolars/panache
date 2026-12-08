@@ -73,7 +73,7 @@ pub(crate) enum StripOp {
 pub(in crate::parser) struct QuotePrefix<'a> {
     pub indent: &'a str,
     pub leading_spaces: usize,
-    pub trailing_space: bool,
+    pub padding: &'a str,
     pub tail: &'a str,
 }
 
@@ -98,7 +98,7 @@ pub(in crate::parser) fn match_quote_prefix(
     Some(QuotePrefix {
         indent: &line[..indent],
         leading_spaces: end - 1,
-        trailing_space: content > end,
+        padding: &line[indent + end..indent + content],
         tail: &line[indent + content..],
     })
 }
@@ -167,13 +167,14 @@ impl<'a> PrefixCursor<'a> {
     }
 
     fn advance_quote(&mut self, quote: &QuotePrefix<'a>) {
+        let padding_columns = quote.padding.bytes().filter(|&byte| byte == b' ').count();
         self.source_column += leading_indent_from(quote.indent, self.source_column).0
             + quote.leading_spaces
             + 1
-            + usize::from(quote.trailing_space);
+            + padding_columns;
         // A tab can supply the quote's single optional column of padding.
         // Leave the byte in the tail so the content can use the remaining width.
-        let padding = !quote.trailing_space && quote.tail.starts_with('\t');
+        let padding = padding_columns == 0 && quote.tail.starts_with('\t');
         self.column = self.source_column + usize::from(padding);
         self.tail = quote.tail;
     }

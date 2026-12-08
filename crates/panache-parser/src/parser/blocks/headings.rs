@@ -11,7 +11,9 @@ use rowan::GreenNodeBuilder;
 use crate::parser::utils::attributes::{
     emit_attribute_node, try_parse_trailing_attributes_allow_after_bracket,
 };
-use crate::parser::utils::helpers::{is_blank_line, trim_end_newlines, trim_end_spaces_tabs};
+use crate::parser::utils::helpers::{
+    is_blank_line, strip_newline, trim_end_newlines, trim_end_spaces_tabs,
+};
 use crate::parser::utils::inline_emission;
 use crate::parser::utils::text_buffer::ParagraphBuffer;
 
@@ -443,13 +445,7 @@ fn emit_heading_content(
 
 /// Try to parse an ATX heading from content, returns heading level (1-6) if found.
 pub fn try_parse_atx_heading(content: &str) -> Option<usize> {
-    let line = if let Some(stripped) = content.strip_suffix("\r\n") {
-        stripped
-    } else if let Some(stripped) = content.strip_suffix('\n') {
-        stripped
-    } else {
-        content
-    };
+    let (line, _) = strip_newline(content);
     let trimmed = line.trim_start();
 
     let hash_count = trimmed.chars().take_while(|&c| c == '#').count();
@@ -558,14 +554,7 @@ pub(crate) fn emit_setext_heading_text(
     text_line: &str,
     config: &ParserOptions,
 ) {
-    let (text_without_newline, text_newline_str) =
-        if let Some(stripped) = text_line.strip_suffix("\r\n") {
-            (stripped, "\r\n")
-        } else if let Some(stripped) = text_line.strip_suffix('\n') {
-            (stripped, "\n")
-        } else {
-            (text_line, "")
-        };
+    let (text_without_newline, text_newline_str) = strip_newline(text_line);
 
     let text_trimmed = text_without_newline.trim_start();
     let leading_spaces = text_without_newline.len() - text_trimmed.len();
@@ -630,14 +619,7 @@ pub(crate) fn emit_setext_heading_text(
 /// `SETEXT_HEADING_UNDERLINE` node, and the trailing newline. See
 /// [`emit_setext_heading_text`] for why this is a separate entry point.
 pub(crate) fn emit_setext_underline(builder: &mut GreenNodeBuilder<'static>, underline_line: &str) {
-    let (underline_without_newline, underline_newline_str) =
-        if let Some(stripped) = underline_line.strip_suffix("\r\n") {
-            (stripped, "\r\n")
-        } else if let Some(stripped) = underline_line.strip_suffix('\n') {
-            (stripped, "\n")
-        } else {
-            (underline_line, "")
-        };
+    let (underline_without_newline, underline_newline_str) = strip_newline(underline_line);
 
     let underline_trimmed = underline_without_newline.trim_start();
     let underline_leading_spaces = underline_without_newline.len() - underline_trimmed.len();
@@ -904,14 +886,7 @@ pub(crate) fn emit_atx_heading(
 ) {
     builder.start_node(SyntaxKind::HEADING.into());
 
-    let (content_without_newline, newline_str) =
-        if let Some(stripped) = content.strip_suffix("\r\n") {
-            (stripped, "\r\n")
-        } else if let Some(stripped) = content.strip_suffix('\n') {
-            (stripped, "\n")
-        } else {
-            (content, "")
-        };
+    let (content_without_newline, newline_str) = strip_newline(content);
 
     let trimmed = content_without_newline.trim_start();
     let leading_spaces = content_without_newline.len() - trimmed.len();

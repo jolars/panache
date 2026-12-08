@@ -1118,7 +1118,7 @@ fn parse_at(
     {
         options.to_mut().refdef_labels = Some(Default::default());
     }
-    let lines = split_lines_inclusive(input);
+    let lines = split_lines_inclusive(input, options.dialect);
     let jupyter_lines = RefCell::default();
     let blocks = plan(
         input,
@@ -1283,7 +1283,7 @@ pub(super) fn collect_document_labels(input: &str, options: &ParserOptions) -> R
     if options.refdef_labels.is_some() {
         options.to_mut().refdef_labels = None;
     }
-    let lines = split_lines_inclusive(input);
+    let lines = split_lines_inclusive(input, options.dialect);
     let blocks = plan(
         input,
         &lines,

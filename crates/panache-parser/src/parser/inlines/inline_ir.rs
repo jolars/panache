@@ -104,7 +104,7 @@ impl EmphasisPlan {
 use super::bracketed_spans::try_parse_bracketed_span;
 use super::citations::{try_parse_bare_citation, try_parse_bracketed_citation};
 use super::code_spans::CodeSpanMatch;
-use super::escapes::{EscapeType, try_parse_escape};
+use super::escapes::{EscapeType, try_parse_escape_in_dialect};
 use super::inline_footnotes::{try_parse_footnote_reference, try_parse_inline_footnote};
 use super::inline_html::try_parse_inline_html;
 use super::latex::try_parse_raw_math_environment;
@@ -118,6 +118,7 @@ use super::math::{
     try_parse_single_backslash_display_math, try_parse_single_backslash_inline_math,
 };
 use super::native_spans::try_parse_native_span;
+use crate::parser::utils::helpers::line_ending_len;
 
 /// One event in the inline IR.
 ///
@@ -186,7 +187,7 @@ pub enum IrEvent {
         matched: bool,
     },
 
-    /// A soft line break (a `\n` or `\r\n` ending a paragraph-internal
+    /// A soft line break (a line ending on a paragraph-internal
     /// line). Includes the line-ending bytes verbatim.
     SoftBreak { start: usize, end: usize },
 
@@ -441,7 +442,8 @@ fn build_ir_into(
             continue;
         }
         if b == b'\\'
-            && let Some((len, _ch, escape_type)) = try_parse_escape(&text[pos..])
+            && let Some((len, _, escape_type)) =
+                try_parse_escape_in_dialect(&text[pos..end], config.dialect)
             && pos + len <= end
         {
             let enabled = match escape_type {
@@ -754,8 +756,8 @@ fn build_ir_into(
             continue;
         }
 
-        if b == b'\n' || (b == b'\r' && pos + 1 < end && bytes[pos + 1] == b'\n') {
-            let nl_len = if b == b'\r' { 2 } else { 1 };
+        let nl_len = line_ending_len(&bytes[..end], pos, config.dialect);
+        if nl_len != 0 {
             let (s, wide_enough) = hard_breaks::trailing_ws_run(bytes, text_run_start, pos);
             if wide_enough && !hard_breaks::ends_block(text, pos + nl_len, end) {
                 if s > text_run_start {

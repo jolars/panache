@@ -92,14 +92,14 @@ pub(in crate::parser) fn strip_blockquote_markers_counted(line: &str, n: usize) 
 pub(in crate::parser) fn emit_one_blockquote_marker(
     builder: &mut GreenNodeBuilder<'static>,
     leading_spaces: usize,
-    has_trailing_space: bool,
+    padding: &str,
 ) {
     if leading_spaces > 0 {
         builder.token(SyntaxKind::WHITESPACE.into(), &space_run(leading_spaces));
     }
     builder.token(SyntaxKind::BLOCK_QUOTE_MARKER.into(), ">");
-    if has_trailing_space {
-        builder.token(SyntaxKind::WHITESPACE.into(), " ");
+    if !padding.is_empty() {
+        builder.token(SyntaxKind::WHITESPACE.into(), padding);
     }
 }
 
@@ -109,13 +109,13 @@ pub(in crate::parser) fn emit_one_blockquote_marker(
 pub(in crate::parser) fn emit_one_line_prefix_marker(
     builder: &mut GreenNodeBuilder<'static>,
     leading_spaces: usize,
-    has_trailing_space: bool,
+    padding: &str,
 ) {
     if leading_spaces > 0 {
         builder.token(SyntaxKind::LINE_PREFIX.into(), &space_run(leading_spaces));
     }
     builder.token(SyntaxKind::LINE_PREFIX.into(), ">");
-    if has_trailing_space {
-        builder.token(SyntaxKind::LINE_PREFIX.into(), " ");
+    if !padding.is_empty() {
+        builder.token(SyntaxKind::LINE_PREFIX.into(), padding);
     }
 }

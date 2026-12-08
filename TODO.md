@@ -683,10 +683,10 @@ fixtures. The counts below come from the changes between formatting passes.
   simple table. Inputs are `52cba08870e0c737e5e9.md`,
   `719762b1c0b98bfb84d8.md`, `719fcc4ff050122ac4cb.md`, and
   `dfd00a6fb5ec21dd60ea.md`.
-- [ ] **Empty block quote lines (38 pairs).** Preserve the line break between
-  the two quote markers in `132c4cd8e9c98eaaefed.md`. The first pass joins
-  them on one line and the second adds a space after the inner marker.
-  Reproduces under every audit profile.
+- [x] **Empty block quote lines (38 pairs).** Preserve the quote structure when
+  a lone carriage return separates two markers in `132c4cd8e9c98eaaefed.md`.
+  CommonMark-based flavors preserve the line break. Pandoc-based flavors
+  preserve the nested quote.
 - [ ] **Table caption attachment (32 pairs).** Keep standalone colon-prefixed
   text from becoming a caption on reparse. In `ae5130defd17fa3c77e3.md` and
   `b1937220381550d3cebd.md`, the second pass moves the newly attached
