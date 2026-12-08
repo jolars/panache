@@ -1145,6 +1145,7 @@ golden_test_cases!(
     multiline_table_column_spacing,
     multiline_table_code_tabs,
     multiline_table_collapsed_code_preserve,
+    multiline_table_dash_run_in_first_row,
     multiline_table_tabs,
     multiline_table_no_blank_rows,
     multiline_table_caption,

@@ -620,10 +620,9 @@ nightly workflow.
 
 ### Pandoc multiline table preservation
 
-- [ ] Keep the headerless multiline table in `222338212ddb02ff3c07.md` intact
-  after formatting. The first pass rewrites its separator and rows, and the
-  second pass turns the table into headings and paragraphs. Affects 12
-  profiles, including `pandoc-default`.
+- [x] Keep the headerless multiline table in `222338212ddb02ff3c07.md` intact
+  after formatting. Preserve the cell's line breaks when reflow would leave
+  dashes on their own line, where they can be read as a table border.
 
 ### Pandoc container parsing around HTML comments
 

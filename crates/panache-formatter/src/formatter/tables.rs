@@ -2302,8 +2302,13 @@ fn format_multiline_table(
                 else {
                     continue;
                 };
-                // Preserve line breaks in an overflowing last cell. Reflow can
-                // leave a dash run on its own line, where it looks like a border.
+                // A dash-only line can be read as a table border.
+                if lines.iter().any(|line| {
+                    line.starts_with('-') && line.bytes().all(|byte| matches!(byte, b'-' | b' '))
+                }) {
+                    continue;
+                }
+                // Preserve line breaks in an overflowing last cell.
                 if row_index > 0
                     && col_idx == last_column
                     && lines.iter().any(|line| line.trim_end().width() > width)

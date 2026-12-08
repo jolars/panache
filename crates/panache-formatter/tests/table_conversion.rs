@@ -878,6 +878,9 @@ fn multiline_formatting_preserves_column_widths() {
     );
     let unbreakable = "-------------------\nA         B\n--------- ---------\none       `a long code span`\n\n-------------------\n";
     let dash_run = "-----\none\n\nbefore ------------ after\n-----\n";
+    let first_row_dash_run = include_str!(
+        "../../../tests/fixtures/cases/multiline_table_dash_run_in_first_row/input.md"
+    );
     let overflow_into_gutter = "  -------------------\n  A         B\n  --------- ---------\n  abcdefghij\n\n  -------------------\n\n: Caption\n";
     let overflowing_header = "-------------------\nA          an_unbreakable_label\n--------- ---------\none       two\n\n-------------------\n";
     let headerless = include_str!(
@@ -890,6 +893,7 @@ fn multiline_formatting_preserves_column_widths() {
         long_url,
         unbreakable,
         dash_run,
+        first_row_dash_run,
         overflow_into_gutter,
         overflowing_header,
         headerless,
