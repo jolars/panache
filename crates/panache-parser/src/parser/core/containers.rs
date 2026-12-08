@@ -81,7 +81,6 @@ use super::super::blocks::vitepress_containers::{
     self as vitepress, Boundary, Leaf as VitePressLeaf, OpenContainer,
 };
 use super::super::diagnostics::Diagnostics;
-use super::super::inlines::inline_footnotes::try_parse_footnote_reference;
 use super::super::inlines::math::pending_jupyter_math;
 use super::super::inlines::sink::{InjectedMarker, MarkerInjectingSink};
 use super::super::utils::container_stack::{
@@ -1130,7 +1129,13 @@ pub(super) fn plan<'a>(
         let fence_pos = start + pos;
         let mut parent_fence_closes = |opener, frames: &[Frame], fence: &FenceInfo, probe| {
             let math = options.extensions.tex_math_gfm && is_gfm_math_fence(fence);
-            let owner = PandocFenceOwner::new(frames, myst_closer(frames, options), math);
+            let owner = PandocFenceOwner::new(
+                frames,
+                myst_closer(frames, options),
+                math,
+                outer_div_indent,
+                options,
+            );
             scope
                 .fence_lookahead
                 .closes(fence_lines, opener, fence, owner, options, probe)
@@ -2107,7 +2112,31 @@ pub(super) fn plan<'a>(
                     }
                 }
             }
+            let mut lazy_note_fence = false;
             if !commonmark
+                && matches!(planner.frames[matched..], [Frame::Footnote])
+                && let Some(fence) = try_parse_fence_open(remaining, options.dialect)
+                    .filter(|fence| fence_enabled(fence, options))
+                && !(options.extensions.tex_math_gfm && is_gfm_math_fence(&fence))
+            {
+                // Pandoc collects a note's raw lines before parsing its blocks.
+                // In prose, only a backtick fence at the content margin interrupts.
+                lazy_note_fence = (planner.paragraph.is_empty()
+                    || (fence.fence_char == '`' && !remaining.starts_with(' ')))
+                    && parent_fence_closes(
+                        fence_pos,
+                        &planner.frames,
+                        &fence,
+                        fences::ParentProbe::Ordinary,
+                    );
+                if !lazy_note_fence {
+                    planner.push_text(remaining, prefixes);
+                    pos += 1;
+                    continue;
+                }
+            }
+            if !commonmark
+                && !lazy_note_fence
                 && matches!(
                     planner.frames[matched..],
                     [Frame::Definition { .. } | Frame::Footnote]
@@ -2140,7 +2169,13 @@ pub(super) fn plan<'a>(
                     continue;
                 }
                 let math = options.extensions.tex_math_gfm && is_gfm_math_fence(&fence);
-                let owner = PandocFenceOwner::new(&planner.frames, planner.myst_closer(), math);
+                let owner = PandocFenceOwner::new(
+                    &planner.frames,
+                    planner.myst_closer(),
+                    math,
+                    outer_div_indent,
+                    options,
+                );
                 let body_boundary =
                     fences::LazyBodyBoundary::new(&planner.frames, outer_div_indent, options);
                 lazy_fence_body = owner.plan_lazy_body(lines, pos, &fence, options, &body_boundary);
@@ -2167,6 +2202,7 @@ pub(super) fn plan<'a>(
                 }
             }
             if !commonmark
+                && !lazy_note_fence
                 && lazy_fence_body.is_none()
                 && matches!(
                     planner.frames.get(matched),
@@ -2235,8 +2271,7 @@ pub(super) fn plan<'a>(
             // reference label. An indented line has matched the footnote frame.
             let starts_note_reference = !commonmark
                 && matches!(unmatched, Some(Frame::Footnote))
-                && try_parse_footnote_reference(remaining.trim_start_matches(' '))
-                    .is_some_and(|(_, label)| !label.contains([' ', '\t']));
+                && bodies::starts_footnote_reference(remaining);
             let open_commonmark_definition = commonmark
                 && matched + 1 == planner.frames.len()
                 && matches!(unmatched, Some(Frame::Definition { .. }))
@@ -2549,7 +2584,22 @@ pub(super) fn plan<'a>(
                 pos += 1;
                 continue;
             } else if starts_empty_footnote_block
+                || lazy_note_fence
                 || lazy_fence_body.is_some()
+                || (!commonmark
+                    && after_body_block
+                    && !starts_note_reference
+                    && matches!(planner.frames[matched..], [Frame::Footnote])
+                    && matches!(planner.events.last(), Some(Event::BodyFence(.., false)))
+                    && options.extensions.pipe_tables
+                    && remaining.contains('|')
+                    && lines.get(pos + 1).is_some_and(|next| {
+                        ContainerPrefix::strip_required_ops(
+                            next,
+                            &container_ops(&planner.frames[..matched]),
+                        )
+                        .is_some_and(|tail| try_parse_pipe_separator(tail).is_some())
+                    }))
                 || lazy_rule_in_item_quote
                 || (after_quote_block
                     && matches!(planner.events.last(), Some(Event::Reference(..)))
@@ -3630,6 +3680,9 @@ pub(super) fn plan<'a>(
             }
             if !is_blank_line(remaining)
                 && !opened_body
+                && (planner.paragraph.is_empty()
+                    || commonmark
+                    || options.flavor == Flavor::MultiMarkdown)
                 && !(opened_item && matches!(planner.frames.last(), Some(Frame::Item { .. })))
                 && !planner
                     .frames
@@ -4394,20 +4447,24 @@ pub(super) fn plan<'a>(
             }
         {
             let ops = container_ops(&planner.frames);
+            let direct_pandoc_note =
+                !commonmark && matches!(planner.frames.last(), Some(Frame::Footnote));
             let prefix = if commonmark || !in_body {
                 ContainerPrefix::from_ops(&ops, opened_item)
             } else {
                 block_prefix(&ops, &planner.frames, true, outer_div_indent, options)
+                    .with_note_boundary((direct_pandoc_note && !note_opener).then(|| ops.len() - 1))
             };
             let indent = trailing_prefix_indent(line, remaining, &prefixes);
             // A definition item can supply the frame for a table whose
             // nested list rows omit their own continuation indent.
-            let required_ops = if !commonmark
-                && matches!(ops.last(), Some(StripOp::ListAdvance(_)))
-                && planner
-                    .frames
-                    .iter()
-                    .any(|frame| matches!(frame, Frame::Definition { .. }))
+            let required_ops = if direct_pandoc_note
+                || (!commonmark
+                    && matches!(ops.last(), Some(StripOp::ListAdvance(_)))
+                    && planner
+                        .frames
+                        .iter()
+                        .any(|frame| matches!(frame, Frame::Definition { .. })))
             {
                 ops.len() - 1
             } else {
@@ -5192,8 +5249,13 @@ pub(super) fn plan<'a>(
             }
             let mut pandoc_body = if !commonmark {
                 Some(lazy_fence_body.or_else(|| {
-                    let owner =
-                        PandocFenceOwner::new(&planner.frames, planner.myst_closer(), math_fence);
+                    let owner = PandocFenceOwner::new(
+                        &planner.frames,
+                        planner.myst_closer(),
+                        math_fence,
+                        outer_div_indent,
+                        options,
+                    );
                     scope
                         .fence_lookahead
                         .take(fence_lines, fence_pos, &fence, owner, options)

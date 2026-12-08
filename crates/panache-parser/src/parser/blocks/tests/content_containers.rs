@@ -77,6 +77,53 @@ fn footnote_continuation_indent_is_held_out_as_line_prefix() {
 }
 
 #[test]
+fn pandoc_footnote_marker_does_not_interrupt_prose() {
+    for input in [
+        "Text [^x].\n[^x]: note\n",
+        "- - Text [^x].\n    [^x]: note\n",
+    ] {
+        let tree = parse_blocks(input);
+        assert!(find_first(&tree, SyntaxKind::FOOTNOTE_DEFINITION).is_none());
+        assert_eq!(tree.text().to_string(), input);
+    }
+}
+
+#[test]
+fn pandoc_footnote_fence_can_follow_lazy_prose() {
+    for indent in ["", "    "] {
+        let input =
+            format!("Text [^x].\n\n[^x]: note\n\n    more\nlazy\n{indent}```text\nabc\n```\n");
+        let tree = parse_blocks(&input);
+        let note = find_first(&tree, SyntaxKind::FOOTNOTE_DEFINITION).unwrap();
+        assert!(find_first(&note, SyntaxKind::CODE_BLOCK).is_some());
+        assert_eq!(tree.text().to_string(), input);
+    }
+}
+
+#[test]
+fn pandoc_footnote_fence_respects_the_note_boundary_after_a_blank() {
+    for (indent, inside_note) in [("", false), ("    ", true)] {
+        let input = format!("Text [^x].\n\n[^x]: note\nlazy\n```text\n\n{indent}abc\n```\n");
+        let tree = parse_blocks(&input);
+        let note = find_first(&tree, SyntaxKind::FOOTNOTE_DEFINITION).unwrap();
+        assert_eq!(
+            find_first(&note, SyntaxKind::CODE_BLOCK).is_some(),
+            inside_note
+        );
+        assert_eq!(tree.text().to_string(), input);
+    }
+}
+
+#[test]
+fn pandoc_footnote_lazy_pipe_table_follows_code() {
+    let input = "Text [^x].\n\n[^x]: note\n    ```text\n    abc\n    ```\na | b\n--|--\nc | d\n";
+    let tree = parse_blocks(input);
+    let note = find_first(&tree, SyntaxKind::FOOTNOTE_DEFINITION).unwrap();
+    assert!(find_first(&note, SyntaxKind::PIPE_TABLE).is_some());
+    assert_eq!(tree.text().to_string(), input);
+}
+
+#[test]
 fn admonition_continuation_indent_is_stripped_from_inline_code_content() {
     let input = "!!! note \"T\"\n    d\n    `x\n    y`\n";
     let tree = parse_blocks_with_config(input, &admonition_config());

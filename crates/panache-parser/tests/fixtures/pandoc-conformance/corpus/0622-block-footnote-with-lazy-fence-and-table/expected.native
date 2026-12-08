@@ -1,0 +1,57 @@
+[ Para
+    [ Str "Text"
+    , Space
+    , Note
+        [ Para [ Str "note" ]
+        , Para [ Str "more" , SoftBreak , Str "lazy" ]
+        , CodeBlock ( "" , [ "text" ] , [] ) "abc"
+        , Table
+            ( "" , [] , [] )
+            (Caption Nothing [])
+            [ ( AlignDefault , ColWidthDefault )
+            , ( AlignDefault , ColWidthDefault )
+            ]
+            (TableHead
+               ( "" , [] , [] )
+               [ Row
+                   ( "" , [] , [] )
+                   [ Cell
+                       ( "" , [] , [] )
+                       AlignDefault
+                       (RowSpan 1)
+                       (ColSpan 1)
+                       [ Plain [ Str "a" ] ]
+                   , Cell
+                       ( "" , [] , [] )
+                       AlignDefault
+                       (RowSpan 1)
+                       (ColSpan 1)
+                       [ Plain [ Str "b" ] ]
+                   ]
+               ])
+            [ TableBody
+                ( "" , [] , [] )
+                (RowHeadColumns 0)
+                []
+                [ Row
+                    ( "" , [] , [] )
+                    [ Cell
+                        ( "" , [] , [] )
+                        AlignDefault
+                        (RowSpan 1)
+                        (ColSpan 1)
+                        [ Plain [ Str "c" ] ]
+                    , Cell
+                        ( "" , [] , [] )
+                        AlignDefault
+                        (RowSpan 1)
+                        (ColSpan 1)
+                        [ Plain [ Str "d" ] ]
+                    ]
+                ]
+            ]
+            (TableFoot ( "" , [] , [] ) [])
+        ]
+    , Str "."
+    ]
+]

@@ -661,26 +661,26 @@ fixtures. The counts below come from the changes between formatting passes.
   `8f8c4875094418c1a93f.md`, `bc91f11e1d377a37c19a.md`,
   `d804ad75c5411a112aa6.md`, and `d8f27c1bb53a60fa897c.md`. Reset blank-line
   tracking before copying verbatim blocks.
-- [ ] **Footnote continuations (87 pairs).** Keep the boundary of a footnote
+- [x] **Footnote continuations (87 pairs).** Keep the boundary of a footnote
   stable when it meets a table, fenced code block, executable chunk, or div
   marker. Reparse can pull a fence into the note, recognize a table there,
   or fold a block marker into the note's prose. Inputs are
   `0138ffe93e10e06436e7.md`, `0fc39fdadad31cdfecf3.md`,
   `6ad5b441f2499eb89da2.md`, `6e9fa99ec64efd29349c.md`,
   `8cf278e4f840717fc3eb.md`, `dbf06485808250ec9f8d.md`, and
-  `dc1d5c06c2d4c92906b8.md`.
+  `dc1d5c06c2d4c92906b8.md`. Keep lazy fences and tables inside the note and
+  check literal div markers at the note's content column.
 - [ ] **Definition list boundaries (43 pairs).** Keep headings, raw HTML, fenced
   blocks, and list markers in the same relationship to the definition item
   on both passes. Inputs are `6299540ed5a0cc309273.md`,
   `67913dcff989890fde41.md`, `72008b9ee152bb1b586a.md`, and
   `ef485ce4ae614a7d6788.md` under the two Hugo profiles.
-- [ ] **List item boundaries (39 pairs).** Preserve list tightness when a task
+- [ ] **List item boundaries (23 pairs).** Preserve list tightness when a task
   item contains code, and preserve block boundaries around tables, HTML, and
   divs. One ordered item starts with a multiline table whose formatted
   border reparses as a simple table and absorbs the following blocks. Inputs
   are `52cba08870e0c737e5e9.md`, `719762b1c0b98bfb84d8.md`,
-  `719fcc4ff050122ac4cb.md`, `d956049f9d0df7ba793b.md`, and
-  `dfd00a6fb5ec21dd60ea.md`.
+  `719fcc4ff050122ac4cb.md`, and `dfd00a6fb5ec21dd60ea.md`.
 - [ ] **Empty block quote lines (38 pairs).** Preserve the line break between
   the two quote markers in `132c4cd8e9c98eaaefed.md`. The first pass joins
   them on one line and the second adds a space after the inner marker.

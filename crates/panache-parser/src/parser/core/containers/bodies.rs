@@ -8,6 +8,12 @@ use super::{
 use crate::parser::blocks::definition_lists::next_line_is_definition_marker;
 use crate::parser::blocks::reference_links::try_parse_footnote_marker;
 use crate::parser::blocks::tables::caption_opens_table;
+use crate::parser::inlines::inline_footnotes::try_parse_footnote_reference;
+
+pub(super) fn starts_footnote_reference(line: &str) -> bool {
+    try_parse_footnote_reference(line.trim_start_matches(' '))
+        .is_some_and(|(_, label)| !label.contains([' ', '\t']))
+}
 
 pub(in crate::parser::core) fn footnote_marker(
     line: &str,

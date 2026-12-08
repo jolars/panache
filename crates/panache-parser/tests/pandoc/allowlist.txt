@@ -971,3 +971,9 @@
 
 # A quoted definition list can start on lazy lines after an HTML block.
 621
+
+# Fences and tables can continue a footnote on outdented lines.
+622
+
+# A footnote marker in open prose stays literal before a closing HTML tag.
+623

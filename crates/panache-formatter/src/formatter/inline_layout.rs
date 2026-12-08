@@ -1772,7 +1772,14 @@ fn paragraph_has_swept_fence_shape(config: &FormatContext, node: &SyntaxNode) ->
         return false;
     }
 
-    let text = node.text().to_string();
+    let text = if node
+        .parent()
+        .is_some_and(|parent| parent.kind() == SyntaxKind::FOOTNOTE_DEFINITION)
+    {
+        text_without_line_prefixes(node)
+    } else {
+        node.text().to_string()
+    };
     let mut had_content = false;
     for line in text.split('\n') {
         let line = line.trim_end_matches('\r');

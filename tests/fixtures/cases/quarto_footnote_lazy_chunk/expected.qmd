@@ -1,0 +1,8 @@
+Text [^x].
+
+[^x]: note
+
+    more lazy
+    ```{r my_chunk, echo=FALSE}
+    1 + 2
+    ```

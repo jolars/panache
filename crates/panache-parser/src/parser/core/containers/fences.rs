@@ -1,5 +1,6 @@
 //! Plan a fence against the continuation rules of its owning frame.
 
+use super::bodies::starts_footnote_reference;
 use super::{
     ContainerPrefix, DirectiveCloser, FenceBody, FenceInfo, Frame, ParserOptions, StripOp,
     StrippedLines, body_column, container_ops, container_ops_with_lists, count_blockquote_markers,
@@ -182,6 +183,7 @@ pub(super) fn myst_closer(frames: &[Frame], options: &ParserOptions) -> Option<D
     })
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct LazyBodyBoundary {
     div: Option<(Vec<StripOp>, usize)>,
 }
@@ -210,17 +212,8 @@ impl LazyBodyBoundary {
         Self { div }
     }
 
-    fn tail<'a>(
-        &self,
-        raw: &'a str,
-        outer_ops: &[StripOp],
-        note: bool,
-        options: &ParserOptions,
-    ) -> Option<&'a str> {
+    fn tail<'a>(&self, raw: &'a str, outer_ops: &[StripOp]) -> Option<&'a str> {
         let tail = ContainerPrefix::strip_required_ops(raw, outer_ops)?;
-        if is_blank_line(tail) || note && footnote_marker(tail, options).is_some() {
-            return None;
-        }
         // A lazy opener cannot claim a closer beyond the div that owns it.
         if self.div.as_ref().is_some_and(|(ops, indent)| {
             ContainerPrefix::strip_required_ops(raw, ops).is_some_and(|content| {
@@ -254,11 +247,18 @@ pub(super) struct PandocFenceOwner {
     prefix: ContainerPrefix,
     continuation: FenceContinuation,
     boundary: Option<DirectiveCloser>,
+    note_boundary: Option<LazyBodyBoundary>,
     math: bool,
 }
 
 impl PandocFenceOwner {
-    pub(super) fn new(frames: &[Frame], boundary: Option<DirectiveCloser>, math: bool) -> Self {
+    pub(super) fn new(
+        frames: &[Frame],
+        boundary: Option<DirectiveCloser>,
+        math: bool,
+        outer_div_indent: Option<usize>,
+        options: &ParserOptions,
+    ) -> Self {
         let ops = container_ops_with_lists(frames, math);
         let mut prefix = ContainerPrefix::from_ops(&ops, false);
         let continuation = if frames.is_empty() {
@@ -284,6 +284,8 @@ impl PandocFenceOwner {
             prefix,
             continuation,
             boundary: boundary.filter(|_| !math),
+            note_boundary: (!math && matches!(frames.last(), Some(Frame::Footnote)))
+                .then(|| LazyBodyBoundary::new(frames, outer_div_indent, options)),
             math,
         }
     }
@@ -318,9 +320,25 @@ impl PandocFenceOwner {
                     FenceContinuation::Body { note, definition } => {
                         let reached = projected.matched_ops == ops.len();
                         let partial = projected.matched_ops + 1 == ops.len();
+                        if let Some(boundary) = &self.note_boundary {
+                            let Some(outer) = boundary.tail(raw, &ops[..ops.len() - 1]) else {
+                                return false;
+                            };
+                            let blank = is_blank_line(outer);
+                            // After a blank, the next nonblank line must reach
+                            // the note column to continue its raw body.
+                            let continues = blank
+                                || reached
+                                || (!blank_seen && !starts_footnote_reference(outer));
+                            blank_seen = blank;
+                            return continues;
+                        }
                         let outer = if let Some(boundary) = lazy_body {
                             let Some(outer) =
-                                boundary.tail(raw, &ops[..ops.len() - 1], note, options)
+                                boundary.tail(raw, &ops[..ops.len() - 1]).filter(|tail| {
+                                    !is_blank_line(tail)
+                                        && !(note && footnote_marker(tail, options).is_some())
+                                })
                             else {
                                 return false;
                             };
@@ -483,7 +501,7 @@ impl FenceLookahead {
             lines,
             pos,
             fence,
-            PandocFenceOwner::new(&[], None, math),
+            PandocFenceOwner::new(&[], None, math, None, options),
             options,
         )
     }

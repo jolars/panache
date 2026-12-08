@@ -66,6 +66,7 @@ use super::blocks::tables::{
 use super::blocks::vitepress_containers::{Leaf as VitePressLeaf, OpenContainer};
 use super::diagnostics::Diagnostics;
 use super::inlines::code_spans::{bare_backtick_run, bare_backticks_close_code_span};
+use super::inlines::inline_html::parse_close_tag;
 use super::inlines::math::try_parse_display_math;
 use super::inlines::refdef_map::{RefdefMap, normalize_label};
 use super::utils::container_stack::{OpenDisplayMath, leading_indent};
@@ -846,7 +847,12 @@ fn plan<'a>(
             && fresh
             && (commonmark
                 || (!matches!(blocks.last(), Some(Block::RawTex(_)))
-                    && !matches!(blocks.last(), Some(Block::PandocHtml(block)) if !block.ends_with_native_div())))
+                    && !matches!(blocks.last(), Some(Block::PandocHtml(block))
+                    if !block.ends_with_native_div()
+                        && !pos.checked_sub(1).is_some_and(|previous| {
+                            let tag = lines[previous].trim();
+                            parse_close_tag(tag) == Some(tag.len())
+                        }))))
             && !after_reference
             && !is_blank_line(line)
         {
@@ -994,7 +1000,8 @@ fn plan<'a>(
         } else if (matches!(marker, Some(b'!' | b'?'))
             && super::blocks::admonitions::try_parse_admonition_open(line, &options.extensions)
                 .is_some()
-            || containers::footnote_marker(line, options).is_some()
+            || ((fresh || commonmark || options.flavor == Flavor::MultiMarkdown)
+                && containers::footnote_marker(line, options).is_some())
             || (fresh && containers::root_definition_term(lines, pos, options)))
             && plan_containers(
                 lines,

@@ -1,0 +1,10 @@
+[ Plain
+    [ Str "Text."
+    , SoftBreak
+    , Str "[^x]:"
+    , Space
+    , Str "note"
+    ]
+, RawBlock (Format "html") "</div>"
+, CodeBlock ( "" , [] , [] ) "code"
+]

@@ -7,7 +7,7 @@
 use super::FormatContext;
 use crate::config::Dialect;
 use crate::syntax::{
-    BlockQuote, CodeSpan, LinkDestUrl, ListItem, SyntaxKind, SyntaxNode, SyntaxToken,
+    BlockQuote, CodeBlock, CodeSpan, LinkDestUrl, ListItem, SyntaxKind, SyntaxNode, SyntaxToken,
     text_without_line_prefixes,
 };
 use rowan::NodeOrToken;
@@ -226,6 +226,17 @@ fn collect(
                     } else {
                         &source
                     };
+                    let marker = text.trim_matches([' ', '\t']);
+                    if config.dialect() == Dialect::Pandoc
+                        && token.kind() == SyntaxKind::TEXT
+                        && current.trim().is_empty()
+                        && is_bare_fence_before_indented_code(node, &token, marker)
+                    {
+                        // The emitted fence could close this literal opener.
+                        current.push_str(&text[..text.len() - text.trim_start().len()]);
+                        current.push_str(&"\\`".repeat(marker.len()));
+                        continue;
+                    }
                     if prefix == LinePrefix::Drop {
                         if current.is_empty()
                             && !lines.is_empty()
@@ -246,6 +257,23 @@ fn collect(
             },
         }
     }
+}
+
+fn is_bare_fence_before_indented_code(
+    node: &SyntaxNode,
+    token: &SyntaxToken,
+    marker: &str,
+) -> bool {
+    marker.starts_with("```")
+        && marker.bytes().all(|byte| byte == b'`')
+        && matches!(node.kind(), SyntaxKind::PARAGRAPH | SyntaxKind::PLAIN)
+        && token
+            .next_token()
+            .is_none_or(|next| next.kind() == SyntaxKind::NEWLINE)
+        && std::iter::successors(node.next_sibling(), SyntaxNode::next_sibling)
+            .find(|next| !matches!(next.kind(), SyntaxKind::BLANK_LINE | SyntaxKind::HTML_BLOCK))
+            .and_then(CodeBlock::cast)
+            .is_some_and(|code| code.opening_fence().is_none())
 }
 
 fn list_marker_escape_offset(token: &SyntaxToken, text: &str) -> Option<usize> {
