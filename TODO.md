@@ -610,6 +610,47 @@ for initial implementation.
 
 ## Formatter
 
+## Nightly parser and formatter audit
+
+The [December 8, 2026 audit
+results](https://github.com/jolars/panache/actions/runs/47979465329/artifacts/16132825132)
+contain the original inputs, profile configurations, and formatter pass dumps.
+The [audit issue](https://github.com/jolars/panache/issues/658) tracks the
+nightly workflow.
+
+### Pandoc multiline table preservation
+
+- [ ] Keep the headerless multiline table in `222338212ddb02ff3c07.md` intact
+  after formatting. The first pass rewrites its separator and rows, and the
+  second pass turns the table into headings and paragraphs. Affects 12
+  profiles, including `pandoc-default`.
+
+### Pandoc container parsing around HTML comments
+
+- [ ] Preserve the block comment after the bare list marker in
+  `bda029017a6a34753dfa.md`. The first pass leaves the comment inline on a
+  continuation line, and the second moves it onto the marker line, where it
+  parses as a block. Affects 18 profiles, including `pandoc-default`.
+- [ ] Recognize the definition list after an HTML comment in the block quote in
+  `433b9aabb8070be132eb.md`. The first pass adds explicit quote markers, and
+  the second recognizes and reindents the definition list. Affects three
+  profiles, including `pandoc-preserve`.
+
+### VitePress YAML-like blocks after definitions
+
+- [ ] Keep two-pass output stable when a YAML-like block follows a link
+  reference or footnote definition. In all three recurring inputs
+  (`1ce43888956c4048f073.md`, `9c27242b8ac08f4cda02.md`, and
+  `3c5e7e0bb0699f55de00.md`), the first pass inserts a blank line and the
+  second rewrites the block as a thematic break and a heading. Reproduce
+  together under `vitepress-default` and `vitepress-reflow`.
+
+### Rotating corpus triage
+
+- [ ] Review the 432 idempotency failures across 50 inputs from seed `20261208`.
+  Match them against the cases above and add focused reproducers for
+  distinct failures.
+
 ## Additional Markdown flavors
 
 ### mdsvex / Svelte-flavored Markdown
