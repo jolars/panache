@@ -645,9 +645,77 @@ nightly workflow.
 
 ### Rotating corpus triage
 
-- [ ] Review the 432 idempotency failures across 50 inputs from seed `20261208`.
-  Match them against the cases above and add focused reproducers for
-  distinct failures.
+The release build at `47aa8686` reproduced 430 of the original 432 input and
+profile pairs from seed `20261208`, across all 50 affected inputs.
+`6299540ed5a0cc309273.md` now passes under both VitePress profiles and still
+fails at a definition list boundary in Pandoc-based profiles. Use the audit
+inputs and profile configurations to reduce each group to focused regression
+fixtures. The counts below come from the changes between formatting passes.
+
+- [ ] **Spacing around format-ignore regions (131 pairs).** Keep blank lines
+  stable around `panache-ignore-format` markers, including when an indented
+  start marker becomes code or the end marker sits next to a heading,
+  reference definition, or fence. Inputs are `3c6b331c8efa1a2772cd.md`,
+  `3efe1df549fe93fc1432.md`, `4cd2e345f5afc6b20af1.md`,
+  `683417735eb59dacd512.md`, `6b9377e2cfef1d67b878.md`,
+  `8f8c4875094418c1a93f.md`, `bc91f11e1d377a37c19a.md`,
+  `d804ad75c5411a112aa6.md`, and `d8f27c1bb53a60fa897c.md`.
+- [ ] **Footnote continuations (87 pairs).** Keep the boundary of a footnote
+  stable when it meets a table, fenced code block, executable chunk, or div
+  marker. Reparse can pull a fence into the note, recognize a table there,
+  or fold a block marker into the note's prose. Inputs are
+  `0138ffe93e10e06436e7.md`, `0fc39fdadad31cdfecf3.md`,
+  `6ad5b441f2499eb89da2.md`, `6e9fa99ec64efd29349c.md`,
+  `8cf278e4f840717fc3eb.md`, `dbf06485808250ec9f8d.md`, and
+  `dc1d5c06c2d4c92906b8.md`.
+- [ ] **Definition list boundaries (43 pairs).** Keep headings, raw HTML, fenced
+  blocks, and list markers in the same relationship to the definition item
+  on both passes. Inputs are `6299540ed5a0cc309273.md`,
+  `67913dcff989890fde41.md`, `72008b9ee152bb1b586a.md`, and
+  `ef485ce4ae614a7d6788.md` under the two Hugo profiles.
+- [ ] **List item boundaries (39 pairs).** Preserve list tightness when a task
+  item contains code, and preserve block boundaries around tables, HTML, and
+  divs. One ordered item starts with a multiline table whose formatted
+  border reparses as a simple table and absorbs the following blocks. Inputs
+  are `52cba08870e0c737e5e9.md`, `719762b1c0b98bfb84d8.md`,
+  `719fcc4ff050122ac4cb.md`, `d956049f9d0df7ba793b.md`, and
+  `dfd00a6fb5ec21dd60ea.md`.
+- [ ] **Empty block quote lines (38 pairs).** Preserve the line break between
+  the two quote markers in `132c4cd8e9c98eaaefed.md`. The first pass joins
+  them on one line and the second adds a space after the inner marker.
+  Reproduces under every audit profile.
+- [ ] **Table caption attachment (32 pairs).** Keep standalone colon-prefixed
+  text from becoming a caption on reparse. In `ae5130defd17fa3c77e3.md` and
+  `b1937220381550d3cebd.md`, the second pass moves the newly attached
+  caption below the table.
+- [ ] **Code fence placement (26 pairs).** Preserve the boundaries of adjacent
+  code blocks when emitting fences, and keep fence indentation stable inside
+  lists and next to quotes. Cover tab-indented content and fence-like lines
+  that move into or out of a code block. Inputs are
+  `168b199eba6d45752ecc.md`, `235c0e13a8590bfdb850.md`,
+  `385415beedb8e09ab733.md`, `8e77ec1e60f255022c31.md`,
+  `d9fed1add4d1288546b5.md`, and `e4c5c71f67682914588e.md`.
+- [ ] **Fenced div openers formed during wrapping (14 pairs).** Keep a literal
+  `:::` from becoming an opener when wrapping joins it with the following
+  text or HTML comment. The second pass emits a closing fence in
+  `315d4ae54090c0361e54.md` and `5c9407a3d74e5e865c07.md`.
+- [ ] **MultiMarkdown title blocks formed during formatting (10 pairs).**
+  Preserve the opening block's meaning when formatting leaves a colon on its
+  first line. Escaped abbreviations, indented reference definitions, and
+  directives or chunks rendered as inline code can reparse as title metadata
+  and gain a blank line. Inputs are `23f8dfcb535e60cb6c3c.md`,
+  `454aa7f22dbf55a1cd03.md`, `6e6624beb51faf47aa05.md`,
+  `9417264d6ffaf86f8712.md`, and `d6a17f9c3e05e68c9e9f.md`.
+- [ ] **Block boundaries under semantic wrapping (10 pairs).** Preserve the role
+  of lines beginning with heading, list, or rule markers when wrapping
+  changes line breaks or indentation. CommonMark cases gain blank lines or
+  turn a dash run into a thematic break. Pandoc cases turn dashes into
+  Setext heading underlines. Inputs are `11c931db446281f0a513.md`,
+  `1796df230e6717f62353.md`, `1d23c6f5d18c1d480bd7.md`,
+  `5116ee7af2a96ee59a68.md`, `92cb8c74b30e078e5766.md`,
+  `a21c49161b0c31539229.md`, `b7811fd75181f007d9e1.md`,
+  `e9bf875654c6be6ba9c4.md`, `ef485ce4ae614a7d6788.md` under
+  `pandoc-semantic`, and `f65df4d0eba87e4c2b07.md`.
 
 ## Additional Markdown flavors
 
