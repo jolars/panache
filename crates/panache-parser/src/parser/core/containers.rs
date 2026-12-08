@@ -5621,8 +5621,9 @@ pub(super) fn plan<'a>(
             && (!commonmark || commonmark_list_indent(line, list_frame_start, list_columns) < 4)
             && try_parse_horizontal_rule(remaining).is_some()
             // Removing a reference definition can leave an underline as
-            // paragraph text. Other thematic breaks still interrupt it.
+            // paragraph text. VitePress consumes definitions as standalone blocks.
             && !(commonmark
+                && !vitepress_flavor
                 && matches!(planner.events.last(), Some(Event::Reference(..)))
                 && try_parse_setext_heading(&["text\n", remaining], 0).is_some())
         {

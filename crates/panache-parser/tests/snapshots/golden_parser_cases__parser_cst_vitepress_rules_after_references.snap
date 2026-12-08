@@ -1,0 +1,147 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..198
+  REFERENCE_DEFINITION@0..8
+    LINK@0..3
+      LINK_START@0..1
+        LINK_START@0..1 "["
+      LINK_TEXT@1..2
+        TEXT@1..2 "x"
+      TEXT@2..3 "]"
+    TEXT@3..4 ":"
+    WHITESPACE@4..5 " "
+    REFERENCE_URL@5..7
+      TEXT@5..7 "/a"
+    NEWLINE@7..8 "\n"
+  HORIZONTAL_RULE@8..12
+    HORIZONTAL_RULE@8..11 "---"
+    NEWLINE@11..12 "\n"
+  HEADING@12..26
+    HEADING_CONTENT@12..21
+      TEXT@12..21 "title: ok"
+    NEWLINE@21..22 "\n"
+    SETEXT_HEADING_UNDERLINE@22..25
+      SETEXT_HEADING_UNDERLINE@22..25 "---"
+    NEWLINE@25..26 "\n"
+  BLANK_LINE@26..27
+    BLANK_LINE@26..27 "\n"
+  REFERENCE_DEFINITION@27..41
+    LINK@27..34
+      LINK_START@27..28
+        LINK_START@27..28 "["
+      LINK_TEXT@28..33
+        TEXT@28..33 "^note"
+      TEXT@33..34 "]"
+    TEXT@34..35 ":"
+    WHITESPACE@35..36 " "
+    REFERENCE_URL@36..40
+      TEXT@36..40 "text"
+    NEWLINE@40..41 "\n"
+  HORIZONTAL_RULE@41..45
+    HORIZONTAL_RULE@41..44 "---"
+    NEWLINE@44..45 "\n"
+  HEADING@45..65
+    HEADING_CONTENT@45..60
+      TEXT@45..60 "title: footnote"
+    NEWLINE@60..61 "\n"
+    SETEXT_HEADING_UNDERLINE@61..64
+      SETEXT_HEADING_UNDERLINE@61..64 "---"
+    NEWLINE@64..65 "\n"
+  BLANK_LINE@65..66
+    BLANK_LINE@65..66 "\n"
+  LIST@66..104
+    LIST_ITEM@66..104
+      LIST_MARKER@66..67 "-"
+      WHITESPACE@67..68 " "
+      REFERENCE_DEFINITION@68..79
+        LINK@68..74
+          LINK_START@68..69
+            LINK_START@68..69 "["
+          LINK_TEXT@69..73
+            TEXT@69..73 "item"
+          TEXT@73..74 "]"
+        TEXT@74..75 ":"
+        WHITESPACE@75..76 " "
+        REFERENCE_URL@76..78
+          TEXT@76..78 "/a"
+        NEWLINE@78..79 "\n"
+      HORIZONTAL_RULE@79..85
+        HORIZONTAL_RULE@79..84 "  ---"
+        NEWLINE@84..85 "\n"
+      HEADING@85..104
+        LINE_PREFIX@85..87 "  "
+        HEADING_CONTENT@87..97
+          TEXT@87..97 "List title"
+        NEWLINE@97..98 "\n"
+        WHITESPACE@98..100 "  "
+        SETEXT_HEADING_UNDERLINE@100..103
+          SETEXT_HEADING_UNDERLINE@100..103 "---"
+        NEWLINE@103..104 "\n"
+  BLANK_LINE@104..105
+    BLANK_LINE@104..105 "\n"
+  BLOCK_QUOTE@105..145
+    BLOCK_QUOTE_MARKER@105..106 ">"
+    WHITESPACE@106..107 " "
+    REFERENCE_DEFINITION@107..119
+      LINK@107..114
+        LINK_START@107..108
+          LINK_START@107..108 "["
+        LINK_TEXT@108..113
+          TEXT@108..113 "quote"
+        TEXT@113..114 "]"
+      TEXT@114..115 ":"
+      WHITESPACE@115..116 " "
+      REFERENCE_URL@116..118
+        TEXT@116..118 "/a"
+      NEWLINE@118..119 "\n"
+    BLOCK_QUOTE_MARKER@119..120 ">"
+    WHITESPACE@120..121 " "
+    HORIZONTAL_RULE@121..125
+      HORIZONTAL_RULE@121..124 "---"
+      NEWLINE@124..125 "\n"
+    BLOCK_QUOTE_MARKER@125..126 ">"
+    WHITESPACE@126..127 " "
+    HEADING@127..145
+      HEADING_CONTENT@127..138
+        TEXT@127..138 "Quote title"
+      NEWLINE@138..139 "\n"
+      LINE_PREFIX@139..140 ">"
+      LINE_PREFIX@140..141 " "
+      SETEXT_HEADING_UNDERLINE@141..144
+        SETEXT_HEADING_UNDERLINE@141..144 "---"
+      NEWLINE@144..145 "\n"
+  BLANK_LINE@145..146
+    BLANK_LINE@145..146 "\n"
+  VITEPRESS_CONTAINER@146..198
+    VITEPRESS_CONTAINER_OPEN@146..154
+      VITEPRESS_CONTAINER_FENCE@146..149 ":::"
+      WHITESPACE@149..150 " "
+      VITEPRESS_CONTAINER_TYPE@150..153 "tip"
+      NEWLINE@153..154 "\n"
+    REFERENCE_DEFINITION@154..170
+      LINK@154..165
+        LINK_START@154..155
+          LINK_START@154..155 "["
+        LINK_TEXT@155..164
+          TEXT@155..164 "container"
+        TEXT@164..165 "]"
+      TEXT@165..166 ":"
+      WHITESPACE@166..167 " "
+      REFERENCE_URL@167..169
+        TEXT@167..169 "/a"
+      NEWLINE@169..170 "\n"
+    HORIZONTAL_RULE@170..174
+      HORIZONTAL_RULE@170..173 "---"
+      NEWLINE@173..174 "\n"
+    HEADING@174..194
+      HEADING_CONTENT@174..189
+        TEXT@174..189 "Container title"
+      NEWLINE@189..190 "\n"
+      SETEXT_HEADING_UNDERLINE@190..193
+        SETEXT_HEADING_UNDERLINE@190..193 "---"
+      NEWLINE@193..194 "\n"
+    VITEPRESS_CONTAINER_CLOSE@194..198
+      VITEPRESS_CONTAINER_FENCE@194..197 ":::"
+      NEWLINE@197..198 "\n"

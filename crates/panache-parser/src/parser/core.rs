@@ -821,7 +821,10 @@ fn plan<'a>(
             && matches!(marker, Some(b'*' | b'-' | b'_'))
             && (commonmark || fresh)
             && try_parse_horizontal_rule(line).is_some()
-            && !(after_reference && try_parse_setext_heading(&["text\n", line], 0).is_some())
+            // VitePress consumes reference definitions as standalone blocks.
+            && !(options.flavor != Flavor::VitePress
+                && after_reference
+                && try_parse_setext_heading(&["text\n", line], 0).is_some())
         {
             if !commonmark && root_setext_heading(lines, pos) {
                 blocks.push(Block::Setext(pos..pos + 1, pos + 1));

@@ -634,6 +634,7 @@ golden_test_cases!(
     vitepress_alternating_unclosed_fence,
     vitepress_container_regressions,
     vitepress_heading_regressions,
+    vitepress_rules_after_references,
     vitepress_snippets,
     vitepress_toc,
     vitepress_container_body_safety,

@@ -1510,6 +1510,7 @@ golden_test_cases!(
     vitepress_quoted_fences,
     vitepress_container_regressions,
     vitepress_heading_regressions,
+    vitepress_rules_after_references,
     vitepress_snippets,
     vitepress_toc,
     myst_directive_basic,

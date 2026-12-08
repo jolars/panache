@@ -636,7 +636,7 @@ nightly workflow.
 
 ### VitePress YAML-like blocks after definitions
 
-- [ ] Keep two-pass output stable when a YAML-like block follows a link
+- [x] Keep two-pass output stable when a YAML-like block follows a link
   reference or footnote definition. In all three recurring inputs
   (`1ce43888956c4048f073.md`, `9c27242b8ac08f4cda02.md`, and
   `3c5e7e0bb0699f55de00.md`), the first pass inserts a blank line and the
