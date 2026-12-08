@@ -256,7 +256,7 @@
       "minimatch": "^11.0.9"
     },
     "vscode-languageclient": {
-      "minimatch": "^6.2.3"
+      "minimatch": "^11.0.0"
     }
   }
 }
