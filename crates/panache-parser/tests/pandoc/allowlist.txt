@@ -968,3 +968,6 @@
 
 # A comment can start the body after a bare list marker.
 620
+
+# A quoted definition list can start on lazy lines after an HTML block.
+621

@@ -925,6 +925,7 @@ golden_test_cases!(
     html_block_open_trailing,
     html_block_blockquote_open_trailing,
     html_block_comment_after_bare_item,
+    html_block_comment_before_lazy_quoted_definition,
     html_block_comment_before_multiline_blocks,
     html_block_comment_before_fenced_code,
     html_block_before_sibling_fenced_div,

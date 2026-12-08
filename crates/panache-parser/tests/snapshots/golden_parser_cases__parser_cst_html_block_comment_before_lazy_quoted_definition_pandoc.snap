@@ -1,0 +1,24 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..37
+  BLOCK_QUOTE@0..37
+    BLOCK_QUOTE_MARKER@0..1 ">"
+    BLANK_LINE@1..2
+      BLANK_LINE@1..2 "\n"
+    HTML_BLOCK_RAW@2..19
+      HTML_BLOCK_TAG@2..19
+        TEXT@2..18 "<!-- comment -->"
+        NEWLINE@18..19 "\n"
+    DEFINITION_LIST@19..37
+      DEFINITION_ITEM@19..37
+        TERM@19..24
+          TEXT@19..23 "term"
+          NEWLINE@23..24 "\n"
+        DEFINITION@24..37
+          DEFINITION_MARKER@24..25 ":"
+          WHITESPACE@25..26 " "
+          PLAIN@26..37
+            TEXT@26..36 "definition"
+            NEWLINE@36..37 "\n"

@@ -1,0 +1,6 @@
+[ BlockQuote
+    [ RawBlock (Format "html") "<!-- comment -->"
+    , DefinitionList
+        [ ( [ Str "term" ] , [ [ Plain [ Str "definition" ] ] ] ) ]
+    ]
+]

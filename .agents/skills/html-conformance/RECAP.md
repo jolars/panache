@@ -249,6 +249,9 @@
 - **Comments after a bare Pandoc list marker** can start the item body at its
   stripped content column. Use the existing list-item body preparation and
   emit the opener's continuation indent outside the raw HTML node.
+- **Unmarked definition terms after quoted HTML** need block dispatch before
+  the planner buffers lazy prose. Reuse definition-list lookahead and require
+  a marked definition line when the quote is inside a list item.
 - **`SoftbreakFusion` enum** (`ToDocEnd`/`ToFencedDivClose`/
   `ToBlockquoteEnd`/`None`) bounds comment/PI trailing fusion
   (`<!-- hi --> t\nmore` → one `Para`): reparse `trailing +

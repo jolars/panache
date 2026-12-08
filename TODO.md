@@ -629,7 +629,7 @@ nightly workflow.
 - [x] Preserve the block comment after the bare list marker in
   `bda029017a6a34753dfa.md`. Recognize the comment as the first block in the
   item before formatting moves it onto the marker line.
-- [ ] Recognize the definition list after an HTML comment in the block quote in
+- [x] Recognize the definition list after an HTML comment in the block quote in
   `433b9aabb8070be132eb.md`. The first pass adds explicit quote markers, and
   the second recognizes and reindents the definition list. Affects three
   profiles, including `pandoc-preserve`.

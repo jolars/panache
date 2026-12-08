@@ -2434,6 +2434,21 @@ pub(super) fn plan<'a>(
                     (marker(tail, options).is_some() && try_parse_horizontal_rule(tail).is_none())
                         || (options.extensions.line_blocks
                             && try_parse_line_block_start(tail).is_some())
+                        || (after_html
+                            && planner.paragraph.is_empty()
+                            && definition_term(lines, pos, &planner.frames, options).is_some_and(
+                                |blanks| {
+                                    // Inside a list item, the marker needs its quote prefix.
+                                    !planner.frames[..matched]
+                                        .iter()
+                                        .any(|frame| matches!(frame, Frame::Item { .. }))
+                                        || ContainerPrefix::strip_required_ops(
+                                            lines[pos + 1 + blanks],
+                                            &container_ops(&planner.frames),
+                                        )
+                                        .is_some()
+                                },
+                            ))
                         || (after_quote_table && try_parse_atx_heading(tail).is_some())
                         || (after_quote_div && is_quote_prose(tail, options, false))
                 };
