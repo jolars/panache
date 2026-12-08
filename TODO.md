@@ -677,12 +677,12 @@ fixtures. The counts below come from the changes between formatting passes.
   `ef485ce4ae614a7d6788.md` under the two Hugo profiles. Keep outdented
   siblings outside the definition and preserve indentation of raw HTML
   inside it.
-- [ ] **List item boundaries (23 pairs).** Preserve list tightness when a task
-  item contains code, and preserve block boundaries around tables, HTML, and
-  divs. One ordered item starts with a multiline table whose formatted
-  border reparses as a simple table and absorbs the following blocks. Inputs
-  are `52cba08870e0c737e5e9.md`, `719762b1c0b98bfb84d8.md`,
-  `719fcc4ff050122ac4cb.md`, and `dfd00a6fb5ec21dd60ea.md`.
+- [x] **List item boundaries (23 pairs).** Preserve list tightness when a task
+  item contains multiline inline code, and preserve block boundaries around
+  tables, HTML, and divs. A bare ordered marker can serve as the header of a
+  simple table. Inputs are `52cba08870e0c737e5e9.md`,
+  `719762b1c0b98bfb84d8.md`, `719fcc4ff050122ac4cb.md`, and
+  `dfd00a6fb5ec21dd60ea.md`.
 - [ ] **Empty block quote lines (38 pairs).** Preserve the line break between
   the two quote markers in `132c4cd8e9c98eaaefed.md`. The first pass joins
   them on one line and the second adds a space after the inner marker.
@@ -691,12 +691,11 @@ fixtures. The counts below come from the changes between formatting passes.
   text from becoming a caption on reparse. In `ae5130defd17fa3c77e3.md` and
   `b1937220381550d3cebd.md`, the second pass moves the newly attached
   caption below the table.
-- [ ] **Code fence placement (26 pairs).** Preserve the boundaries of adjacent
+- [ ] **Code fence placement (22 pairs).** Preserve the boundaries of adjacent
   code blocks when emitting fences, and keep fence indentation stable inside
   lists and next to quotes. Cover tab-indented content and fence-like lines
   that move into or out of a code block. Inputs are
   `168b199eba6d45752ecc.md`, `235c0e13a8590bfdb850.md`,
-  `385415beedb8e09ab733.md`, `8e77ec1e60f255022c31.md`,
   `d9fed1add4d1288546b5.md`, and `e4c5c71f67682914588e.md`.
 - [ ] **Fenced div openers formed during wrapping (14 pairs).** Keep a literal
   `:::` from becoming an opener when wrapping joins it with the following

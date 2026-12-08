@@ -983,3 +983,12 @@
 
 # An outdented fence ends the initial definition run.
 625
+
+# A bare ordered marker can be a simple table header.
+626
+
+# An indented pipe table header can have outdented rows inside a list item.
+627
+
+# A fenced div can follow HTML at the content column of a bare list item.
+628

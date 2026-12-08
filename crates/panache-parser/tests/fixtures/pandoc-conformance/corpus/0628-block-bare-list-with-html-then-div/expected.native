@@ -1,0 +1,9 @@
+[ OrderedList
+    ( 1 , Decimal , Period )
+    [ [ RawBlock (Format "html") "<details>"
+      , Plain [ Str "text" ]
+      , RawBlock (Format "html") "</details>"
+      , Div ( "" , [ "note" ] , [] ) [ Para [ Str "text" ] ]
+      ]
+    ]
+]

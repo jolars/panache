@@ -19,13 +19,11 @@
 {"input": "   ```\n```\n:::\n1.\n    ```text\n> abc\n```\n ```text\n> abc\n```\n", "configurations": ["pandoc-sentence"]}
 {"input": "   ```{note}\r\n:class: special\r\ntext\r\n```\r\n\r\n\r\n(a) item\r\n(b) child\n", "configurations": ["multimarkdown-default", "multimarkdown-reflow"]}
 {"input": "  + item\n\n   [x]: /a\n\n------- -----\nA       B\n------- -----\na       b\n------- -----\n", "configurations": ["multimarkdown-default", "multimarkdown-reflow", "pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
-{"input": "  - [ ] foo\n- [x] bar\n>\n>\n```\n```\na. item\n    | A | B |\n| :-- | --: |\n| a | b |\n    ```{r my_chunk, echo=FALSE}\n1 + 2\n```\n", "configurations": ["quarto-preserve"]}
 {"input": "  5. item\n   {{< meta title >}}\n\\begin{equation}\na=b\n\\end{equation}\n<div class=\"note\">\ntext\n</div>\n```{r my_chunk, echo=FALSE}\n1 + 2\n```\n  \"a\"... -- b --- and x.\n(a) item\n(b) child\n", "configurations": ["hugo-default", "hugo-reflow"]}
 {"input": "  <!-- comment -->\nterm\n: definition\n [^x]: note\n\n    another\n\n    \\begin{equation}\na=b\n\\end{equation}\n", "configurations": ["multimarkdown-default", "multimarkdown-reflow", "pandoc-default", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": "  | hi\r\n|    bye\r\n\r\n99. item\r\n100. child\r\nSome  *bold* with  `c` and $a+b$ and trailing spaces  \r\n   ::: {.note}\r\ntext\r\n:::\r\n\"a\"... -- b --- and x.\n", "configurations": ["multimarkdown-reflow"]}
 {"input": " ## Heading\r\n(a) item\r\n(b) child\r\n    *\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
 {"input": " (a) item\n(b) child\n</div>\n---\n::: {.note}\ntext\n:::\n| hi\n|    bye\n  ------- -----\nA       B\n------- -----\na       b\n------- -----\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
-{"input": " -\nA | B\n--|--\nc | d\n<div class=\"note\">\ntext\n</div>\n+ item\n   ```text\n\tline\n ```\n  ---\n{{< meta title >}}\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": " :::\n99. item\n100. child\n(@x) item\n*[xx]: a term\n ```text\nline\n```\n", "configurations": ["pandoc-sentence"]}
 {"input": " ::: {.note}\ntext\n:::\n| A | B |\n| :-- | --: |\n| a | b |\n    - [ ] foo\n- [x] bar\n", "configurations": ["commonmark-semantic"]}
 {"input": " term\n: definition\n------- -----\nA       B\n------- -----\na       b\n------- -----\n  <div class=\"note\">\ntext\n</div>\n\\begin{equation}\na=b\n\\end{equation}\n", "configurations": ["multimarkdown-default", "multimarkdown-reflow", "pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
@@ -47,8 +45,6 @@
 {"input": "- Head\n\t----\nlast\n", "configurations": ["pandoc-semantic"]}
 {"input": "- Head\n    ----\n\nlast\n", "configurations": ["pandoc-semantic"]}
 {"input": "- Head\n    ----\nlast\n", "configurations": ["pandoc-semantic"]}
-{"input": "- [ ] foo\n- [x] bar\n\n  A | B\n--|--\nc | d\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
-{"input": "- [ ] foo\r\n- [x] bar\r\n    ``` {.text #a .tag k=\"v\"}\r\nabc\r\n```\r\nterm\r\n: definition\r\n>\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "- [ ] foo\r\n- [x] bar\r\nterm\r\n: definition\r\n ---\r\niii. item\r\n::: {.note}\r\n    alpha text\r\n    ------- -----\r\nA       B\r\n------- -----\r\na       b\r\n------- -----\n", "configurations": ["commonmark-semantic"]}
 {"input": "- \\begin{equation}\n\ta=b\n\t\\end{equation}\n\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "- \\begin{equation}\n\ta=b\n\t\\end{equation}\nlast\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
@@ -72,7 +68,6 @@
 {"input": "---\nfoo:\n- |4+\n      ---\n      xyz\n- baz\n---\n\nBody\n", "configurations": ["commonmark-semantic"]}
 {"input": "---\nfoo:\n- |4+\n      a: b\n      # c\n- baz\n---\n\nBody\n", "configurations": ["commonmark-preserve", "commonmark-semantic"]}
 {"input": "---\ntitle: ok\n---\n<!--\ncomment\n-->\n  * item\n</div>\n>\n>\n $$\na + b=c + d\n$$\nalpha text. The next sentence starts here.\n", "configurations": ["pandoc-default", "pandoc-math", "pandoc-mathpreserve", "pandoc-preserve", "pandoc-reflow", "pandoc-semantic", "pandoc-sentence", "pandoc-smart", "pandoc-wide", "quarto-default", "quarto-math", "quarto-preserve", "quarto-reflow", "quarto-smart", "rmarkdown-default", "rmarkdown-reflow"]}
-{"input": "1.\n\n  A | B\n--|--\nc | d\n\n(@x) item\n\n* item\n\n[one] [x] [^x]\n\n- item\n- child\n", "configurations": ["pandoc-preserve", "quarto-preserve"]}
 {"input": "10. ------- -----\n  A       B\n  ------- -----\n  a       b\n  ------- -----\n\nlast\n", "configurations": ["pandoc-preserve", "pandoc-semantic", "quarto-preserve"]}
 {"input": "10. ------- -----\n  A       B\n  ------- -----\n  a       b\n  ------- -----\nlast\n", "configurations": ["pandoc-preserve", "pandoc-semantic", "quarto-preserve"]}
 {"input": "10. ------- -----\nA       B\n------- -----\na       b\n------- -----\n\nlast\n", "configurations": ["pandoc-preserve", "pandoc-semantic", "quarto-preserve"]}

@@ -406,8 +406,15 @@ fn plan<'a>(
                 && (!options.extensions.raw_html
                     || marker != Some(b'<')
                     || try_parse_html_block_start(line, commonmark).is_none())
+                // Pandoc can use a bare ordered marker as a table header.
                 && (indent >= 4
-                    || try_parse_list_marker(line, options, OpenListHint::None).is_none())
+                    || try_parse_list_marker(line, options, OpenListHint::None).is_none_or(
+                        |list| {
+                            !commonmark
+                                && matches!(list.marker, ListMarker::Ordered(_))
+                                && is_blank_line(&content[list.marker_len..])
+                        },
+                    ))
         };
 
         let jupyter_continuation = if matches!(math.display, Some(OpenDisplayMath::Jupyter))

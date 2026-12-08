@@ -1823,6 +1823,10 @@ impl Formatter {
                 SyntaxKind::HTML_BLOCK | SyntaxKind::HTML_BLOCK_RAW | SyntaxKind::HTML_BLOCK_DIV
             )
         });
+        let bare_html_content_indent = (bare_html_marker
+            && self.config.dialect() == panache_parser::Dialect::Pandoc
+            && !self.config.parser_extensions.four_space_rule)
+            .then(|| hanging - list_indent.spaces_after);
         if bare_html_marker {
             self.output
                 .push_str(&" ".repeat(total_indent + list_indent.marker_padding));
@@ -1884,6 +1888,11 @@ impl Formatter {
                 SyntaxKind::CODE_BLOCK => {
                     let content_indent = list_indent.hanging_indent(total_indent);
                     self.format_indented_code_block(&child, content_indent);
+                }
+                SyntaxKind::FENCED_DIV => {
+                    // This div needs to start at the item's actual content
+                    // column, which has no padding after a bare marker.
+                    self.format_node_sync(&child, bare_html_content_indent.unwrap_or(hanging));
                 }
                 SyntaxKind::BLOCK_QUOTE => {
                     let follows_primary_content = child
@@ -2055,16 +2064,15 @@ impl Formatter {
                     } else {
                         // A bare marker has no padding on its own line.
                         // Reindent the HTML relative to that actual column.
-                        let content_indent = if bare_html_marker
+                        let content_indent = if let Some(content_indent) = bare_html_content_indent
+                        {
+                            content_indent
+                        } else if bare_html_marker
                             && self.config.dialect() == panache_parser::Dialect::Pandoc
                         {
-                            if self.config.parser_extensions.four_space_rule {
-                                // The reader already used its fixed indent for
-                                // this bare marker, so keep the source spacing.
-                                self.html_content_offset(&child)
-                            } else {
-                                hanging - list_indent.spaces_after
-                            }
+                            // The reader already used its fixed indent for
+                            // this bare marker, so keep the source spacing.
+                            self.html_content_offset(&child)
                         } else {
                             hanging
                         };

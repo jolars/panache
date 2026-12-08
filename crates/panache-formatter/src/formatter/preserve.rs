@@ -221,6 +221,9 @@ fn collect(
                     let mut text = if prefix == LinePrefix::Drop
                         && current.is_empty()
                         && matches!(token.kind(), SyntaxKind::TEXT | SyntaxKind::WHITESPACE)
+                        && !(config.dialect() == Dialect::Pandoc
+                            && !lines.is_empty()
+                            && retains_inline_fence_padding(&token))
                     {
                         source.trim_start()
                     } else {
@@ -257,6 +260,22 @@ fn collect(
             },
         }
     }
+}
+
+fn retains_inline_fence_padding(token: &SyntaxToken) -> bool {
+    // At the content margin, a multiline backtick span can open a block.
+    token
+        .text()
+        .bytes()
+        .all(|byte| matches!(byte, b' ' | b'\t'))
+        && token
+            .next_sibling_or_token()
+            .and_then(NodeOrToken::into_node)
+            .and_then(CodeSpan::cast)
+            .is_some_and(|span| {
+                span.marker().is_some_and(|marker| marker.len() >= 3)
+                    && span.content().contains('\n')
+            })
 }
 
 fn is_bare_fence_before_indented_code(

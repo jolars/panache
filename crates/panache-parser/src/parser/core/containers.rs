@@ -2665,6 +2665,12 @@ pub(super) fn plan<'a>(
                             && try_parse_line_block_start(remaining).is_some()))
                 || ((continues_after_html || continues_after_special_block)
                     && try_parse_atx_heading(remaining).is_some())
+                || (continues_after_html
+                    && matches!(planner.frames[matched..], [Frame::Item { .. }])
+                    && planner.paragraph.is_empty()
+                    && options.extensions.fenced_divs
+                    && remaining.starts_with(':')
+                    && try_parse_div_fence_open(remaining).is_some())
                 || (continues_after_special_block
                     && (try_parse_horizontal_rule(remaining).is_some()
                         || only_unmatched_quotes && marker(remaining, options).is_some()
@@ -4560,9 +4566,16 @@ pub(super) fn plan<'a>(
             let dispatch = prefix.strip_dispatch_line(line);
             let in_list = ops.iter().any(|op| matches!(op, StripOp::ListAdvance(_)));
             let in_quote = ops.contains(&StripOp::BlockQuoteMarker);
+            // A marked header after a blank opens a continuation that can
+            // collect subsequent rows without the item's indentation.
             let lazy_list_rows = in_list
                 && !in_quote
-                && (opened_item || bare_item_block || planner.div_source() != DivSource::Ordinary);
+                && (opened_item
+                    || bare_item_block
+                    || planner.div_source() != DivSource::Ordinary
+                    || (pos > 0
+                        && is_blank_line(lines[pos - 1])
+                        && prefix.resolve(line).reaches_frame()));
             let lazy_quoted_pipe_row = |raw: &str| {
                 if !in_list || !in_quote {
                     return false;
