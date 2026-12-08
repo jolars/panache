@@ -18,22 +18,15 @@
     "npm/panache-cli/package.json",
     "workers/package.json"
   ],
-  "platformAutomerge": false,
+  "platformAutomerge": true,
   "automergeType": "pr",
   "automergeStrategy": "squash",
-  "rebaseWhen": "automerging",
-  "prConcurrentLimit": 3,
+  "rebaseWhen": "conflicted",
   "semanticCommits": "enabled",
-  "semanticCommitType": "chore",
   "vulnerabilityAlerts": {
-    "enabled": false
+    "enabled": true
   },
   "packageRules": [
-    {
-      "matchManagers": [
-        "github-actions"
-      ],
-    },
     {
       "matchManagers": [
         "github-actions"
