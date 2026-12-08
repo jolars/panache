@@ -3955,10 +3955,12 @@ pub(super) fn plan<'a>(
                 .iter()
                 .filter(|op| matches!(op, StripOp::BlockQuoteMarker))
                 .count();
+            let bare_item_comment = bare_item_block && html_content.starts_with("<!--");
             let after_blank = planner.paragraph.is_empty()
                 && (!owns_body_frame(&planner.frames)
                     || opened_item
                     || opened_body
+                    || bare_item_comment
                     || matches!(planner.events.last(), Some(Event::PandocHtml(_)))
                     || (matches!(planner.frames.last(), Some(Frame::Footnote))
                         && (after_pandoc_heading
@@ -4012,7 +4014,9 @@ pub(super) fn plan<'a>(
                     pos += 1;
                     continue;
                 }
+                // The continuation's indent belongs to the item, outside the comment.
                 let owns_indent = !lazy_html_opener
+                    && !bare_item_comment
                     && matches!(
                         ops.last(),
                         Some(StripOp::ListAdvance(_) | StripOp::ContentIndent(_))
@@ -4022,7 +4026,7 @@ pub(super) fn plan<'a>(
                 } else {
                     ""
                 };
-                let mode = if opened_item && owns_indent {
+                let mode = if (opened_item && owns_indent) || bare_item_comment {
                     Some(html::BodyHtml::ListItem)
                 } else if note_opener {
                     Some(html::BodyHtml::FootnoteStart)
@@ -4736,7 +4740,24 @@ pub(super) fn plan<'a>(
                                     && definition_term(lines, pos + 1, &planner.frames, options)
                                         .is_some())))
                 });
-                if reference_after_marker || starts_block {
+                // A closed comment can lead the item at its stripped content column.
+                let comment_after_marker = !commonmark
+                    && options.extensions.raw_html
+                    && continuation.is_some_and(|tail| {
+                        if !tail.starts_with("<!--") {
+                            return false;
+                        }
+                        if tail.contains("-->") {
+                            return true;
+                        }
+                        let mut prefix =
+                            block_prefix(&ops, &planner.frames, false, outer_div_indent, options);
+                        prefix.lazy_blockquote_gobble = true;
+                        html_closers
+                            .find(&StrippedLines::new(lines, pos + 1, &prefix), "-->")
+                            .is_some()
+                    });
+                if reference_after_marker || starts_block || comment_after_marker {
                     planner.structural_prefixes(prefixes);
                     planner.events.push(Event::Newline(remaining));
                     after_bare_item_marker = true;

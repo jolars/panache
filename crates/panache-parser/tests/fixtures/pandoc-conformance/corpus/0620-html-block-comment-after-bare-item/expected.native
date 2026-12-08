@@ -1,0 +1,6 @@
+[ BulletList
+    [ [ RawBlock (Format "html") "<!--\ncomment\n-->"
+      , Plain [ Str "x" ]
+      ]
+    ]
+]

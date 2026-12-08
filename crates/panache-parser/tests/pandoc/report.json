@@ -3,7 +3,7 @@
   "failing": 6,
   "pandoc_version": "3.12",
   "pass_pct": 99.0,
-  "passing": 613,
+  "passing": 614,
   "passing_ids": [
     1,
     2,
@@ -617,7 +617,8 @@
     616,
     617,
     618,
-    619
+    619,
+    620
   ],
   "sections": [
     {
@@ -638,7 +639,7 @@
     {
       "fail": 6,
       "name": "html",
-      "pass": 357
+      "pass": 358
     },
     {
       "fail": 0,
@@ -661,5 +662,5 @@
       "pass": 1
     }
   ],
-  "total_cases": 619
+  "total_cases": 620
 }

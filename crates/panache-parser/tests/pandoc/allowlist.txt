@@ -965,3 +965,6 @@
 
 # A native div can be followed by indented code without a blank line.
 619
+
+# A comment can start the body after a bare list marker.
+620

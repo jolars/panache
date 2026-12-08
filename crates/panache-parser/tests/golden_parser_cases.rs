@@ -1101,6 +1101,8 @@ golden_test_cases!(
     html_block_article_leading_indent_pandoc,
     html_block_commonmark_type6_type7_commonmark,
     html_block_commonmark_type6_type7_pandoc,
+    html_block_comment_after_bare_item_commonmark,
+    html_block_comment_after_bare_item_pandoc,
     html_block_comment_before_multiline_blocks,
     html_block_comment_before_unfinished_quote_fence,
     html_block_comment_before_fenced_code,

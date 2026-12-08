@@ -626,10 +626,9 @@ nightly workflow.
 
 ### Pandoc container parsing around HTML comments
 
-- [ ] Preserve the block comment after the bare list marker in
-  `bda029017a6a34753dfa.md`. The first pass leaves the comment inline on a
-  continuation line, and the second moves it onto the marker line, where it
-  parses as a block. Affects 18 profiles, including `pandoc-default`.
+- [x] Preserve the block comment after the bare list marker in
+  `bda029017a6a34753dfa.md`. Recognize the comment as the first block in the
+  item before formatting moves it onto the marker line.
 - [ ] Recognize the definition list after an HTML comment in the block quote in
   `433b9aabb8070be132eb.md`. The first pass adds explicit quote markers, and
   the second recognizes and reindents the definition list. Affects three

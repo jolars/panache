@@ -246,6 +246,9 @@
   `try_fuse_definition_comment_trailing` (stop at list-item start — lists
   interrupt in a def body but not top-level where the reparse runs; do
   NOT reuse `SoftbreakFusion`, its strip collapses blanks).
+- **Comments after a bare Pandoc list marker** can start the item body at its
+  stripped content column. Use the existing list-item body preparation and
+  emit the opener's continuation indent outside the raw HTML node.
 - **`SoftbreakFusion` enum** (`ToDocEnd`/`ToFencedDivClose`/
   `ToBlockquoteEnd`/`None`) bounds comment/PI trailing fusion
   (`<!-- hi --> t\nmore` → one `Para`): reparse `trailing +
