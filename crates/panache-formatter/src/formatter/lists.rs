@@ -69,13 +69,26 @@ impl Formatter {
         }
     }
 
-    fn continues_tight_definition(&self, fence: &SyntaxNode) -> bool {
+    fn continues_tight_definition(&self, block: &SyntaxNode) -> bool {
+        if self.has_prefixed_definition_html(block)
+            || (self.config.flavor == Flavor::Hugo
+                && block.kind() == SyntaxKind::HTML_BLOCK
+                && block
+                    .children()
+                    .any(|part| part.kind() == SyntaxKind::HTML_BLOCK_CONTENT))
+        {
+            return block
+                .siblings(rowan::Direction::Prev)
+                .skip(1)
+                .find(|previous| previous.kind() != SyntaxKind::BLANK_LINE)
+                .is_some_and(|previous| previous.kind() == SyntaxKind::PLAIN);
+        }
         self.config.dialect() == panache_parser::Dialect::Pandoc
-            && fence.kind() == SyntaxKind::CODE_BLOCK
-            && fence
+            && block.kind() == SyntaxKind::CODE_BLOCK
+            && block
                 .prev_sibling()
                 .is_some_and(|block| block.kind() == SyntaxKind::PLAIN)
-            && fence
+            && block
                 .children()
                 .any(|child| child.kind() == SyntaxKind::CODE_FENCE_OPEN)
     }
@@ -270,6 +283,11 @@ impl Formatter {
                 NodeOrToken::Token(tok) if tok.kind() == SyntaxKind::DEFINITION_MARKER => {}
                 NodeOrToken::Token(tok) if tok.kind() == SyntaxKind::WHITESPACE => {}
                 NodeOrToken::Node(n) => match n.kind() {
+                    SyntaxKind::HTML_BLOCK_RAW if self.has_prefixed_definition_html(n) => {
+                        // The emitter drops these prefixes before applying
+                        // the formatted definition's content column.
+                        self.format_html_block_reindented(n, Some((0, def_indent)));
+                    }
                     SyntaxKind::HTML_BLOCK_RAW
                         if plain_after_comments.as_ref().is_some_and(|plain| {
                             n.text_range().start() < plain.text_range().start()
@@ -444,6 +462,14 @@ impl Formatter {
         if let Some(saved) = saved_wrap {
             self.config.wrap = saved;
         }
+    }
+
+    fn has_prefixed_definition_html(&self, node: &SyntaxNode) -> bool {
+        self.config.dialect() == panache_parser::Dialect::Pandoc
+            && node.kind() == SyntaxKind::HTML_BLOCK_RAW
+            && node
+                .first_token()
+                .is_some_and(|token| token.kind() == SyntaxKind::LINE_PREFIX)
     }
 }
 

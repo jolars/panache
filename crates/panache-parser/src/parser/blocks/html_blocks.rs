@@ -2300,6 +2300,11 @@ pub(crate) fn prepare_commonmark_html_block<'a>(
     let mut markers = Vec::new();
     let mut end_pos = start_pos + 1;
     let mut close_start = None;
+    let indented_container = prefix.list_content_col() > 0
+        || prefix
+            .ops()
+            .iter()
+            .any(|op| matches!(op, super::container_prefix::StripOp::ContentIndent(_)));
     if !is_closing_marker(first, block_type) {
         while let Some(&line) = lines.get(end_pos) {
             let Some(content) = prefix.strip_through_last_quote(line) else {
@@ -2311,7 +2316,7 @@ pub(crate) fn prepare_commonmark_html_block<'a>(
                 break;
             }
             // Raw HTML accepts no lazy continuation outside its container.
-            if (prefix.list_content_col() > 0
+            if (indented_container
                 && !content.trim().is_empty()
                 && !prefix.resolve(line).reaches_frame())
                 || (ends_at_blank_line(block_type) && content.trim().is_empty())

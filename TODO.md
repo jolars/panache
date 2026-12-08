@@ -670,11 +670,13 @@ fixtures. The counts below come from the changes between formatting passes.
   `8cf278e4f840717fc3eb.md`, `dbf06485808250ec9f8d.md`, and
   `dc1d5c06c2d4c92906b8.md`. Keep lazy fences and tables inside the note and
   check literal div markers at the note's content column.
-- [ ] **Definition list boundaries (43 pairs).** Keep headings, raw HTML, fenced
+- [x] **Definition list boundaries (43 pairs).** Keep headings, raw HTML, fenced
   blocks, and list markers in the same relationship to the definition item
   on both passes. Inputs are `6299540ed5a0cc309273.md`,
   `67913dcff989890fde41.md`, `72008b9ee152bb1b586a.md`, and
-  `ef485ce4ae614a7d6788.md` under the two Hugo profiles.
+  `ef485ce4ae614a7d6788.md` under the two Hugo profiles. Keep outdented
+  siblings outside the definition and preserve indentation of raw HTML
+  inside it.
 - [ ] **List item boundaries (23 pairs).** Preserve list tightness when a task
   item contains code, and preserve block boundaries around tables, HTML, and
   divs. One ordered item starts with a multiline table whose formatted

@@ -1,0 +1,15 @@
+[ DefinitionList
+    [ ( [ Str "term" ]
+      , [ [ Plain
+              [ Str "definition"
+              , SoftBreak
+              , Str "[x]:"
+              , Space
+              , Str "/a"
+              ]
+          ]
+        ]
+      )
+    ]
+, CodeBlock ( "" , [ "text" ] , [] ) "abc"
+]

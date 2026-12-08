@@ -1,0 +1,9 @@
+[ DefinitionList
+    [ ( [ Str "term" ] , [ [ Plain [ Str "definition" ] ] ] ) ]
+, Header
+    2 ( "item" , [] , [] ) [ Str "5." , Space , Str "item" ]
+, Header
+    2
+    ( "x-note" , [] , [] )
+    [ Str "[^x]:" , Space , Str "note" ]
+]

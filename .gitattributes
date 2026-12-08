@@ -26,6 +26,10 @@ tests/fixtures/cases/issue_522_math_control_space_before_display_break/expected.
 # These lines contain a backslash-escaped nonbreaking space.
 tests/fixtures/cases/backslash_space_hardbreak/*.md whitespace=-blank-at-eol
 
+# These raw HTML fixtures exercise a tab after definition-list indentation.
+tests/fixtures/cases/pandoc_definition_with_raw_pre/input.md whitespace=-space-before-tab
+tests/fixtures/cases/hugo_definition_with_outdented_html_closer/*.md whitespace=-space-before-tab
+
 # Preserve CRLF in test cases that specifically test CRLF handling (must have CRLF line endings)
 tests/fixtures/cases/crlf_*/* -text
 tests/fixtures/cases/line_ending_crlf/* -text

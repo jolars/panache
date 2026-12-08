@@ -197,6 +197,7 @@ enum Frame {
     DefinitionItem,
     Definition {
         column: usize,
+        continued: bool,
     },
     Footnote,
     Admonition {
@@ -715,7 +716,7 @@ fn container_ops_with_lists(frames: &[Frame], merge_lists: bool) -> Vec<StripOp>
                     ops.push(StripOp::ListAdvance(*column as u32));
                 }
             }
-            Frame::Definition { column } | Frame::Admonition { column } => {
+            Frame::Definition { column, .. } | Frame::Admonition { column } => {
                 ops.push(StripOp::ContentIndent(*column as u32))
             }
             Frame::Footnote => ops.push(StripOp::ContentIndent(FOOTNOTE_INDENT_COLUMNS as u32)),
@@ -1439,6 +1440,9 @@ pub(super) fn plan<'a>(
             if depth == 0 && prefixes.is_empty() {
                 break;
             }
+            if let Some(Frame::Definition { continued, .. }) = planner.frames.last_mut() {
+                *continued = true;
+            }
             planner.structural_prefixes(prefixes);
             planner.events.push(Event::Blank(remaining));
             pos += 1;
@@ -2136,33 +2140,59 @@ pub(super) fn plan<'a>(
                 }
             }
             if !commonmark
+                && let [Frame::Definition { continued, .. }] = &planner.frames[matched..]
+                && let [outer @ .., Frame::DefinitionList, Frame::DefinitionItem] =
+                    &planner.frames[..matched]
+                && let Some(fence) = try_parse_fence_open(remaining, options.dialect)
+                    .filter(|fence| fence_enabled(fence, options))
+            {
+                // A fence ends the initial raw definition run. A later
+                // indented continuation can collect an outdented fence.
+                if !continued
+                    && parent_fence_closes(fence_pos, outer, &fence, fences::ParentProbe::Ordinary)
+                {
+                    definition_fence_parent = Some(outer.len());
+                } else if *continued && (planner.paragraph.is_empty() || remaining.starts_with('`'))
+                {
+                    let math = options.extensions.tex_math_gfm && is_gfm_math_fence(&fence);
+                    let owner = PandocFenceOwner::new(
+                        &planner.frames,
+                        planner.myst_closer(),
+                        math,
+                        outer_div_indent,
+                        options,
+                    );
+                    let boundary =
+                        fences::LazyBodyBoundary::new(&planner.frames, outer_div_indent, options);
+                    lazy_fence_body = owner.plan_lazy_body(lines, pos, &fence, options, &boundary);
+                }
+                if definition_fence_parent.is_none() && lazy_fence_body.is_none() {
+                    planner.push_text(remaining, prefixes);
+                    pos += 1;
+                    continue;
+                }
+            }
+            if !commonmark
                 && !lazy_note_fence
-                && matches!(
-                    planner.frames[matched..],
-                    [Frame::Definition { .. } | Frame::Footnote]
-                )
+                && matches!(planner.frames[matched..], [Frame::Footnote])
                 && !planner.paragraph.is_empty()
-                && (remaining.starts_with('`')
-                    || (matches!(planner.frames.get(matched), Some(Frame::Footnote))
-                        && remaining.trim_start_matches(' ').starts_with('`')))
+                && remaining.trim_start_matches(' ').starts_with('`')
                 && pos.checked_sub(1).is_some_and(|previous| {
                     ContainerPrefix::strip_required_ops(
                         lines[previous],
                         &container_ops(&planner.frames),
                     )
                     .is_some()
-                        || (matches!(planner.frames.get(matched), Some(Frame::Footnote))
-                            && ContainerPrefix::strip_required_ops(
-                                lines[previous],
-                                &container_ops(&planner.frames[..matched]),
-                            )
-                            .is_some_and(|tail| footnote_marker(tail, options).is_some()))
+                        || ContainerPrefix::strip_required_ops(
+                            lines[previous],
+                            &container_ops(&planner.frames[..matched]),
+                        )
+                        .is_some_and(|tail| footnote_marker(tail, options).is_some())
                 })
                 && let Some(fence) = try_parse_fence_open(remaining, options.dialect)
                     .filter(|fence| fence.fence_char == '`' && fence_enabled(fence, options))
             {
-                let in_note = matches!(planner.frames.get(matched), Some(Frame::Footnote));
-                if in_note && remaining.starts_with(' ') {
+                if remaining.starts_with(' ') {
                     // A partially indented fence cannot interrupt prose in a note.
                     planner.push_text(remaining, prefixes);
                     pos += 1;
@@ -2179,30 +2209,16 @@ pub(super) fn plan<'a>(
                 let body_boundary =
                     fences::LazyBodyBoundary::new(&planner.frames, outer_div_indent, options);
                 lazy_fence_body = owner.plan_lazy_body(lines, pos, &fence, options, &body_boundary);
-                if in_note && lazy_fence_body.is_none() {
+                if lazy_fence_body.is_none() {
                     // The note's raw lines include the unmatched opener as prose.
                     planner.push_text(remaining, prefixes);
                     pos += 1;
                     continue;
                 }
-                if !in_note
-                    && lazy_fence_body.is_none()
-                    && matches!(
-                        planner.frames[..matched],
-                        [.., Frame::DefinitionList, Frame::DefinitionItem]
-                    )
-                    && parent_fence_closes(
-                        fence_pos,
-                        &planner.frames[..matched - 2],
-                        &fence,
-                        fences::ParentProbe::Ordinary,
-                    )
-                {
-                    definition_fence_parent = Some(matched - 2);
-                }
             }
             if !commonmark
                 && !lazy_note_fence
+                && definition_fence_parent.is_none()
                 && lazy_fence_body.is_none()
                 && matches!(
                     planner.frames.get(matched),
@@ -2240,6 +2256,9 @@ pub(super) fn plan<'a>(
                 continue;
             }
             let unmatched = planner.frames.get(matched);
+            let hugo_list_after_definition = options.flavor == Flavor::Hugo
+                && matches!(unmatched, Some(Frame::Definition { .. }))
+                && marker(remaining, options).is_some();
             let after_commonmark_reference =
                 commonmark && matches!(planner.events.last(), Some(Event::Reference(..)));
             if after_commonmark_reference && remaining.starts_with('[') {
@@ -2289,6 +2308,9 @@ pub(super) fn plan<'a>(
             );
             let after_body_block = (active_body || after_list_metadata)
                 && !(commonmark && empty_footnote && matches!(unmatched, Some(Frame::Footnote)))
+                && !(commonmark
+                    && matches!(unmatched, Some(Frame::Definition { .. }))
+                    && matches!(planner.events.last(), Some(Event::Html(_))))
                 && pos > 0
                 && !is_blank_line(lines[pos - 1])
                 && planner.paragraph.is_empty();
@@ -2584,6 +2606,9 @@ pub(super) fn plan<'a>(
                 pos += 1;
                 continue;
             } else if starts_empty_footnote_block
+                || (after_html
+                    && matches!(planner.frames[matched..], [Frame::Definition { .. }])
+                    && try_parse_atx_heading(remaining).is_some())
                 || lazy_note_fence
                 || lazy_fence_body.is_some()
                 || (!commonmark
@@ -2743,13 +2768,14 @@ pub(super) fn plan<'a>(
                 planner.push_text(&remaining[indent..], prefixes);
                 pos += 1;
                 continue;
-            } else if (!planner.paragraph.is_empty()
-                || after_commonmark_reference
-                || after_body_block
-                || continues_after_html
-                || continues_bare_item_quote
-                || continues_after_special_block
-                || continues_after_pandoc_block)
+            } else if !hugo_list_after_definition
+                && (!planner.paragraph.is_empty()
+                    || after_commonmark_reference
+                    || after_body_block
+                    || continues_after_html
+                    || continues_bare_item_quote
+                    || continues_after_special_block
+                    || continues_after_pandoc_block)
                 && !is_blank_line(remaining)
                 && !starts_note_reference
                 && !planner.frames[matched..]
@@ -2969,6 +2995,16 @@ pub(super) fn plan<'a>(
         }
 
         if sibling.is_some() || matched < planner.frames.len() {
+            if matches!(planner.frames.get(matched), Some(Frame::Definition { .. }))
+                && let [outer @ .., Frame::DefinitionList, Frame::DefinitionItem] =
+                    &planner.frames[..matched]
+                && definition_marker(remaining, lines, pos, &planner.frames[..matched], options)
+                    .is_none()
+            {
+                // Only another definition or term keeps the list open.
+                matched = outer.len()
+                    + usize::from(definition_term(lines, pos, outer, options).is_some());
+            }
             if (!commonmark || vitepress_flavor)
                 && sibling.is_some()
                 && matches!(planner.frames.get(matched), Some(Frame::Item { .. }))
@@ -3617,6 +3653,7 @@ pub(super) fn plan<'a>(
                     };
                     planner.frames.push(Frame::Definition {
                         column: straddled_marker_indent + indent + 1 + spaces,
+                        continued: false,
                     });
                     remaining = &remaining[end..];
                     opened_body = true;
@@ -5296,6 +5333,15 @@ pub(super) fn plan<'a>(
                     pos += 1;
                     continue;
                 };
+                if !commonmark
+                    && !definition_opener
+                    && let Some(Frame::Definition { column, continued }) = planner.frames.last_mut()
+                    && *column + opening_indent < 4
+                {
+                    // This fence can open in the outer frame, so Pandoc
+                    // starts a new indented continuation here.
+                    *continued = true;
+                }
                 if !body.closed() && body.end < lines.len() && note {
                     // Keep the separator outside the fence, while preserving
                     // blank lines that carry the footnote body's indentation.

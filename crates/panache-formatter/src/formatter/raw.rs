@@ -94,6 +94,16 @@ impl Formatter {
             && node
                 .parent()
                 .is_some_and(|parent| parent.kind() == SyntaxKind::BLOCK_QUOTE);
+        let definition_indent = reindent
+            .filter(|(from, _)| {
+                *from == 0
+                    && self.config.dialect() == panache_parser::Dialect::Pandoc
+                    && node.kind() == SyntaxKind::HTML_BLOCK_RAW
+                    && node
+                        .parent()
+                        .is_some_and(|parent| parent.kind() == SyntaxKind::DEFINITION)
+            })
+            .map(|(_, to)| to);
         let quote_depth = node
             .ancestors()
             .filter(|ancestor| ancestor.kind() == SyntaxKind::BLOCK_QUOTE)
@@ -172,6 +182,23 @@ impl Formatter {
             quote_markers = 0;
             after_marker = false;
             let raw = token.text();
+            if let Some(to) = definition_indent
+                && (text.is_empty() || text.ends_with('\n'))
+            {
+                let body = raw.trim_start_matches([' ', '\t']);
+                let padding = &raw[..raw.len() - body.len()];
+                if padding.contains('\t') {
+                    let from = crate::syntax::source_column(&token);
+                    if from % 4 != to % 4 {
+                        // A shifted tab stop would change the raw payload.
+                        let columns = Self::advance_col(from, padding) - from;
+                        text.extend(std::iter::repeat_n(' ', columns));
+                        text.push_str(body);
+                        prefix_start = text.len();
+                        continue;
+                    }
+                }
+            }
             if directly_quoted_commonmark && let Some(columns) = quote_tab_indent(&token) {
                 // The quote consumed the first column of this tab. Once
                 // the formatter emits its own space after '>', only the

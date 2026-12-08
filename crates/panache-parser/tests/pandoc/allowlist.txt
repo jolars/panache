@@ -977,3 +977,9 @@
 
 # A footnote marker in open prose stays literal before a closing HTML tag.
 623
+
+# An outdented ordered marker with a Setext underline ends the definition.
+624
+
+# An outdented fence ends the initial definition run.
+625

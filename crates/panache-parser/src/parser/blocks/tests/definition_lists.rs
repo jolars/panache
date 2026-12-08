@@ -152,6 +152,34 @@ fn definition_marker_after_list_definition_closes_nested_list() {
 }
 
 #[test]
+fn outdented_ordered_setext_ends_the_definition_list() {
+    let input = "term\n: definition\n5. item\n-\n";
+    assert_block_kinds(input, &[SyntaxKind::DEFINITION_LIST, SyntaxKind::HEADING]);
+    assert_eq!(parse_blocks(input).text().to_string(), input);
+}
+
+#[test]
+fn an_outdented_fence_ends_the_initial_definition_run() {
+    let input = "term\n:   definition\n    [x]: /a\n```text\nabc\n```\n";
+    assert_block_kinds(
+        input,
+        &[SyntaxKind::DEFINITION_LIST, SyntaxKind::CODE_BLOCK],
+    );
+    assert_eq!(parse_blocks(input).text().to_string(), input);
+}
+
+#[test]
+fn an_outdented_fence_can_stay_in_a_definition_continuation() {
+    for (body, count) in [("  ```text\n  first\n  ```\n", 2), ("\n  first\nlazy\n", 1)] {
+        let input = format!("term\n: def\n{body}```text\nlast\n```\n");
+        let tree = parse_blocks(&input);
+        let definition = find_first(&tree, SyntaxKind::DEFINITION).expect("definition");
+        assert_eq!(find_all(&definition, SyntaxKind::CODE_BLOCK).len(), count);
+        assert_eq!(tree.text().to_string(), input);
+    }
+}
+
+#[test]
 fn dedented_list_after_blank_line_does_not_continue_definition_list() {
     let input = "Term\n\n:   - List\n    - a\n\n- b\n";
     let tree = parse_blocks(input);
