@@ -1484,8 +1484,25 @@ fn malformed_embedded_environment_crosses_the_preservation_boundary() {
 fn environment_leading_signs_match_badness() {
     for body in ["1 \\\\\n+ 2", "1 \\\\\n+2", "1 \\\\\n- 2"] {
         assert_formatter_parity(body, OracleContext::Environment);
-        let body = format!("\\begin{{multlined}}\n{body}\n\\end{{multlined}}");
-        assert_formatter_parity(&body, OracleContext::Display);
+    }
+}
+
+#[test]
+fn multlined_keeps_leading_sign_spacing_without_padding_row_breaks() {
+    let context = OracleContext::Display;
+    for (signed_row, badness_padding) in [("+ 2", "   "), ("+2", "  "), ("- 2", "   ")] {
+        let body = format!("\\begin{{multlined}}\n1 \\\\\n{signed_row}\n\\end{{multlined}}");
+        let expected = |padding| {
+            format!(
+                "  \\begin{{multlined}}\n    1{padding}\\\\\n    {signed_row}\n  \\end{{multlined}}"
+            )
+        };
+        assert_eq!(panache_body(&body, context).unwrap(), expected(" "));
+        // Badness 0.15 pads the first row to the width of the wider second row.
+        assert_eq!(
+            badness_body(&body, context).unwrap(),
+            expected(badness_padding)
+        );
     }
 }
 
