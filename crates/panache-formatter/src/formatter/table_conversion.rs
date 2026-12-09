@@ -416,7 +416,11 @@ fn alignment(text: &str, width: usize) -> TableAlignment {
 }
 
 impl LogicalTable {
-    fn read(table: &Table, config: &Config) -> Result<Self, TableConversionError> {
+    fn read(
+        table: &Table,
+        config: &Config,
+        pad_pipe_rows: bool,
+    ) -> Result<Self, TableConversionError> {
         let rows = table.rows();
         let mut has_header = rows.first().is_some_and(|row| row.is_header());
         if rows.is_empty() || (has_header && rows.len() == 1 && !matches!(table, Table::Pipe(_))) {
@@ -471,13 +475,14 @@ impl LogicalTable {
                 .ok_or(TableConversionError::RaggedRows)?;
             let mut result = Vec::new();
             for row in rows {
-                let cells: Vec<_> = row
+                let mut cells: Vec<_> = row
                     .cells()
                     .map(|cell| cell.syntax().text().to_string())
                     .collect();
-                if cells.len() != count {
+                if cells.len() > count || (!pad_pipe_rows && cells.len() != count) {
                     return Err(TableConversionError::RaggedRows);
                 }
+                cells.resize(count, String::new());
                 result.push(cells);
             }
             (result, pipe.alignments())
@@ -864,7 +869,7 @@ pub fn convert_table(
     if matches!(table, Table::Pipe(pipe) if pipe.rows().next().is_none()) {
         return Err(TableConversionError::MissingBody);
     }
-    let model = LogicalTable::read(table, config)?;
+    let model = LogicalTable::read(table, config, false)?;
     let output = model.render(target, available_width)?;
     let parsed = crate::parser::parse(&output, Some(config.parser_options()));
     let children: Vec<_> = parsed
@@ -875,7 +880,7 @@ pub fn convert_table(
         return Err(TableConversionError::InvalidOutput);
     }
     let candidate = Table::cast(children[0].clone()).ok_or(TableConversionError::InvalidOutput)?;
-    if !model.matches(&LogicalTable::read(&candidate, config)?) {
+    if !model.matches(&LogicalTable::read(&candidate, config, false)?) {
         return Err(TableConversionError::InvalidOutput);
     }
     Ok(output)
@@ -885,9 +890,12 @@ pub fn convert_table(
 ///
 /// Source column widths and wrapping are excluded from the conversion contract.
 pub fn equivalent_tables(source: &Table, candidate: &Table, config: &Config) -> bool {
+    // Same-style pipe edits can write out the empty cells Pandoc implies at
+    // the end of a short row. Style conversions retain their stricter contract.
+    let pad_pipe_rows = matches!((source, candidate), (Table::Pipe(_), Table::Pipe(_)));
     match (
-        LogicalTable::read(source, config),
-        LogicalTable::read(candidate, config),
+        LogicalTable::read(source, config, pad_pipe_rows),
+        LogicalTable::read(candidate, config, pad_pipe_rows),
     ) {
         (Ok(source), Ok(candidate)) => source.matches(&candidate),
         _ => false,

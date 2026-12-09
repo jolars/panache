@@ -1,5 +1,7 @@
 //! Table AST node wrappers.
 
+use std::borrow::Cow;
+
 use super::ast::{AstChildren, support};
 use super::{AstNode, PanacheLanguage, SyntaxKind, SyntaxNode, SyntaxToken};
 use unicode_width::UnicodeWidthChar;
@@ -526,6 +528,68 @@ impl AstNode for TableCell {
 
     fn syntax(&self) -> &SyntaxNode {
         &self.0
+    }
+}
+
+impl TableCell {
+    /// Approximate the displayed text without Markdown delimiters or link targets.
+    pub fn visible_text(&self) -> String {
+        let tokens = super::ast::visible_text_tokens_excluding(&self.0, |kind| {
+            matches!(kind, SyntaxKind::LINK_DEST | SyntaxKind::ATTRIBUTE)
+        });
+        let mut text = String::new();
+        let mut pending_space = false;
+        for token in tokens {
+            let parent = token.parent();
+            let unresolved_reference_marker = parent.as_ref().is_some_and(|parent| {
+                parent
+                    .parent()
+                    .is_some_and(|node| node.kind() == SyntaxKind::UNRESOLVED_REFERENCE)
+            });
+            let piece = match token.kind() {
+                SyntaxKind::TEXT => {
+                    if parent.as_ref().is_some_and(|parent| {
+                        matches!(parent.kind(), SyntaxKind::LINK | SyntaxKind::IMAGE_LINK)
+                            || (parent.kind() == SyntaxKind::LINK_REF
+                                && !unresolved_reference_marker)
+                    }) {
+                        continue;
+                    }
+                    crate::parser::utils::attributes::decode_html_attr_entities(token.text())
+                }
+                SyntaxKind::INLINE_CODE_CONTENT | SyntaxKind::MATH_WORD => {
+                    if pending_space {
+                        text.push(' ');
+                        pending_space = false;
+                    }
+                    text.push_str(token.text());
+                    continue;
+                }
+                SyntaxKind::ESCAPED_CHAR => {
+                    Cow::Borrowed(token.text().strip_prefix('\\').unwrap_or(token.text()))
+                }
+                SyntaxKind::LINK_START | SyntaxKind::IMAGE_LINK_START
+                    if unresolved_reference_marker =>
+                {
+                    Cow::Borrowed(token.text())
+                }
+                SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE => Cow::Borrowed(" "),
+                SyntaxKind::NONBREAKING_SPACE => Cow::Borrowed("\u{a0}"),
+                _ => continue,
+            };
+            for ch in piece.chars() {
+                if ch.is_ascii_whitespace() {
+                    pending_space = !text.is_empty();
+                    continue;
+                }
+                if pending_space {
+                    text.push(' ');
+                    pending_space = false;
+                }
+                text.push(ch);
+            }
+        }
+        text
     }
 }
 

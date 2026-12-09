@@ -59,18 +59,152 @@ fn apply(text: &str, action: &CodeAction) -> String {
 }
 
 fn align_action(server: &TestLspServer, uri: &str, line: u32) -> Option<CodeAction> {
+    action_by_title(
+        server,
+        uri,
+        line,
+        "Align pipe table (sets Pandoc column widths)",
+    )
+}
+
+fn action_by_title(
+    server: &TestLspServer,
+    uri: &str,
+    line: u32,
+    title: &str,
+) -> Option<CodeAction> {
     server
         .get_code_actions(uri, line, 5, line, 5)
         .unwrap()
         .into_iter()
         .find_map(|action| match action {
-            CodeActionOrCommand::CodeAction(action)
-                if action.title.starts_with("Align pipe table") =>
-            {
-                Some(action)
-            }
+            CodeActionOrCommand::CodeAction(action) if action.title == title => Some(action),
             _ => None,
         })
+}
+
+#[test]
+fn redistributes_explicit_pipe_table_widths() {
+    let uri = "file:///table.qmd";
+    let text = concat!(
+        "| A | B | C |\n",
+        "| :---------------- | -----: | :--: |\n",
+        "| [docs](https://example.com/a/very/long/markdown/link/destination) | **details** | `abcde` |\n",
+    );
+    for (title, markers) in [
+        ("Distribute column widths evenly", [":--", "--:", ":-:"]),
+        (
+            "Size columns to visible content",
+            [":---", "------:", ":---:"],
+        ),
+    ] {
+        let mut server = TestLspServer::new();
+        server.open_document(uri, text, "quarto");
+        let resized = apply(text, &action_by_title(&server, uri, 2, title).unwrap());
+        let separator = resized.lines().nth(1).unwrap();
+        assert_eq!(
+            separator
+                .split('|')
+                .skip(1)
+                .take(3)
+                .map(str::trim)
+                .collect::<Vec<_>>(),
+            markers,
+        );
+        assert!(
+            resized.contains("[docs](https://example.com/a/very/long/markdown/link/destination)")
+        );
+        assert!(resized.contains("**details**"));
+        assert!(resized.contains("`abcde`"));
+        server.close_document(uri);
+        server.open_document(uri, &resized, "quarto");
+        assert!(server.format_document(uri).is_none());
+        assert!(action_by_title(&server, uri, 2, title).is_none());
+    }
+}
+
+#[test]
+fn keeps_explicit_widths_when_the_original_separator_makes_the_table_wide() {
+    let uri = "file:///table.qmd";
+    let text = format!("| A | B |\n| {} | ---: |\n| a | xy |\n", "-".repeat(101));
+    for (title, right_ratio) in [
+        ("Distribute column widths evenly", 1),
+        ("Size columns to visible content", 2),
+    ] {
+        let mut server = TestLspServer::new();
+        server.open_document(uri, &text, "quarto");
+        let resized = apply(&text, &action_by_title(&server, uri, 2, title).unwrap());
+        assert!(resized.lines().all(|line| line.trim_start().len() > 100));
+        let mut markers = resized
+            .lines()
+            .nth(1)
+            .unwrap()
+            .split('|')
+            .skip(1)
+            .map(str::trim);
+        let left = markers.next().unwrap();
+        let right = markers.next().unwrap();
+        assert!(right.ends_with(':'));
+        assert_eq!(right.len(), right_ratio * left.len());
+        server.close_document(uri);
+        server.open_document(uri, &resized, "quarto");
+        assert!(server.format_document(uri).is_none());
+        assert!(action_by_title(&server, uri, 2, title).is_none());
+    }
+}
+
+#[test]
+fn measures_collapsed_prose_and_literal_unresolved_references() {
+    let uri = "file:///table.qmd";
+    let text = concat!(
+        "| A | B | C |\n",
+        "| :---------------- | -----: | :--: |\n",
+        "| alpha                beta | 12345678901 | [ok][unresolved-long-reference] |\n",
+    );
+    let mut server = TestLspServer::new();
+    server.open_document(uri, text, "quarto");
+    let title = "Size columns to visible content";
+    let resized = apply(text, &action_by_title(&server, uri, 2, title).unwrap());
+    let markers: Vec<_> = resized
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split('|')
+        .skip(1)
+        .take(3)
+        .map(|field| field.trim().len())
+        .collect();
+    assert_eq!(markers[0] * 11, markers[1] * 10);
+    assert_eq!(
+        markers[0] * "[ok][unresolved-long-reference]".len(),
+        markers[2] * 10
+    );
+    assert!(resized.contains("alpha beta"));
+    server.close_document(uri);
+    server.open_document(uri, &resized, "quarto");
+    assert!(action_by_title(&server, uri, 2, title).is_none());
+}
+
+#[test]
+fn resizes_pipe_tables_with_missing_trailing_cells() {
+    let uri = "file:///table.qmd";
+    let text = format!(
+        "| A | Long header |\n| {} | ---: |\n| abcd |\n",
+        "-".repeat(72)
+    );
+    let mut server = TestLspServer::new();
+    server.open_document(uri, &text, "quarto");
+    for title in [
+        "Distribute column widths evenly",
+        "Size columns to visible content",
+    ] {
+        let resized = apply(&text, &action_by_title(&server, uri, 2, title).unwrap());
+        let body = resized.lines().nth(2).unwrap();
+        assert_eq!(
+            body.split('|').skip(1).map(str::trim).collect::<Vec<_>>(),
+            ["abcd", "", ""]
+        );
+    }
 }
 
 #[test]
@@ -149,6 +283,8 @@ fn omits_alignment_when_ordinary_formatting_already_aligns() {
     let uri = "file:///table.qmd";
     server.open_document(uri, "| A | B |\n| --- | --- |\n| a | b |\n", "quarto");
     assert!(align_action(&server, uri, 2).is_none());
+    assert!(action_by_title(&server, uri, 2, "Distribute column widths evenly").is_none());
+    assert!(action_by_title(&server, uri, 2, "Size columns to visible content").is_none());
 }
 
 #[test]

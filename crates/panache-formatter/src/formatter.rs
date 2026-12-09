@@ -29,7 +29,7 @@ mod shortcodes;
 mod smart;
 pub mod table_conversion;
 mod tables;
-pub use tables::align_pipe_table;
+pub use tables::{ColumnWidthDistribution, align_pipe_table, redistribute_pipe_table_widths};
 mod utils;
 mod vitepress;
 #[allow(dead_code)]

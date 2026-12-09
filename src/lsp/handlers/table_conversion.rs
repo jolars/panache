@@ -7,8 +7,10 @@ use lsp_types::{
     CodeAction, CodeActionDisabled, CodeActionKind, CodeActionOrCommand, CodeActionParams, Range,
     TextEdit, WorkspaceEdit,
 };
-use panache_formatter::formatter::align_pipe_table;
 use panache_formatter::formatter::table_conversion::equivalent_tables;
+use panache_formatter::formatter::{
+    ColumnWidthDistribution, align_pipe_table, redistribute_pipe_table_widths,
+};
 use panache_formatter::{TableConversionError, TableStyle, convert_table};
 use unicode_width::UnicodeWidthStr;
 
@@ -54,22 +56,40 @@ pub(super) fn code_actions(
     }
     let config = crate::formatter::to_formatter_config(config);
     let mut actions = Vec::new();
-    if let Table::Pipe(pipe) = &table
-        && let Some(aligned) = align_pipe_table(pipe, &config)
-        && let Some(edit) = alignment_edit(&table, tree, text, &config, index, &aligned)
-    {
-        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-            title: "Align pipe table (sets Pandoc column widths)".to_string(),
-            kind: Some(CodeActionKind::REFACTOR_REWRITE),
-            edit: Some(WorkspaceEdit {
-                changes: Some(HashMap::from([(
-                    params.text_document.uri.clone(),
-                    vec![edit],
-                )])),
+    if let Table::Pipe(pipe) = &table {
+        let rewrites = if let Some(aligned) = align_pipe_table(pipe, &config) {
+            vec![("Align pipe table (sets Pandoc column widths)", aligned)]
+        } else {
+            redistribute_pipe_table_widths(pipe, &config)
+                .into_iter()
+                .map(|(distribution, formatted)| {
+                    let title = match distribution {
+                        ColumnWidthDistribution::Even => "Distribute column widths evenly",
+                        ColumnWidthDistribution::VisibleContent => {
+                            "Size columns to visible content"
+                        }
+                    };
+                    (title, formatted)
+                })
+                .collect()
+        };
+        for (title, formatted) in rewrites {
+            let Some(edit) = pipe_table_edit(&table, tree, text, &config, index, &formatted) else {
+                continue;
+            };
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: title.to_string(),
+                kind: Some(CodeActionKind::REFACTOR_REWRITE),
+                edit: Some(WorkspaceEdit {
+                    changes: Some(HashMap::from([(
+                        params.text_document.uri.clone(),
+                        vec![edit],
+                    )])),
+                    ..Default::default()
+                }),
                 ..Default::default()
-            }),
-            ..Default::default()
-        }));
+            }));
+        }
     }
     for (target, title) in [
         (TableStyle::Pipe, "Convert to pipe table"),
@@ -107,7 +127,7 @@ pub(super) fn code_actions(
     actions
 }
 
-fn alignment_edit(
+fn pipe_table_edit(
     table: &Table,
     tree: &SyntaxNode,
     text: &str,

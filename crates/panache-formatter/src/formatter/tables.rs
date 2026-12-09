@@ -877,6 +877,58 @@ struct PipeTableLayout {
     cell_widths: Vec<usize>,
     separator_widths: Vec<usize>,
     align_columns: bool,
+    explicit_widths: bool,
+}
+
+impl PipeTableLayout {
+    fn new(rows: &[Vec<String>]) -> Self {
+        let cell_widths = calculate_column_widths(rows);
+        Self {
+            separator_widths: cell_widths.clone(),
+            cell_widths,
+            align_columns: true,
+            explicit_widths: false,
+        }
+    }
+
+    fn set_explicit_widths(&mut self, separator_widths: Vec<usize>) {
+        self.explicit_widths = true;
+        let formatted_width = self.formatted_width_with(&separator_widths);
+        self.separator_widths = separator_widths;
+        for (width, marker_width) in self.cell_widths.iter_mut().zip(&self.separator_widths) {
+            *width = (*width).max(*marker_width);
+        }
+        // Keep Pandoc's explicit-width interpretation when the new separator
+        // is shorter, even if the table's cell contents would otherwise fit.
+        if let Some(width) = self.cell_widths.last_mut() {
+            *width += (PANDOC_READER_COLUMNS + 1).saturating_sub(formatted_width);
+        }
+    }
+
+    fn formatted_width_with(&self, markers: &[usize]) -> usize {
+        self.cell_widths
+            .iter()
+            .zip(markers)
+            .map(|(cell, marker)| (*cell).max(*marker))
+            .sum::<usize>()
+            + 3 * markers.len()
+            + 1
+    }
+}
+
+fn pipe_table_source_widths<'a>(
+    table: &'a PipeTable,
+    config: &'a FormatContext,
+    markers: &[usize],
+) -> impl Iterator<Item = usize> + 'a {
+    let delimiters = markers.len() + 1;
+    std::iter::once(markers.iter().sum::<usize>())
+        .chain(
+            table
+                .all_rows()
+                .map(|row| pipe_row_source_widths(&row, config).iter().sum()),
+        )
+        .map(move |width| width + delimiters)
 }
 
 fn pipe_table_layout(
@@ -884,12 +936,7 @@ fn pipe_table_layout(
     config: &FormatContext,
     rows: &[Vec<String>],
 ) -> Option<PipeTableLayout> {
-    let mut layout = PipeTableLayout {
-        cell_widths: calculate_column_widths(rows),
-        separator_widths: Vec::new(),
-        align_columns: true,
-    };
-    layout.separator_widths.clone_from(&layout.cell_widths);
+    let mut layout = PipeTableLayout::new(rows);
     if config.dialect() != Dialect::Pandoc {
         return Some(layout);
     }
@@ -906,27 +953,12 @@ fn pipe_table_layout(
         })
         .collect();
     let cols = marker_widths.len();
-    let wide_source = std::iter::once(marker_widths.iter().sum::<usize>())
-        .chain(
-            table
-                .cell_rows()
-                .filter_map(TableRowNode::cast)
-                .map(|row| pipe_row_source_widths(&row, config).iter().sum()),
-        )
-        .any(|width| width + cols + 1 > PANDOC_READER_COLUMNS);
+    let wide_source = pipe_table_source_widths(&table, config, &marker_widths)
+        .any(|width| width > PANDOC_READER_COLUMNS);
 
     if wide_source {
         // Padding may change, but the dash/colon counts encode the proportions.
-        layout.separator_widths = marker_widths;
-        for (width, marker_width) in layout.cell_widths.iter_mut().zip(&layout.separator_widths) {
-            *width = (*width).max(*marker_width);
-        }
-        // Keep Pandoc's explicit-width interpretation without carrying over
-        // arbitrary source padding into every formatted row.
-        let formatted_width = layout.cell_widths.iter().sum::<usize>() + 3 * cols + 1;
-        if let Some(width) = layout.cell_widths.last_mut() {
-            *width += (PANDOC_READER_COLUMNS + 1).saturating_sub(formatted_width);
-        }
+        layout.set_explicit_widths(marker_widths);
     } else if layout.cell_widths.iter().sum::<usize>() + 3 * cols + 1 > PANDOC_READER_COLUMNS {
         // Aligning individually narrow rows can introduce explicit widths.
         // Even without padding, growing literal content might not fit safely.
@@ -947,33 +979,132 @@ fn pipe_table_layout(
 /// Returns only the rows and separator, with LF endings and no container
 /// prefixes. The caller preserves the caption and surrounding content.
 pub fn align_pipe_table(table: &PipeTable, config: &Config) -> Option<String> {
+    let config = FormatContext::from(config.clone());
+    let node = table.syntax();
+    let (data, layout) = pipe_table_rewrite_data(node, &config)?;
+    if layout.align_columns {
+        return None;
+    }
+    let layout = PipeTableLayout::new(&data.rows);
+    Some(write_pipe_table_rewrite(node, &config, &data, &layout))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnWidthDistribution {
+    Even,
+    VisibleContent,
+}
+
+/// Return the changed width distributions for a pipe table that already has
+/// explicit Pandoc widths. The output follows the same contract as
+/// [`align_pipe_table`], so the caller can replace only the table rows.
+pub fn redistribute_pipe_table_widths(
+    table: &PipeTable,
+    config: &Config,
+) -> Vec<(ColumnWidthDistribution, String)> {
+    let config = FormatContext::from(config.clone());
+    let node = table.syntax();
+    let Some((data, layout)) = pipe_table_rewrite_data(node, &config) else {
+        return Vec::new();
+    };
+    let cols = data.alignments.len();
+    if !layout.explicit_widths || cols < 2 {
+        return Vec::new();
+    }
+    let source_width = pipe_table_source_widths(table, &config, &layout.separator_widths)
+        .max()
+        .unwrap_or_default();
+    let mut visible_widths = vec![1; cols]; // Give empty columns a share too.
+    for row in table.all_rows() {
+        for (width, cell) in visible_widths.iter_mut().zip(row.cells()) {
+            *width = (*width).max(cell.visible_text().trim().width());
+        }
+    }
+    [
+        (ColumnWidthDistribution::Even, vec![3; cols]),
+        (ColumnWidthDistribution::VisibleContent, visible_widths),
+    ]
+    .into_iter()
+    .filter_map(|(distribution, mut widths)| {
+        // Multiplying all marker lengths by the same factor preserves the ratio.
+        let previous = &layout.separator_widths;
+        if widths
+            .iter()
+            .zip(previous)
+            .all(|(&new, &old)| new as u64 * previous[0] as u64 == old as u64 * widths[0] as u64)
+        {
+            return None;
+        }
+        let mut layout = PipeTableLayout::new(&data.rows);
+        // A center separator needs at least three characters. Scale all
+        // weights together so the smallest cells keep their proportions.
+        let minimum = widths.iter().copied().min().unwrap_or(1);
+        let scale = 3usize.div_ceil(minimum);
+        for width in &mut widths {
+            *width *= scale;
+        }
+        // Keep the table wide enough for Pandoc invocations using a larger
+        // reader width. Encode this in the markers so a later format pass
+        // retains it even when the cells themselves are short.
+        if source_width > (PANDOC_READER_COLUMNS + 1).max(layout.formatted_width_with(&widths)) {
+            let marker_budget = source_width.saturating_sub(3 * cols + 1);
+            let scale = marker_budget.div_ceil(widths.iter().sum());
+            for width in &mut widths {
+                *width *= scale;
+            }
+        }
+        layout.set_explicit_widths(widths);
+        Some((
+            distribution,
+            write_pipe_table_rewrite(node, &config, &data, &layout),
+        ))
+    })
+    .collect()
+}
+
+fn pipe_table_rewrite_data(
+    node: &SyntaxNode,
+    config: &FormatContext,
+) -> Option<(TableData, PipeTableLayout)> {
     if config.dialect() != Dialect::Pandoc {
         return None;
     }
-    let config = FormatContext::from(config.clone());
-    let node = table.syntax();
-    let data = extract_pipe_table_data(node, &config);
-    let mut layout = pipe_table_layout(node, &config, &data.rows)?;
-    if layout.align_columns
-        || data
-            .rows
-            .iter()
-            .any(|row| row.len() != data.alignments.len())
-    {
+    let mut data = extract_pipe_table_data(node, config);
+    if !pad_pipe_rows(&mut data) {
         return None;
     }
+    let layout = pipe_table_layout(node, config, &data.rows)?;
+    Some((data, layout))
+}
 
-    layout.align_columns = true;
-    layout.separator_widths.clone_from(&layout.cell_widths);
+fn pad_pipe_rows(data: &mut TableData) -> bool {
+    let cols = data.alignments.len();
+    if cols > 0 {
+        if data.rows.iter().any(|row| row.len() > cols) {
+            return false;
+        }
+        for row in &mut data.rows {
+            row.resize(cols, String::new());
+        }
+    }
+    true
+}
+
+fn write_pipe_table_rewrite(
+    node: &SyntaxNode,
+    config: &FormatContext,
+    data: &TableData,
+    layout: &PipeTableLayout,
+) -> String {
     let mut rows = String::new();
-    write_pipe_table_rows(&mut rows, &data, &layout);
+    write_pipe_table_rows(&mut rows, data, layout);
     if node
         .parent()
         .is_some_and(|parent| parent.kind() == SyntaxKind::DOCUMENT)
     {
-        rows = indent_table_block(&rows, top_level_table_indent(node, &config));
+        rows = indent_table_block(&rows, top_level_table_indent(node, config));
     }
-    Some(rows)
+    rows
 }
 
 /// Format a pipe table with consistent alignment and padding
@@ -990,14 +1121,8 @@ pub(super) fn format_pipe_table(
         return indent_table_block(&text_without_line_prefixes(node), indent);
     }
 
-    let cols = table_data.alignments.len();
-    if cols > 0 {
-        if table_data.rows.iter().any(|row| row.len() > cols) {
-            return indent_table_block(&text_without_line_prefixes(node), indent);
-        }
-        for row in &mut table_data.rows {
-            row.resize(cols, String::new());
-        }
+    if !pad_pipe_rows(&mut table_data) {
+        return indent_table_block(&text_without_line_prefixes(node), indent);
     }
 
     let Some(layout) = pipe_table_layout(node, config, &table_data.rows) else {

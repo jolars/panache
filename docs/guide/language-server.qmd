@@ -153,6 +153,19 @@ Align pipe table
     automatic column widths. In Pandoc and Quarto, this action makes the table
     use explicit relative column widths based on the separator dashes.
 
+Distribute column widths evenly
+
+:   Give every column the same share of a pipe table's rendered width. This
+    action is available when the table already uses explicit Pandoc widths.
+
+Size columns to visible content
+
+:   Redistribute a pipe table's explicit Pandoc widths in proportion to the
+    widest visible cell in each column. The estimate counts link labels and code
+    contents, excluding link destinations and Markdown delimiters. Both width
+    actions preserve each column's text alignment and line up the pipes in the
+    source.
+
 Convert table styles
 
 :   Convert between pipe, simple, multiline, and grid tables. Place the cursor
