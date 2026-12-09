@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
+  "extends": ["github>jolars/renovate-config"],
   "enabledManagers": ["cargo", "github-actions", "npm"],
   "includePaths": [
     ".github/**",
@@ -11,20 +11,7 @@
     "npm/panache-cli/package.json",
     "workers/package.json"
   ],
-  "platformAutomerge": true,
-  "automergeType": "pr",
-  "automergeStrategy": "squash",
-  "semanticCommits": "enabled",
-  "vulnerabilityAlerts": {
-    "enabled": true
-  },
   "packageRules": [
-    {
-      "matchManagers": ["github-actions"],
-      "matchUpdateTypes": ["minor", "patch"],
-      "matchIsBreaking": false,
-      "groupName": "GitHub Actions dependencies"
-    },
     {
       "matchManagers": ["cargo"],
       "matchUpdateTypes": ["minor", "patch"],
@@ -36,12 +23,6 @@
       "matchUpdateTypes": ["minor", "patch"],
       "matchIsBreaking": false,
       "groupName": "npm dependencies"
-    },
-    {
-      "matchUpdateTypes": ["major", "minor", "patch"],
-      "automerge": true,
-      "assignees": ["jolars"],
-      "assignAutomerge": false
     },
     {
       "matchManagers": ["cargo"],
