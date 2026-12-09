@@ -147,6 +147,12 @@ Convert list markers
 Convert footnote styles
 :   Toggle between inline `^[text]` and reference `[^id]` footnotes
 
+Align pipe table
+
+:   Align a pipe table that ordinary formatting keeps compact to preserve
+    automatic column widths. In Pandoc and Quarto, this action makes the table
+    use explicit relative column widths based on the separator dashes.
+
 Convert table styles
 
 :   Convert between pipe, simple, multiline, and grid tables. Place the cursor

@@ -1,11 +1,13 @@
-//! LSP range and container handling for explicit table conversions.
+//! LSP range and container handling for table rewrites.
 
 use std::collections::HashMap;
+use std::ops::Range as ByteRange;
 
 use lsp_types::{
     CodeAction, CodeActionDisabled, CodeActionKind, CodeActionOrCommand, CodeActionParams, Range,
     TextEdit, WorkspaceEdit,
 };
+use panache_formatter::formatter::align_pipe_table;
 use panache_formatter::formatter::table_conversion::equivalent_tables;
 use panache_formatter::{TableConversionError, TableStyle, convert_table};
 use unicode_width::UnicodeWidthStr;
@@ -52,6 +54,23 @@ pub(super) fn code_actions(
     }
     let config = crate::formatter::to_formatter_config(config);
     let mut actions = Vec::new();
+    if let Table::Pipe(pipe) = &table
+        && let Some(aligned) = align_pipe_table(pipe, &config)
+        && let Some(edit) = alignment_edit(&table, tree, text, &config, index, &aligned)
+    {
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title: "Align pipe table (sets Pandoc column widths)".to_string(),
+            kind: Some(CodeActionKind::REFACTOR_REWRITE),
+            edit: Some(WorkspaceEdit {
+                changes: Some(HashMap::from([(
+                    params.text_document.uri.clone(),
+                    vec![edit],
+                )])),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
+    }
     for (target, title) in [
         (TableStyle::Pipe, "Convert to pipe table"),
         (TableStyle::Simple, "Convert to simple table"),
@@ -86,6 +105,67 @@ pub(super) fn code_actions(
         actions.push(CodeActionOrCommand::CodeAction(action));
     }
     actions
+}
+
+fn alignment_edit(
+    table: &Table,
+    tree: &SyntaxNode,
+    text: &str,
+    config: &panache_formatter::Config,
+    index: &LineIndex,
+    aligned: &str,
+) -> Option<TextEdit> {
+    let rows = table.syntax().children().filter(|child| {
+        matches!(
+            child.kind(),
+            SyntaxKind::TABLE_HEADER | SyntaxKind::TABLE_SEPARATOR | SyntaxKind::TABLE_ROW
+        )
+    });
+    let mut rows = rows.peekable();
+    let start = usize::from(rows.peek()?.text_range().start());
+    let mut end = start;
+    let mut replacement = String::new();
+    let mut lines = aligned.lines();
+    for row in rows {
+        let range = row.text_range();
+        if usize::from(range.start()) != end {
+            return None;
+        }
+        end = usize::from(range.end());
+        for token in row
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .take_while(|token| token.kind() == SyntaxKind::LINE_PREFIX)
+        {
+            replacement.push_str(token.text());
+        }
+        replacement.push_str(lines.next()?);
+        if text[..end].ends_with("\r\n") {
+            replacement.push_str("\r\n");
+        } else if text[..end].ends_with('\n') {
+            replacement.push('\n');
+        }
+    }
+    if lines.next().is_some() || replacement == text[start..end] {
+        return None;
+    }
+    validate_table_edit(
+        table,
+        tree,
+        text,
+        config,
+        TableStyle::Pipe,
+        start..end,
+        &replacement,
+    )
+    .ok()?;
+    Some(TextEdit {
+        range: Range {
+            start: offset_to_position(index, start),
+            end: offset_to_position(index, end),
+        },
+        new_text: replacement,
+    })
 }
 
 fn conversion_edit(
@@ -146,15 +226,36 @@ fn conversion_edit(
     if ending == "\r\n" {
         replacement = replacement.replace('\n', "\r\n");
     }
+    validate_table_edit(table, tree, text, config, target, start..end, &replacement)?;
+    Ok(TextEdit {
+        range: Range {
+            start: offset_to_position(index, start),
+            end: offset_to_position(index, end),
+        },
+        new_text: replacement,
+    })
+}
+
+fn validate_table_edit(
+    table: &Table,
+    tree: &SyntaxNode,
+    text: &str,
+    config: &panache_formatter::Config,
+    target: TableStyle,
+    edit_range: ByteRange<usize>,
+    replacement: &str,
+) -> Result<(), TableConversionError> {
+    let source_range = table.syntax().text_range();
+    let start = usize::from(source_range.start());
+    let expected_end = usize::from(source_range.end()) - edit_range.len() + replacement.len();
     let mut candidate_text = text.to_string();
-    candidate_text.replace_range(start..end, &replacement);
+    candidate_text.replace_range(edit_range, replacement);
     let parsed = panache_formatter::parser::parse(&candidate_text, Some(config.parser_options()));
     let candidate = parsed
         .descendants()
         .filter_map(Table::cast)
         .find(|table| usize::from(table.syntax().text_range().start()) == start)
         .ok_or(TableConversionError::ContainerLayout)?;
-    let expected_end = start + replacement.len();
     if candidate.syntax().kind() != target.syntax_kind()
         || usize::from(candidate.syntax().text_range().end()) != expected_end
         || ancestors(table.syntax()) != ancestors(candidate.syntax())
@@ -166,13 +267,7 @@ fn conversion_edit(
     if !equivalent_tables(table, &candidate, config) {
         return Err(TableConversionError::InvalidOutput);
     }
-    Ok(TextEdit {
-        range: Range {
-            start: offset_to_position(index, start),
-            end: offset_to_position(index, end),
-        },
-        new_text: replacement,
-    })
+    Ok(())
 }
 
 fn ancestors(node: &SyntaxNode) -> Vec<SyntaxKind> {

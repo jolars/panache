@@ -58,6 +58,99 @@ fn apply(text: &str, action: &CodeAction) -> String {
     result
 }
 
+fn align_action(server: &TestLspServer, uri: &str, line: u32) -> Option<CodeAction> {
+    server
+        .get_code_actions(uri, line, 5, line, 5)
+        .unwrap()
+        .into_iter()
+        .find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title.starts_with("Align pipe table") =>
+            {
+                Some(action)
+            }
+            _ => None,
+        })
+}
+
+#[test]
+fn aligns_wide_pandoc_pipe_table_on_request() {
+    let uri = "file:///table.qmd";
+    let text = concat!(
+        "Before.\n\n",
+        "|  | 64 MB (default) | 256 MB | 512 MB | Growing, 10M spacing |\n",
+        "  | --- | --- | --- | --- | --- |\n",
+        "  | Catch-up after a keystroke | 73 s | 66 s | 64 s | 63 s |\n",
+        "\nAfter.\n",
+    );
+    let mut server = TestLspServer::new();
+    server.open_document(uri, text, "quarto");
+    let ordinary = server.format_document(uri).unwrap();
+    assert!(
+        ordinary[0]
+            .new_text
+            .contains("  | --- | --- | --- | --- | --- |")
+    );
+    let action = align_action(&server, uri, 4).unwrap();
+    assert_eq!(action.title, "Align pipe table (sets Pandoc column widths)");
+    assert_eq!(action.kind, Some(CodeActionKind::REFACTOR_REWRITE));
+    let aligned = apply(text, &action);
+    assert_eq!(
+        aligned,
+        concat!(
+            "Before.\n\n",
+            "  |                            | 64 MB (default) | 256 MB | 512 MB | Growing, 10M spacing |\n",
+            "  | -------------------------- | --------------- | ------ | ------ | -------------------- |\n",
+            "  | Catch-up after a keystroke | 73 s            | 66 s   | 64 s   | 63 s                 |\n",
+            "\nAfter.\n",
+        )
+    );
+    server.close_document(uri);
+    server.open_document(uri, &aligned, "quarto");
+    assert!(server.format_document(uri).is_none());
+    assert!(align_action(&server, uri, 4).is_none());
+}
+
+#[test]
+fn aligns_nested_pipe_table_with_crlf_and_caption() {
+    let uri = "file:///table.qmd";
+    let text = concat!(
+        "- > | A | Thirty characters go in this header |\r\n",
+        "  > | --- | ---: |\r\n",
+        "  > | Thirty characters go in this column | B |\r\n",
+        "  >\r\n",
+        "  > : Caption {#tbl-example}\r\n",
+    );
+    let mut server = TestLspServer::new();
+    server.open_document(uri, text, "quarto");
+    let aligned = apply(text, &align_action(&server, uri, 2).unwrap());
+    assert!(aligned.starts_with("- > | A "));
+    assert!(aligned.contains("\r\n  > | Thirty characters go in this column |"));
+    assert!(aligned.ends_with("\r\n  >\r\n  > : Caption {#tbl-example}\r\n"));
+    assert!(!aligned.replace("\r\n", "").contains('\n'));
+}
+
+#[test]
+fn aligns_header_only_pipe_table_without_adding_a_final_newline() {
+    let uri = "file:///table.qmd";
+    let text = format!("{}|\n{}|", "|a".repeat(15), "|---".repeat(15));
+    let mut server = TestLspServer::new();
+    server.open_document(uri, &text, "quarto");
+    let aligned = apply(&text, &align_action(&server, uri, 0).unwrap());
+    assert_eq!(
+        aligned,
+        format!("  {}|\n  {}|", "| a   ".repeat(15), "| --- ".repeat(15))
+    );
+}
+
+#[test]
+fn omits_alignment_when_ordinary_formatting_already_aligns() {
+    let mut server = TestLspServer::new();
+    let uri = "file:///table.qmd";
+    server.open_document(uri, "| A | B |\n| --- | --- |\n| a | b |\n", "quarto");
+    assert!(align_action(&server, uri, 2).is_none());
+}
+
 #[test]
 fn offers_three_refactors_and_preserves_surroundings() {
     let mut server = TestLspServer::new();

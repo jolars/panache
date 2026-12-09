@@ -419,7 +419,7 @@ impl LogicalTable {
     fn read(table: &Table, config: &Config) -> Result<Self, TableConversionError> {
         let rows = table.rows();
         let mut has_header = rows.first().is_some_and(|row| row.is_header());
-        if rows.len() <= usize::from(has_header) {
+        if rows.is_empty() || (has_header && rows.len() == 1 && !matches!(table, Table::Pipe(_))) {
             return Err(TableConversionError::MissingBody);
         }
         let caption = table.caption().map(|caption| {
@@ -860,6 +860,9 @@ pub fn convert_table(
     };
     if !enabled {
         return Err(TableConversionError::DisabledExtension);
+    }
+    if matches!(table, Table::Pipe(pipe) if pipe.rows().next().is_none()) {
+        return Err(TableConversionError::MissingBody);
     }
     let model = LogicalTable::read(table, config)?;
     let output = model.render(target, available_width)?;

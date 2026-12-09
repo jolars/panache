@@ -29,6 +29,7 @@ mod shortcodes;
 mod smart;
 pub mod table_conversion;
 mod tables;
+pub use tables::align_pipe_table;
 mod utils;
 mod vitepress;
 #[allow(dead_code)]

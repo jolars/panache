@@ -1,6 +1,6 @@
 use super::FormatContext;
 use super::smart::smart_token_text;
-use crate::config::{Dialect, WrapMode};
+use crate::config::{Config, Dialect, WrapMode};
 use crate::formatter::Formatter;
 use crate::formatter::inline::{collapse_spaces, format_inline_node_with_spacing};
 use crate::formatter::inline_layout::{byte_index_at_column, expand_tabs_from_column};
@@ -942,6 +942,40 @@ fn pipe_table_layout(
     Some(layout)
 }
 
+/// Align a pipe table that ordinary formatting keeps compact to preserve
+/// Pandoc's automatic widths. The aligned output assigns explicit widths.
+/// Returns only the rows and separator, with LF endings and no container
+/// prefixes. The caller preserves the caption and surrounding content.
+pub fn align_pipe_table(table: &PipeTable, config: &Config) -> Option<String> {
+    if config.dialect() != Dialect::Pandoc {
+        return None;
+    }
+    let config = FormatContext::from(config.clone());
+    let node = table.syntax();
+    let data = extract_pipe_table_data(node, &config);
+    let mut layout = pipe_table_layout(node, &config, &data.rows)?;
+    if layout.align_columns
+        || data
+            .rows
+            .iter()
+            .any(|row| row.len() != data.alignments.len())
+    {
+        return None;
+    }
+
+    layout.align_columns = true;
+    layout.separator_widths.clone_from(&layout.cell_widths);
+    let mut rows = String::new();
+    write_pipe_table_rows(&mut rows, &data, &layout);
+    if node
+        .parent()
+        .is_some_and(|parent| parent.kind() == SyntaxKind::DOCUMENT)
+    {
+        rows = indent_table_block(&rows, top_level_table_indent(node, &config));
+    }
+    Some(rows)
+}
+
 /// Format a pipe table with consistent alignment and padding
 pub(super) fn format_pipe_table(
     node: &SyntaxNode,
@@ -970,6 +1004,20 @@ pub(super) fn format_pipe_table(
         return indent_table_block(&text_without_line_prefixes(node), indent);
     };
 
+    write_pipe_table_rows(&mut output, &table_data, &layout);
+    if let Some(ref caption_text) = table_data.caption {
+        let formatted_caption = format_table_caption(caption_text, config, node, sentence_profile);
+        place_table_caption(&mut output, &formatted_caption, node);
+    }
+    let block_indent = if indent == 0 {
+        top_level_table_indent(node, config)
+    } else {
+        indent
+    };
+    indent_table_block(&output, block_indent)
+}
+
+fn write_pipe_table_rows(output: &mut String, table_data: &TableData, layout: &PipeTableLayout) {
     for (row_idx, row) in table_data.rows.iter().enumerate() {
         let padding = if !layout.align_columns
             && row.iter().map(|cell| pipe_cell_width(cell)).sum::<usize>() + 3 * row.len() + 1
@@ -1059,17 +1107,6 @@ pub(super) fn format_pipe_table(
             output.push('\n');
         }
     }
-
-    if let Some(ref caption_text) = table_data.caption {
-        let formatted_caption = format_table_caption(caption_text, config, node, sentence_profile);
-        place_table_caption(&mut output, &formatted_caption, node);
-    }
-    let block_indent = if indent == 0 {
-        top_level_table_indent(node, config)
-    } else {
-        indent
-    };
-    indent_table_block(&output, block_indent)
 }
 
 /// Format a grid table with row spans and/or column spans in one canonical
