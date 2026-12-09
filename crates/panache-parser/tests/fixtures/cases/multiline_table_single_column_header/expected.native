@@ -1,0 +1,62 @@
+[ BulletList
+    [ [ Para [ Str "Intro." ]
+      , BlockQuote
+          [ Table
+              ( "" , [] , [] )
+              (Caption Nothing [])
+              [ ( AlignLeft , ColWidth 0.2222222222222222 ) ]
+              (TableHead
+                 ( "" , [] , [] )
+                 [ Row
+                     ( "" , [] , [] )
+                     [ Cell
+                         ( "" , [] , [] )
+                         AlignDefault
+                         (RowSpan 1)
+                         (ColSpan 1)
+                         [ Plain [ Str "Items" ] ]
+                     ]
+                 ])
+              [ TableBody
+                  ( "" , [] , [] )
+                  (RowHeadColumns 0)
+                  []
+                  [ Row
+                      ( "" , [] , [] )
+                      [ Cell
+                          ( "" , [] , [] )
+                          AlignDefault
+                          (RowSpan 1)
+                          (ColSpan 1)
+                          [ Plain
+                              [ Str "One"
+                              , Space
+                              , Str "wraps"
+                              , Space
+                              , Str "here"
+                              , SoftBreak
+                              , Str "onto"
+                              , Space
+                              , Str "another"
+                              , Space
+                              , Str "line"
+                              ]
+                          ]
+                      ]
+                  , Row
+                      ( "" , [] , [] )
+                      [ Cell
+                          ( "" , [] , [] )
+                          AlignDefault
+                          (RowSpan 1)
+                          (ColSpan 1)
+                          [ Plain [ Str "Two" ] ]
+                      ]
+                  ]
+              ]
+              (TableFoot ( "" , [] , [] ) [])
+          ]
+      ]
+    , [ Para [ Str "Next." ] ]
+    ]
+]

@@ -1164,6 +1164,7 @@ golden_test_cases!(
     table_caption_after_multiple_blank_lines,
     multiline_table_headerless,
     multiline_table_headerless_single_column,
+    multiline_table_single_column_header,
     multiline_table_inline_formatting,
     multiline_table_hard_break,
     multiline_table_reference_commonmark,

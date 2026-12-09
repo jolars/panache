@@ -1,0 +1,72 @@
+---
+source: crates/panache-parser/tests/golden_parser_cases.rs
+expression: cst_output
+---
+DOCUMENT@0..142
+  LIST@0..142
+    LIST_ITEM@0..133
+      LIST_MARKER@0..1 "-"
+      WHITESPACE@1..2 " "
+      PLAIN@2..9
+        TEXT@2..8 "Intro."
+        NEWLINE@8..9 "\n"
+      BLANK_LINE@9..10
+        BLANK_LINE@9..10 "\n"
+      BLOCK_QUOTE@10..133
+        WHITESPACE@10..12 "  "
+        BLOCK_QUOTE_MARKER@12..13 ">"
+        WHITESPACE@13..14 " "
+        MULTILINE_TABLE@14..133
+          TABLE_SEPARATOR@14..30
+            TABLE_SEP_DASHES@14..29 "---------------"
+            NEWLINE@29..30 "\n"
+          TABLE_HEADER@30..40
+            LINE_PREFIX@30..32 "  "
+            LINE_PREFIX@32..33 ">"
+            LINE_PREFIX@33..34 " "
+            TABLE_CELL@34..39
+              TEXT@34..39 "Items"
+            NEWLINE@39..40 "\n"
+          TABLE_SEPARATOR@40..60
+            LINE_PREFIX@40..42 "  "
+            LINE_PREFIX@42..43 ">"
+            LINE_PREFIX@43..44 " "
+            TABLE_SEP_DASHES@44..59 "---------------"
+            NEWLINE@59..60 "\n"
+          TABLE_ROW@60..101
+            LINE_PREFIX@60..62 "  "
+            LINE_PREFIX@62..63 ">"
+            LINE_PREFIX@63..64 " "
+            TABLE_CELL@64..78
+              TEXT@64..78 "One wraps here"
+            NEWLINE@78..79 "\n"
+            LINE_PREFIX@79..81 "  "
+            LINE_PREFIX@81..82 ">"
+            LINE_PREFIX@82..83 " "
+            TEXT@83..100 "onto another line"
+            NEWLINE@100..101 "\n"
+          BLANK_LINE@101..105
+            LINE_PREFIX@101..103 "  "
+            LINE_PREFIX@103..104 ">"
+            BLANK_LINE@104..105 "\n"
+          TABLE_ROW@105..113
+            LINE_PREFIX@105..107 "  "
+            LINE_PREFIX@107..108 ">"
+            LINE_PREFIX@108..109 " "
+            TABLE_CELL@109..112
+              TEXT@109..112 "Two"
+            NEWLINE@112..113 "\n"
+          TABLE_SEPARATOR@113..133
+            LINE_PREFIX@113..115 "  "
+            LINE_PREFIX@115..116 ">"
+            LINE_PREFIX@116..117 " "
+            TABLE_SEP_DASHES@117..132 "---------------"
+            NEWLINE@132..133 "\n"
+    BLANK_LINE@133..134
+      BLANK_LINE@133..134 "\n"
+    LIST_ITEM@134..142
+      LIST_MARKER@134..135 "-"
+      WHITESPACE@135..136 " "
+      PLAIN@136..142
+        TEXT@136..141 "Next."
+        NEWLINE@141..142 "\n"

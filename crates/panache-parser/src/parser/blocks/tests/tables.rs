@@ -221,10 +221,10 @@ fn single_column_table_needs_its_closer_before_the_div_closer() {
 
 /// The bound is gated on a div being open *outside* the container: pandoc
 /// raises its div level when the opening fence is parsed, so a stray `:::`
-/// with no div to close is collected as ordinary content. Here
-/// `pandoc -f markdown -t native` puts the fence in the table as a row.
+/// with no div to close is collected as ordinary content. Here Pandoc puts
+/// the fence in the multiline table's header alongside `x`.
 #[test]
-fn stray_div_closer_in_a_definition_body_stays_a_table_row() {
+fn stray_div_closer_in_a_definition_body_stays_in_the_table_header() {
     let input = "Term\n\n:   body\n\n    --\n    x\n:::\n--\ny\n--\n";
     let node = parse_blocks(input);
 
@@ -233,11 +233,12 @@ fn stray_div_closer_in_a_definition_body_stays_a_table_row() {
         input,
         "parser must remain lossless"
     );
-    let table = first_of(&node, SyntaxKind::SIMPLE_TABLE).expect("table in the body");
+    let table = first_of(&node, SyntaxKind::MULTILINE_TABLE).expect("table in the body");
+    let header = first_of(&table, SyntaxKind::TABLE_HEADER).expect("table header");
     assert!(
-        table.text().to_string().contains(":::"),
-        "with no div open the fence is a row: {}",
-        table.text()
+        header.text().to_string().contains(":::"),
+        "with no div open the fence is part of the header: {}",
+        header.text()
     );
 }
 
@@ -1031,6 +1032,15 @@ fn multiline_table_in_a_fenced_div_ends_at_the_closer() {
         "the div closes at its own fence: {}",
         div.text()
     );
+}
+
+#[test]
+fn one_column_multiline_table_requires_a_body() {
+    let input = "--------\nHeader\n--------\n--------\n";
+    let node = parse_blocks(input);
+
+    assert!(first_of(&node, SyntaxKind::MULTILINE_TABLE).is_none());
+    assert!(first_of(&node, SyntaxKind::SIMPLE_TABLE).is_some());
 }
 
 /// `pandoc -f markdown -t native`: the run ends at `- next`, so the

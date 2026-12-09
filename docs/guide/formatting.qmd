@@ -314,6 +314,9 @@ recognizes them as tables.
 A caption above a table stays there when the preceding paragraph begins with
 caption-like text.
 
+A single-column multiline table uses one run of dashes for each border and for
+the line below the header. Separate body rows with blank lines.
+
 For multiline tables, Panache finds cell boundaries using the column positions
 after tabs have been expanded. When inline code is joined onto a single line,
 Panache removes any continuation lines in the row that this leaves empty, even

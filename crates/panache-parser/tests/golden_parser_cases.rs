@@ -1548,6 +1548,7 @@ golden_test_cases!(
     multiline_table_headerless_single_column,
     multiline_table_headerless_single_column_doc_start,
     multiline_table_headerless_single_column_no_closer,
+    multiline_table_single_column_header,
     multiline_table_in_list_blockquote,
     multiline_table_one_dash_not_a_table,
     multiline_table_two_dash_full_width,

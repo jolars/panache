@@ -360,6 +360,23 @@ fn omits_unsupported_actions_and_current_style() {
 }
 
 #[test]
+fn round_trips_a_single_column_pipe_table_through_multiline() {
+    let uri = "file:///table.qmd";
+    let pipe = "| Header |\n| :----- |\n| Row #1 |\n| Row #2 |\n";
+    let mut server = TestLspServer::new();
+    server.open_document(uri, pipe, "quarto");
+    let to_multiline = action_by_title(&server, uri, 0, "Convert to multiline table")
+        .expect("convert the single-column pipe table to multiline");
+    let multiline = apply(pipe, &to_multiline);
+
+    server.close_document(uri);
+    server.open_document(uri, &multiline, "quarto");
+    let to_pipe = action_by_title(&server, uri, 1, "Convert to pipe table")
+        .expect("convert the single-column multiline table to pipe");
+    assert_eq!(apply(&multiline, &to_pipe), pipe);
+}
+
+#[test]
 fn converts_simple_and_multiline_tables_to_pipe() {
     for source in [
         "A     B\n----- -----\none   two\n",

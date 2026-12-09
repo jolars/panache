@@ -3366,7 +3366,15 @@ fn scan_multiline_table(
             break;
         }
 
-        if is_full_width_start && is_column_separator(line) && !found_column_sep {
+        // A single dash run can divide a one-column header from its body.
+        // After blank-separated rows, it can instead close a headerless table.
+        if is_full_width_start
+            && !found_column_sep
+            && (is_column_separator(line)
+                || (!found_blank_line
+                    && pos > start_pos + 1
+                    && try_parse_multiline_separator(line).is_some()))
+        {
             found_column_sep = true;
             column_sep_pos = pos;
             has_header = pos > start_pos + 1; // Has header if there's content before column sep
@@ -3374,7 +3382,10 @@ fn scan_multiline_table(
             // Pandoc requires the first body row immediately after the header
             // separator. Otherwise a simple table's footer can become a header
             // separator and pull later paragraphs into the table.
-            if pos >= lines.len() || window.line(pos).trim().is_empty() {
+            if pos >= lines.len()
+                || window.line(pos).trim().is_empty()
+                || is_multiline_border(window.line(pos))
+            {
                 return None;
             }
             continue;
