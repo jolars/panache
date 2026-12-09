@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 
 use lsp_types::{Range, TextEdit};
+use rowan::Direction;
 
 use crate::syntax::{AstNode, Link, ReferenceDefinition, SyntaxNode};
 use crate::utils::normalize_label;
@@ -40,7 +41,7 @@ pub fn can_convert_to_reference(link: &Link) -> bool {
 /// Convert a reference-style link at `link` to inline style.
 ///
 /// Emits up to two edits:
-/// 1. Replace `[text][label]` (or `[text][]`/`[text]`) with `[text](url "title")`.
+/// 1. Replace the reference suffix with `(url "title")`.
 /// 2. Delete the reference definition line if the converted occurrence was
 ///    its only consumer.
 pub fn convert_to_inline(link: &Link, tree: &SyntaxNode, text: &str) -> Vec<TextEdit> {
@@ -57,20 +58,14 @@ pub fn convert_to_inline(link: &Link, tree: &SyntaxNode, text: &str) -> Vec<Text
     };
     let title = definition.title();
 
-    let link_text_content = link.text().map(|t| t.text_content()).unwrap_or_default();
-    let new_inline = match title.as_deref() {
-        Some(t) if !t.is_empty() => format!("[{}]({} \"{}\")", link_text_content, url, t),
-        _ => format!("[{}]({})", link_text_content, url),
+    let suffix = match title.as_deref() {
+        Some(t) if !t.is_empty() => format!("({url} \"{t}\")"),
+        _ => format!("({url})"),
     };
-
-    let link_range = link.syntax().text_range();
-    let mut edits = vec![TextEdit {
-        range: Range {
-            start: offset_to_position(&index, link_range.start().into()),
-            end: offset_to_position(&index, link_range.end().into()),
-        },
-        new_text: new_inline,
-    }];
+    let Some(edit) = link_suffix_edit(link, &index, suffix) else {
+        return vec![];
+    };
+    let mut edits = vec![edit];
 
     if count_label_uses(tree, &label) == 1 {
         let def_node = definition.syntax();
@@ -108,8 +103,6 @@ pub fn convert_to_reference(link: &Link, tree: &SyntaxNode, text: &str) -> Vec<T
         return vec![];
     };
 
-    let link_text_content = link.text().map(|t| t.text_content()).unwrap_or_default();
-
     let defs: Vec<ReferenceDefinition> = tree
         .descendants()
         .filter_map(ReferenceDefinition::cast)
@@ -131,18 +124,15 @@ pub fn convert_to_reference(link: &Link, tree: &SyntaxNode, text: &str) -> Vec<T
     });
 
     let label = reuse.unwrap_or_else(|| {
+        let link_text = link.text().map(|t| t.text_content()).unwrap_or_default();
         let existing: HashSet<String> = defs.iter().map(|d| normalize_label(&d.label())).collect();
-        generate_label(&link_text_content, &url, &existing)
+        generate_label(&link_text, &url, &existing)
     });
 
-    let link_range = link.syntax().text_range();
-    let mut edits = vec![TextEdit {
-        range: Range {
-            start: offset_to_position(&index, link_range.start().into()),
-            end: offset_to_position(&index, link_range.end().into()),
-        },
-        new_text: format!("[{}][{}]", link_text_content, label),
-    }];
+    let Some(edit) = link_suffix_edit(link, &index, format!("[{label}]")) else {
+        return vec![];
+    };
+    let mut edits = vec![edit];
 
     // If we reused an existing def, we're done.
     if defs
@@ -173,6 +163,28 @@ pub fn convert_to_reference(link: &Link, tree: &SyntaxNode, text: &str) -> Vec<T
     });
 
     edits
+}
+
+/// Replace the destination or reference suffix, preserving the bracketed text and attributes.
+fn link_suffix_edit(link: &Link, index: &LineIndex, new_text: String) -> Option<TextEdit> {
+    let closing_bracket = link
+        .text()?
+        .syntax()
+        .siblings_with_tokens(Direction::Next)
+        .filter_map(|element| element.into_token())
+        .find(|token| token.text() == "]")?;
+    let end = link
+        .attributes()
+        .map(|attributes| attributes.syntax().text_range().start())
+        .unwrap_or_else(|| link.syntax().text_range().end());
+
+    Some(TextEdit {
+        range: Range {
+            start: offset_to_position(index, closing_bracket.text_range().end().into()),
+            end: offset_to_position(index, end.into()),
+        },
+        new_text,
+    })
 }
 
 fn find_definition(tree: &SyntaxNode, label: &str) -> Option<ReferenceDefinition> {
@@ -322,7 +334,7 @@ mod tests {
         let link = link_at(&tree, offset);
         let edits = convert_to_reference(&link, &tree, input);
         assert_eq!(edits.len(), 2);
-        assert_eq!(edits[0].new_text, "[the docs][the-docs]");
+        assert_eq!(edits[0].new_text, "[the-docs]");
         assert!(
             edits[1]
                 .new_text
@@ -338,7 +350,7 @@ mod tests {
         let link = link_at(&tree, offset);
         let edits = convert_to_reference(&link, &tree, input);
         assert_eq!(edits.len(), 1, "reused existing def — no new def needed");
-        assert_eq!(edits[0].new_text, "[the docs][home]");
+        assert_eq!(edits[0].new_text, "[home]");
     }
 
     #[test]
@@ -363,7 +375,7 @@ mod tests {
         // First link converted: slug "docs".
         let first = link_at(&tree, input.find("[Docs]").unwrap() + 2);
         let edits1 = convert_to_reference(&first, &tree, input);
-        assert_eq!(edits1[0].new_text, "[Docs][docs]");
+        assert_eq!(edits1[0].new_text, "[docs]");
 
         // Re-parse with the first def appended, then convert the second.
         let after_first =
@@ -372,7 +384,7 @@ mod tests {
         let second = link_at(&tree2, after_first.find("[docs](").unwrap() + 2);
         let edits2 = convert_to_reference(&second, &tree2, after_first);
         // "docs" collides with the existing def (different URL), so we expect "docs-2".
-        assert_eq!(edits2[0].new_text, "[docs][docs-2]");
+        assert_eq!(edits2[0].new_text, "[docs-2]");
     }
 
     #[test]
@@ -383,7 +395,7 @@ mod tests {
         let link = link_at(&tree, offset);
         let edits = convert_to_inline(&link, &tree, input);
         assert_eq!(edits.len(), 2);
-        assert_eq!(edits[0].new_text, "[docs](https://example.com/)");
+        assert_eq!(edits[0].new_text, "(https://example.com/)");
         assert_eq!(edits[1].new_text, ""); // def deletion
     }
 
@@ -395,7 +407,7 @@ mod tests {
         let link = link_at(&tree, offset);
         let edits = convert_to_inline(&link, &tree, input);
         assert_eq!(edits.len(), 1, "shared def stays in place");
-        assert_eq!(edits[0].new_text, "[a](https://example.com/)");
+        assert_eq!(edits[0].new_text, "(https://example.com/)");
     }
 
     #[test]
@@ -405,6 +417,6 @@ mod tests {
         let offset = input.find("[a]").unwrap() + 1;
         let link = link_at(&tree, offset);
         let edits = convert_to_inline(&link, &tree, input);
-        assert_eq!(edits[0].new_text, "[a](https://example.com/ \"Title\")");
+        assert_eq!(edits[0].new_text, "(https://example.com/ \"Title\")");
     }
 }

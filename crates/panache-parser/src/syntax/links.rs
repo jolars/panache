@@ -99,20 +99,24 @@ impl AstNode for LinkText {
 }
 
 impl LinkText {
-    /// Returns the text content.
+    /// Returns the text content with line breaks represented by spaces.
     pub fn text_content(&self) -> String {
-        super::ast::visible_text_tokens(&self.0)
-            .filter(|token| token.kind() == SyntaxKind::TEXT)
-            .map(|token| token.text().to_string())
-            .collect()
+        let mut text = String::new();
+        for token in super::ast::visible_text_tokens(&self.0) {
+            match token.kind() {
+                SyntaxKind::TEXT => text.push_str(token.text()),
+                SyntaxKind::NEWLINE | SyntaxKind::HARD_LINE_BREAK => text.push(' '),
+                _ => {}
+            }
+        }
+        text
     }
 
     /// Returns the source label without container prefixes, used for
     /// reference-label matching.
     ///
-    /// Unlike [`text_content`](Self::text_content), which collects only `TEXT`
-    /// tokens and therefore drops inline markup, this preserves the label
-    /// markup. That matters for shortcut/collapsed reference links whose
+    /// This preserves inline markup, which [`text_content`](Self::text_content)
+    /// omits. That matters for shortcut/collapsed reference links whose
     /// label parses as inline structure (e.g. a code span `` [`insta`] ``):
     /// the reference definition stores its label as raw text, and the parser's
     /// refdef map matches on raw text, so usage-side label extraction must do

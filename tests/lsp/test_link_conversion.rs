@@ -35,7 +35,7 @@ fn offers_convert_inline_link_to_reference() {
         .and_then(|m| m.values().next())
         .expect("workspace edits");
     assert_eq!(edits.len(), 2, "in-place rewrite + new refdef");
-    assert_eq!(edits[0].new_text, "[the docs][the-docs]");
+    assert_eq!(edits[0].new_text, "[the-docs]");
     assert!(
         edits[1]
             .new_text
@@ -62,7 +62,7 @@ fn offers_convert_reference_link_to_inline_and_drops_orphan_def() {
         .and_then(|m| m.values().next())
         .expect("workspace edits");
     assert_eq!(edits.len(), 2, "in-place rewrite + def deletion");
-    assert_eq!(edits[0].new_text, "[docs](https://example.com/)");
+    assert_eq!(edits[0].new_text, "(https://example.com/)");
     assert_eq!(edits[1].new_text, "", "deletes the orphaned def line");
 }
 
@@ -106,5 +106,41 @@ fn inline_to_reference_reuses_existing_def() {
         .and_then(|m| m.values().next())
         .expect("workspace edits");
     assert_eq!(edits.len(), 1, "matching url+title — reuse existing def");
-    assert_eq!(edits[0].new_text, "[the docs][home]");
+    assert_eq!(edits[0].new_text, "[home]");
+}
+
+#[test]
+fn link_conversion_preserves_multiline_text() {
+    let uri = "file:///test.md";
+    let cases = [
+        (
+            "Convert to reference link",
+            "> [This is an\n> *inline link*](https://example.com)\n",
+            "(https://example.com)",
+            "[this-is-an-inline-link]",
+        ),
+        (
+            "Convert to inline link",
+            "> [This is an\r\n> *inline link*][example]\r\n\r\n[example]: https://example.com\r\n",
+            "[example]",
+            "(https://example.com)",
+        ),
+    ];
+    for (title, content, old_suffix, new_suffix) in cases {
+        let mut server = TestLspServer::new();
+        server.open_document(uri, content, "markdown");
+        let actions = server.get_code_actions(uri, 0, 5, 0, 5).unwrap();
+        let action = find_action_title(&actions, title).unwrap();
+        let changes = action.edit.as_ref().unwrap().changes.as_ref().unwrap();
+        let edit = &changes[&uri.parse::<Uri>().unwrap()][0];
+
+        // The edit begins after the closing bracket on the continuation line.
+        assert_eq!(edit.range.start, Position::new(1, 16), "{title}");
+        assert_eq!(
+            edit.range.end,
+            Position::new(1, 16 + old_suffix.len() as u32),
+            "{title}"
+        );
+        assert_eq!(edit.new_text, new_suffix, "{title}");
+    }
 }

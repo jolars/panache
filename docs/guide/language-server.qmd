@@ -212,10 +212,12 @@ Convert heading references
 
 Convert link styles
 :   Toggle a single link between inline `[text](url)` and reference
-    `[text][label]` form. When converting to reference style, an existing
-    definition with the same URL and title is reused; otherwise a new definition
-    is appended (label slugged from the link text). When converting back, the
-    definition is deleted only if the converted link was its last use.
+    `[text][label]` form. Both actions preserve line breaks and inline
+    formatting in the link text. When converting to reference style, Panache
+    reuses a definition with the same URL and title if one exists. Otherwise it
+    appends a new definition with a label based on the link text. When
+    converting back, Panache deletes the definition only if the converted link
+    was its last use.
 
 Trigger code actions:
 
