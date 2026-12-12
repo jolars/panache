@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.38.0](https://github.com/jolars/panache/compare/panache-parser-v0.37.1...panache-parser-v0.38.0) (2026-12-12)
+
+### Features
+
+- **lsp:** add pipe table width distribution actions ([`d1513f1`](https://github.com/jolars/panache/commit/d1513f1e48c1bc2c61f038daa2417a34c0def6b0)), refs [#677](https://github.com/jolars/panache/issues/677)
+
+### Bug Fixes
+
+- **lsp:** preserve multiline link text during conversion ([`a2f0c42`](https://github.com/jolars/panache/commit/a2f0c42d0090f592331f74f6252d77e96dba1b67)), fixes [#680](https://github.com/jolars/panache/issues/680)
+- **parser:** parse headed single-column multiline tables ([`db1837a`](https://github.com/jolars/panache/commit/db1837a0796661694e876f26aab2e288d81340cb)), fixes [#679](https://github.com/jolars/panache/issues/679)
+
 ## [0.37.1](https://github.com/jolars/panache/compare/panache-parser-v0.37.0...panache-parser-v0.37.1) (2026-12-08)
 
 ### Bug Fixes

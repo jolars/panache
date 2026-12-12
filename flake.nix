@@ -21,7 +21,7 @@
 
         panache = pkgs.rustPlatform.buildRustPackage {
           pname = "panache";
-          version = "3.20.1";
+          version = "3.21.0";
 
           src = ./.;
 
