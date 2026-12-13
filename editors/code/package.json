@@ -252,11 +252,6 @@
     "@azure/identity": {
       "@azure/msal-node": "^7.1.0"
     },
-    "@vscode/vsce": {
-      "minimatch": "^11.0.9"
-    },
-    "vscode-languageclient": {
-      "minimatch": "^11.0.0"
-    }
+    "minimatch": "^11.0.10"
   }
 }
