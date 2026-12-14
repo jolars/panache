@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.21.0](https://github.com/jolars/panache/compare/panache-code-v3.20.1...panache-code-v3.21.0) (2026-12-14)
+
+### Bug Fixes
+
+- **deps:** patch vulnerable extension glob matcher ([`2bedb75`](https://github.com/jolars/panache/commit/2bedb75811f6d8ef029e91e55ff692c7bad60bdf))
+
+### Dependencies
+
+- updated panache to v3.21.0
+
 ## [3.20.1](https://github.com/jolars/panache/compare/panache-code-v3.20.0...panache-code-v3.20.1) (2026-12-08)
 
 ### Dependencies

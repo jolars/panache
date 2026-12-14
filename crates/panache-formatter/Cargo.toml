@@ -1,6 +1,6 @@
 [package]
 name = "panache-formatter"
-version = "0.31.1"
+version = "0.32.0"
 edition.workspace = true
 rust-version.workspace = true
 include = [
@@ -21,7 +21,7 @@ categories = ["text-processing"]
 [dependencies]
 dirs = { workspace = true, optional = true }
 globset = { workspace = true, optional = true }
-panache-parser = { path = "../panache-parser", version = "0.37.1" }
+panache-parser = { path = "../panache-parser", version = "0.38.0" }
 log = { version = "0.4.31", features = ["release_max_level_debug"] }
 rowan = "0.17.0"
 serde = { version = "1.0.228", features = ["derive"], optional = true }

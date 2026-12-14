@@ -1,5 +1,26 @@
 # Changelog
 
+## [3.21.0](https://github.com/jolars/panache/compare/v3.20.1...v3.21.0) (2026-12-14)
+
+### Features
+
+- **formatter:** add display math and sentence wrapping options ([`e3245b6`](https://github.com/jolars/panache/commit/e3245b65b5d3272ca1bd9ec64ab0021aff6d4596))
+- expose config loading and notebook rewriting in the formatter ([`d1707b0`](https://github.com/jolars/panache/commit/d1707b0e11d6f6a1792615668dee2ed56258fa03))
+- **lsp:** add pipe table width distribution actions ([`d1513f1`](https://github.com/jolars/panache/commit/d1513f1e48c1bc2c61f038daa2417a34c0def6b0)), refs [#677](https://github.com/jolars/panache/issues/677)
+- **lsp:** add a code action to align wide pipe tables ([`4a938af`](https://github.com/jolars/panache/commit/4a938afcfa77ca1a0d9bc70eed2646d5ce721dd7)), closes [#677](https://github.com/jolars/panache/issues/677)
+
+### Bug Fixes
+
+- **lint:** skip Quarto chunks with disabled evaluation ([`997f89c`](https://github.com/jolars/panache/commit/997f89c441a20053194313738c9fb34a1923017d)), fixes [#681](https://github.com/jolars/panache/issues/681)
+- **cli:** use local configs when walking input paths ([`ff31bba`](https://github.com/jolars/panache/commit/ff31bbac727bee4a0caaac2f60ed57973bcf8462))
+- **lsp:** preserve multiline link text during conversion ([`a2f0c42`](https://github.com/jolars/panache/commit/a2f0c42d0090f592331f74f6252d77e96dba1b67)), fixes [#680](https://github.com/jolars/panache/issues/680)
+- **parser:** parse headed single-column multiline tables ([`db1837a`](https://github.com/jolars/panache/commit/db1837a0796661694e876f26aab2e288d81340cb)), fixes [#679](https://github.com/jolars/panache/issues/679)
+
+### Dependencies
+
+- updated crates/panache-formatter to v0.32.0
+- updated crates/panache-parser to v0.38.0
+
 ## [3.20.1](https://github.com/jolars/panache/compare/v3.20.0...v3.20.1) (2026-12-08)
 
 ### Bug Fixes

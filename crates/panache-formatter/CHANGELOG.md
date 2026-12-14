@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.32.0](https://github.com/jolars/panache/compare/panache-formatter-v0.31.1...panache-formatter-v0.32.0) (2026-12-14)
+
+### Features
+
+- **formatter:** add display math and sentence wrapping options ([`e3245b6`](https://github.com/jolars/panache/commit/e3245b65b5d3272ca1bd9ec64ab0021aff6d4596))
+- expose config loading and notebook rewriting in the formatter ([`d1707b0`](https://github.com/jolars/panache/commit/d1707b0e11d6f6a1792615668dee2ed56258fa03))
+- **lsp:** add pipe table width distribution actions ([`d1513f1`](https://github.com/jolars/panache/commit/d1513f1e48c1bc2c61f038daa2417a34c0def6b0)), refs [#677](https://github.com/jolars/panache/issues/677)
+- **lsp:** add a code action to align wide pipe tables ([`4a938af`](https://github.com/jolars/panache/commit/4a938afcfa77ca1a0d9bc70eed2646d5ce721dd7)), closes [#677](https://github.com/jolars/panache/issues/677)
+
+### Bug Fixes
+
+- **cli:** use local configs when walking input paths ([`ff31bba`](https://github.com/jolars/panache/commit/ff31bbac727bee4a0caaac2f60ed57973bcf8462))
+
+### Dependencies
+
+- updated crates/panache-parser to v0.38.0
+
 ## [0.31.1](https://github.com/jolars/panache/compare/panache-formatter-v0.31.0...panache-formatter-v0.31.1) (2026-12-08)
 
 ### Bug Fixes
