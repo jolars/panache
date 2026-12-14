@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 
-use panache_formatter::config::FormatterExtensions;
+use crate::config::FormatterExtensions;
 use panache_parser::{Extensions, Flavor};
 
 use super::FormatterDefinition;
@@ -111,7 +111,7 @@ fn known_extension_names_json() -> Vec<serde_json::Value> {
 
 /// Flavor keys shared with configuration parsing.
 fn known_flavor_keys_json() -> Vec<serde_json::Value> {
-    crate::config::KNOWN_FLAVOR_KEYS
+    super::super::KNOWN_FLAVOR_KEYS
         .iter()
         .copied()
         .map(serde_json::Value::from)

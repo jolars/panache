@@ -14,7 +14,7 @@ test = false
 
 [dependencies]
 annotate-snippets.workspace = true
-panache-formatter = { path = "../../crates/panache-formatter", features = ["serde", "schema"] }
+panache-formatter = { path = "../../crates/panache-formatter", features = ["config-file", "notebook", "schema"] }
 panache-parser = { path = "../../crates/panache-parser", features = ["serde", "schema"] }
 dirs.workspace = true
 env_logger.workspace = true

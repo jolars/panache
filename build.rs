@@ -190,7 +190,8 @@ fn generate_external_formatter_table() -> Result<()> {
         return Ok(());
     }
 
-    let presets_path = PathBuf::from("src/config/formatter_presets.rs");
+    let presets_path =
+        PathBuf::from("crates/panache-formatter/src/config_file/formatter_presets.rs");
     let docs_dir = PathBuf::from("docs/reference");
     if !presets_path.exists() || !docs_dir.exists() {
         return Ok(());
@@ -531,7 +532,9 @@ fn main() -> Result<()> {
     generate_external_linter_table()?;
 
     println!("cargo:rerun-if-changed=src/cli.rs");
-    println!("cargo:rerun-if-changed=src/config/formatter_presets.rs");
+    println!(
+        "cargo:rerun-if-changed=crates/panache-formatter/src/config_file/formatter_presets.rs"
+    );
     println!("cargo:rerun-if-changed=src/linter/external_linters.rs");
     println!("cargo:rerun-if-changed=build.rs");
 

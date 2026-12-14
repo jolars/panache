@@ -1,6 +1,10 @@
 pub mod config;
+#[cfg(feature = "config-file")]
+pub mod config_file;
 pub mod directives;
 pub mod formatter;
+#[cfg(feature = "notebook")]
+pub mod notebook;
 pub mod parser;
 pub mod syntax;
 pub mod utils;

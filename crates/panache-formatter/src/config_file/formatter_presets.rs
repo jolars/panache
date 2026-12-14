@@ -1,4 +1,4 @@
-use crate::config::FormatterConfig;
+use super::FormatterConfig;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy)]

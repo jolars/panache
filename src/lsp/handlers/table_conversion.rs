@@ -54,7 +54,7 @@ pub(super) fn code_actions(
     if end < start || end > usize::from(range.end()) {
         return Vec::new();
     }
-    let config = crate::formatter::to_formatter_config(config);
+    let config = config.formatter_config();
     let mut actions = Vec::new();
     if let Table::Pipe(pipe) = &table {
         let rewrites = if let Some(aligned) = align_pipe_table(pipe, &config) {

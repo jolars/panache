@@ -19,17 +19,23 @@ keywords = ["quarto", "pandoc", "markdown", "formatter"]
 categories = ["text-processing"]
 
 [dependencies]
+dirs = { workspace = true, optional = true }
+globset = { workspace = true, optional = true }
 panache-parser = { path = "../panache-parser", version = "0.37.1" }
 log = { version = "0.4.31", features = ["release_max_level_debug"] }
 rowan = "0.17.0"
 serde = { version = "1.0.228", features = ["derive"], optional = true }
 schemars = { version = "1.2.1", optional = true }
+serde_json = { version = "1.0.150", optional = true }
+toml = { workspace = true, optional = true }
 unicode-width = "0.2.2"
 
 [features]
 default = []
 serde = ["dep:serde", "panache-parser/serde"]
-schema = ["serde", "dep:schemars", "panache-parser/schema"]
+schema = ["serde", "dep:schemars", "dep:serde_json", "panache-parser/schema"]
+config-file = ["serde", "dep:dirs", "dep:globset", "dep:toml"]
+notebook = ["dep:serde", "dep:serde_json", "serde_json/raw_value"]
 
 [dev-dependencies]
 badness-formatter = "=0.15.0"

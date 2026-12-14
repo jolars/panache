@@ -1113,6 +1113,8 @@ name = "panache-formatter"
 version = "0.31.1"
 dependencies = [
  "badness-formatter",
+ "dirs",
+ "globset",
  "insta",
  "log",
  "panache-parser",

@@ -21,7 +21,7 @@ is dependency-lean by intent and is consumed as a published crate by
 
 | Path | Role |
 |---|---|
-| `src/config/formatter_presets.rs` | `PRESETS` table of `FormatterPresetMetadata` |
+| `crates/panache-formatter/src/config_file/formatter_presets.rs` | `PRESETS` table of `FormatterPresetMetadata` |
 | `src/linter/external_linters.rs` | Linter preset table + tool output parsing |
 | `src/external_tools_common.rs` | Shared process plumbing, invocation budget, warning de-dup |
 | `src/external_formatters_sync.rs` | Synchronous formatter execution (CLI + LSP) |
@@ -52,7 +52,7 @@ FormatterPresetMetadata {
 - `supported_languages` is matched against the code block's language token, so
   include every alias users actually write (`sh`/`bash`, `r`/`R`).
 
-`build.rs` reruns on `src/config/formatter_presets.rs` and
+`build.rs` reruns on `crates/panache-formatter/src/config_file/formatter_presets.rs` and
 `src/linter/external_linters.rs`, so adding an entry regenerates
 `docs/reference/_formatter-presets-details.qmd` and
 `_linter-presets-details.qmd`. Never hand-edit those.

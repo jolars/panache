@@ -57,15 +57,15 @@ Thanks for your interest in contributing to Panache.
 Several files in the repository are generated. Don't edit them by hand; change
 the source and regenerate.
 
-  | File                                            | Regenerate with                                           |
-  | ----------------------------------------------- | --------------------------------------------------------- |
-  | `CHANGELOG.md`                                  | Nothing --- versionary owns it entirely                   |
-  | `docs/reference/cli.qmd`                        | `cargo build` (from the clap definitions in `src/cli.rs`) |
-  | `docs/reference/_formatter-presets-details.qmd` | `cargo build` (from `src/config/formatter_presets.rs`)    |
-  | `docs/reference/_linter-presets-details.qmd`    | `cargo build` (from `src/linter/external_linters.rs`)     |
-  | `docs/reference/_linter-rules.qmd`              | `task docs:rules` (from rule descriptions and examples)   |
-  | `panache.schema.json`                           | `UPDATE_EXPECTED=1 cargo test config_schema`              |
-  | `docs/guide/benchmarks.qmd`                     | `./benches/generate_docs.sh`                              |
+  | File                                            | Regenerate with                                                                      |
+  | ----------------------------------------------- | ------------------------------------------------------------------------------------ |
+  | `CHANGELOG.md`                                  | Nothing --- versionary owns it entirely                                              |
+  | `docs/reference/cli.qmd`                        | `cargo build` (from the clap definitions in `src/cli.rs`)                            |
+  | `docs/reference/_formatter-presets-details.qmd` | `cargo build` (from `crates/panache-formatter/src/config_file/formatter_presets.rs`) |
+  | `docs/reference/_linter-presets-details.qmd`    | `cargo build` (from `src/linter/external_linters.rs`)                                |
+  | `docs/reference/_linter-rules.qmd`              | `task docs:rules` (from rule descriptions and examples)                              |
+  | `panache.schema.json`                           | `UPDATE_EXPECTED=1 cargo test config_schema`                                         |
+  | `docs/guide/benchmarks.qmd`                     | `./benches/generate_docs.sh`                                                         |
 
 Vendored test corpora (CommonMark `spec.txt`, the pandoc conformance corpus, the
 MyST spec examples, the YAML test suite) are refreshed by the `update-*.sh`
@@ -222,11 +222,11 @@ Panache delegates embedded code blocks to third-party tools such as `ruff`,
 crate never spawns a process.
 
 To add a tool preset, add an entry to the table in
-`src/config/formatter_presets.rs` (or `src/linter/external_linters.rs` for
-linters). `{}` in `args` is the filename placeholder, and `stdin: false` means
-the tool rewrites a temp file in place rather than reading stdin. The
-documentation pages for both preset tables are generated from these files at
-build time.
+`crates/panache-formatter/src/config_file/formatter_presets.rs` (or
+`src/linter/external_linters.rs` for linters). `{}` in `args` is the filename
+placeholder, and `stdin: false` means the tool rewrites a temp file in place
+rather than reading stdin. The documentation pages for both preset tables are
+generated from these files at build time.
 
 The subtle part is offset mapping: the external tool sees dedented code with no
 fence or container prefix, so its reported line and column numbers must be

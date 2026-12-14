@@ -52,7 +52,7 @@ jobs:
 
           [dependencies]
           panache-parser = { path = "$GITHUB_WORKSPACE/crates/panache-parser", features = ["schema"] }
-          panache-formatter = { path = "$GITHUB_WORKSPACE/crates/panache-formatter", features = ["schema"] }
+          panache-formatter = { path = "$GITHUB_WORKSPACE/crates/panache-formatter", features = ["config-file", "notebook", "schema"] }
           EOF
           cd "$consumer"
           cargo +1.89.0 check

@@ -1,14 +1,16 @@
 use std::collections::{BTreeMap, HashMap};
 
+#[cfg(feature = "schema")]
 use schemars::{JsonSchema, Schema};
 use serde::{Deserialize, Deserializer, Serialize};
 
-pub use panache_formatter::SmartPunctuation;
-use panache_formatter::config::{FormatterExtensions, MathArgumentConfig, MathMode};
+pub use crate::SmartPunctuation;
+use crate::config::{FormatterExtensions, MathArgumentConfig, MathMode};
 use panache_parser::{Extensions, Flavor, PandocCompat, ParserOptions};
 
 use super::formatter_presets;
 
+#[cfg(feature = "schema")]
 mod schema_helpers;
 
 /// Configuration for an external code formatter.
@@ -26,7 +28,8 @@ pub struct FormatterConfig {
 }
 
 /// One formatter or a sequence of formatters for a language.
-#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(untagged)]
 pub enum FormatterValue {
     /// A single formatter.
@@ -50,7 +53,8 @@ pub enum FormatterValue {
 /// [formatters.air]
 /// append-args = ["-i", "2"]
 /// ```
-#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Default)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct FormatterDefinition {
     /// Legacy reference to a built-in preset.
@@ -69,7 +73,8 @@ pub struct FormatterDefinition {
     pub code_style_args: Option<BTreeMap<String, Vec<String>>>,
 }
 
-pub(crate) const LINTER_PRESET_NAMES: &[&str] = &[
+/// Names of the built-in external linters supported by the config file.
+pub const LINTER_PRESET_NAMES: &[&str] = &[
     "arity",
     "badness",
     "clippy",
@@ -82,7 +87,8 @@ pub(crate) const LINTER_PRESET_NAMES: &[&str] = &[
 ];
 
 /// Overrides for a built-in external linter preset.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LinterDefinition {
     /// Executable to use instead of the preset command.
@@ -95,7 +101,8 @@ pub struct LinterDefinition {
     pub append_args: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(untagged)]
 enum LinterEntry {
     Mapping(String),
@@ -234,7 +241,8 @@ pub fn default_formatters() -> HashMap<String, FormatterConfig> {
 }
 
 /// Style for formatting math delimiters
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum MathDelimiterStyle {
     /// Preserve original delimiter style (\(...\) stays \(...\), $...$ stays $...$)
@@ -247,7 +255,8 @@ pub enum MathDelimiterStyle {
 }
 
 /// Tab stop handling for formatter output.
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum TabStopMode {
     /// Normalize tabs to spaces (4-column tab stop).
@@ -301,6 +310,7 @@ pub enum NoBreakAbbreviations {
     PerLanguage(std::collections::BTreeMap<String, Vec<String>>),
 }
 
+#[cfg(feature = "schema")]
 impl JsonSchema for NoBreakAbbreviations {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "NoBreakAbbreviations".into()
@@ -328,7 +338,8 @@ impl JsonSchema for NoBreakAbbreviations {
 
 /// Formatting style configuration.
 /// Groups all style-related settings together.
-#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct StyleConfig {
     /// Maximum line width before wrapping. `None` falls back to the deprecated
@@ -347,7 +358,7 @@ pub struct StyleConfig {
     pub math_indent: usize,
     /// Math content formatting and display line-breaking policy. Defaults to
     /// `reflow`.
-    #[schemars(with = "MathMode", transform = stable_math_schema)]
+    #[cfg_attr(feature = "schema", schemars(with = "MathMode", transform = stable_math_schema))]
     pub math: Option<MathMode>,
     /// Explicit positional signatures for TeX math commands. Keys omit the
     /// leading backslash and contain only ASCII letters or `@`.
@@ -355,7 +366,7 @@ pub struct StyleConfig {
     /// Indentation (columns) for top-level pipe, simple, and multiline tables.
     /// Accepts 0--3; grid tables stay flush at column 0 regardless.
     #[serde(deserialize_with = "deserialize_table_indent")]
-    #[schemars(range(min = 0, max = 3))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = 3)))]
     pub table_indent: usize,
     /// Tab stop handling (normalize or preserve)
     pub tab_stops: TabStopMode,
@@ -364,7 +375,7 @@ pub struct StyleConfig {
     /// Horizontal rule rendering: expanded to the line width or compact `---`
     pub horizontal_rule_style: HorizontalRuleStyle,
     /// Source spelling of punctuation. Defaults to preservation for all flavors.
-    #[schemars(with = "SmartPunctuation", transform = smart_punctuation_schema)]
+    #[cfg_attr(feature = "schema", schemars(with = "SmartPunctuation", transform = smart_punctuation_schema))]
     pub smart_punctuation: Option<SmartPunctuation>,
     /// Use panache-native greedy wrapping instead of textwrap.
     pub built_in_greedy_wrap: bool,
@@ -403,6 +414,7 @@ impl StyleConfig {
     // No flavor-specific defaults needed - just use field defaults
 }
 
+#[cfg(feature = "schema")]
 fn stable_math_schema(schema: &mut Schema) {
     schema.insert(
         "default".to_string(),
@@ -410,6 +422,7 @@ fn stable_math_schema(schema: &mut Schema) {
     );
 }
 
+#[cfg(feature = "schema")]
 fn smart_punctuation_schema(schema: &mut Schema) {
     schema.insert(
         "default".to_string(),
@@ -417,16 +430,18 @@ fn smart_punctuation_schema(schema: &mut Schema) {
     );
 }
 
+#[cfg(feature = "schema")]
 fn deprecated_format_math_schema(schema: &mut Schema) {
     schema.remove("default");
 }
 
 /// Deprecated experimental configuration aliases.
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct ExperimentalConfig {
     /// Deprecated: use `[format] math` instead.
-    #[schemars(with = "bool", transform = deprecated_format_math_schema)]
+    #[cfg_attr(feature = "schema", schemars(with = "bool", transform = deprecated_format_math_schema))]
     pub format_math: Option<bool>,
 }
 
@@ -518,6 +533,7 @@ impl LintConfig {
     }
 }
 
+#[cfg(feature = "schema")]
 impl JsonSchema for LintConfig {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "LintConfig".into()
@@ -621,7 +637,8 @@ impl<'de> Deserialize<'de> for LintConfig {
 /// pandoc = "3.9"
 /// quarto = "1.9"
 /// ```
-#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Default)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct CompatConfig {
     /// Pandoc release whose ambiguous-syntax behavior the parser emulates
@@ -636,7 +653,8 @@ pub struct CompatConfig {
 }
 
 /// Internal deserialization struct that allows for optional fields
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct RawConfig {
     /// Path to another config file to inherit from and override (Ruff-style).
@@ -652,7 +670,10 @@ struct RawConfig {
     #[serde(default)]
     flavor: Flavor,
     #[serde(default)]
-    #[schemars(schema_with = "schema_helpers::extensions_schema")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "schema_helpers::extensions_schema")
+    )]
     extensions: Option<toml::Value>,
     /// DEPRECATED top-level alias: use `[format] line-ending` instead. Still
     /// read as a fallback when `[format]` omits it.
@@ -682,7 +703,10 @@ struct RawConfig {
     blank_lines: BlankLines,
     // Language → Formatter(s) mapping (parsed manually as a raw Value).
     #[serde(default)]
-    #[schemars(schema_with = "schema_helpers::formatters_schema")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "schema_helpers::formatters_schema")
+    )]
     formatters: Option<toml::Value>,
 
     /// Max parallel external tool invocations (formatters/linters) per document.
@@ -709,12 +733,18 @@ struct RawConfig {
     extend_include: Vec<String>,
     /// Preferred flavor-to-path-pattern mapping.
     #[serde(default)]
-    #[schemars(schema_with = "schema_helpers::flavors_schema")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "schema_helpers::flavors_schema")
+    )]
     flavors: BTreeMap<String, Vec<String>>,
     /// Deprecated: use `[flavors]`, which groups path patterns by flavor.
     /// This alias may be removed in a major release on or after 2027-03-08.
     #[serde(default)]
-    #[schemars(schema_with = "schema_helpers::deprecated_flavor_overrides_schema")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "schema_helpers::deprecated_flavor_overrides_schema")
+    )]
     flavor_overrides: HashMap<String, Flavor>,
 
     /// Deprecated aliases retained under `[experimental]` for migration.
@@ -1174,6 +1204,7 @@ impl<'de> Deserialize<'de> for Config {
     }
 }
 
+#[cfg(feature = "schema")]
 impl JsonSchema for Config {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "PanacheConfig".into()
@@ -1230,6 +1261,109 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Convert file settings to the formatter's runtime configuration.
+    pub fn formatter_config(&self) -> crate::Config {
+        let line_ending = self.line_ending.as_ref().map(|ending| match ending {
+            LineEnding::Auto => crate::LineEnding::Auto,
+            LineEnding::Lf => crate::LineEnding::Lf,
+            LineEnding::Crlf => crate::LineEnding::Crlf,
+        });
+        let math_delimiter_style = match self.math_delimiter_style {
+            MathDelimiterStyle::Preserve => crate::MathDelimiterStyle::Preserve,
+            MathDelimiterStyle::Dollars => crate::MathDelimiterStyle::Dollars,
+            MathDelimiterStyle::Backslash => crate::MathDelimiterStyle::Backslash,
+        };
+        let tab_stops = match self.tab_stops {
+            TabStopMode::Normalize => crate::TabStopMode::Normalize,
+            TabStopMode::Preserve => crate::TabStopMode::Preserve,
+        };
+        let wrap = self.wrap.as_ref().map(|wrap| match wrap {
+            WrapMode::Preserve => crate::WrapMode::Preserve,
+            WrapMode::Reflow => crate::WrapMode::Reflow,
+            WrapMode::Sentence => crate::WrapMode::Sentence,
+            WrapMode::Semantic => crate::WrapMode::Semantic,
+        });
+        let blank_lines = match self.blank_lines {
+            BlankLines::Preserve => crate::BlankLines::Preserve,
+            BlankLines::Collapse => crate::BlankLines::Collapse,
+        };
+        let horizontal_rule_style = match self.horizontal_rule_style {
+            HorizontalRuleStyle::LineWidth => crate::HorizontalRuleStyle::LineWidth,
+            HorizontalRuleStyle::Compact => crate::HorizontalRuleStyle::Compact,
+        };
+        // Collapse the user-facing flat/per-language shapes into a single
+        // language-keyed map; the formatter normalizes the entries at resolution
+        // time. Keys are lowercased so they match the resolved language code.
+        let no_break_abbreviations = match &self.no_break_abbreviations {
+            None => std::collections::BTreeMap::new(),
+            Some(NoBreakAbbreviations::Flat(list)) => {
+                std::collections::BTreeMap::from([("default".to_string(), list.clone())])
+            }
+            Some(NoBreakAbbreviations::PerLanguage(by_lang)) => by_lang
+                .iter()
+                .map(|(key, list)| (key.to_lowercase(), list.clone()))
+                .collect(),
+        };
+        let formatter_extensions = crate::config::FormatterExtensions {
+            // Keep shared extension behavior aligned with parser-facing extensions.
+            auto_identifiers: self.extensions.auto_identifiers,
+            blank_before_header: self.extensions.blank_before_header,
+            bookdown_references: self.extensions.bookdown_references,
+            east_asian_line_breaks: self.extensions.east_asian_line_breaks,
+            escaped_line_breaks: self.extensions.escaped_line_breaks,
+            gfm_auto_identifiers: self.extensions.gfm_auto_identifiers,
+            quarto_crossrefs: self.extensions.quarto_crossrefs,
+            // Formatter-only smart toggles are owned separately.
+            smart: self.formatter_extensions.smart,
+            smart_quotes: self.formatter_extensions.smart_quotes,
+        };
+
+        let formatters: HashMap<String, Vec<crate::config::FormatterConfig>> = self
+            .formatters
+            .iter()
+            .map(|(lang, entries)| {
+                let mapped_entries = entries
+                    .iter()
+                    .map(|entry| crate::config::FormatterConfig {
+                        cmd: entry.cmd.clone(),
+                        args: entry.args.clone(),
+                        stdin: entry.stdin,
+                    })
+                    .collect();
+                (lang.clone(), mapped_entries)
+            })
+            .collect();
+
+        crate::Config {
+            flavor: self.flavor,
+            parser_extensions: self.extensions.clone(),
+            formatter_extensions,
+            line_ending,
+            line_width: self.line_width,
+            math_indent: self.math_indent,
+            math_signatures: self.math_signatures.clone(),
+            // Derived per document by `resolve_math_signature_scope` below; the
+            // configured signatures alone are not the effective scope.
+            math_signature_scope: Default::default(),
+            math_delimiter_style,
+            table_indent: self.table_indent,
+            tab_stops,
+            tab_width: self.tab_width,
+            wrap,
+            blank_lines,
+            horizontal_rule_style,
+            smart_punctuation: self
+                .smart_punctuation
+                .unwrap_or_else(|| crate::SmartPunctuation::for_flavor(self.flavor)),
+            lang: self.lang.clone(),
+            no_break_abbreviations,
+            formatters,
+            external_max_parallel: self.external_max_parallel,
+            parser: self.parser,
+            math: self.math,
+        }
+    }
+
     pub fn parser_options(&self) -> ParserOptions {
         ParserOptions {
             flavor: self.flavor,
@@ -1243,7 +1377,8 @@ impl Config {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum WrapMode {
     Preserve,
@@ -1252,7 +1387,8 @@ pub enum WrapMode {
     Semantic,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum HorizontalRuleStyle {
     /// Expand horizontal rules to the configured line width (Pandoc-style)
@@ -1261,7 +1397,8 @@ pub enum HorizontalRuleStyle {
     Compact,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum LineEnding {
     Auto,
@@ -1269,7 +1406,8 @@ pub enum LineEnding {
     Crlf,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum BlankLines {
     /// Preserve original blank lines (any number)

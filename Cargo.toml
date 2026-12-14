@@ -85,7 +85,7 @@ required-features = ["cli"]
 
 [dependencies]
 annotate-snippets.workspace = true
-panache-formatter = { path = "crates/panache-formatter", version = "0.31.1", features = ["serde", "schema"] }
+panache-formatter = { path = "crates/panache-formatter", version = "0.31.1", features = ["config-file", "notebook", "schema"] }
 panache-parser = { path = "crates/panache-parser", version = "0.37.1", features = ["serde", "schema"] }
 clap = { version = "4.6.1", features = ["derive", "env"], optional = true }
 dirs.workspace = true
