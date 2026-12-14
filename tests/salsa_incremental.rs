@@ -14,8 +14,8 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use panache::Config;
-use panache::salsa::{
+use panache_dev::Config;
+use panache_dev::salsa::{
     FileConfig, FileText, ParsedDocument, SalsaDb, parse_syntax_errors, parsed_document,
 };
 use rowan::{GreenNode, GreenNodeData, NodeOrToken};
@@ -97,7 +97,7 @@ fn snapshot_text(db: &SalsaDb, file: FileText) -> String {
 }
 
 fn text_of(db: &SalsaDb, file: FileText, config: FileConfig) -> String {
-    panache::SyntaxNode::new_root(parsed_document(db, file, config).green.clone()).to_string()
+    panache_dev::SyntaxNode::new_root(parsed_document(db, file, config).green.clone()).to_string()
 }
 
 /// Replace the first occurrence of `from` with `to`.
@@ -108,14 +108,14 @@ fn edited(text: &str, from: &str, to: &str) -> String {
 /// A config value distinct from the default, for the reuse-key tests.
 fn commonmark_config() -> Config {
     Config {
-        flavor: panache::config::Flavor::CommonMark,
+        flavor: panache_dev::config::Flavor::CommonMark,
         ..Config::default()
     }
 }
 
 /// A full parse of `text` under the default config, for value comparison.
 fn full_parse(text: &str) -> String {
-    panache::parse(text, None).to_string()
+    panache_dev::parse(text, None).to_string()
 }
 
 #[test]
@@ -228,8 +228,9 @@ fn a_refdef_change_refuses_reuse_and_reresolves_distant_references() {
     );
     // The value check that matters: the first block is re-derived, so the
     // now-dangling reference parses the way a full parse of the new text does.
-    let reparsed = panache::SyntaxNode::new_root(parsed_document(&db, file, config).green.clone());
-    let fresh = panache::parse(&after_text, None);
+    let reparsed =
+        panache_dev::SyntaxNode::new_root(parsed_document(&db, file, config).green.clone());
+    let fresh = panache_dev::parse(&after_text, None);
     assert_eq!(format!("{reparsed:#?}"), format!("{fresh:#?}"));
 }
 
@@ -328,7 +329,7 @@ fn reused_errors_match_a_full_parse_around_the_window() {
         db.update_file_text(doc_path("errors"), new_text.clone());
 
         let reused = parse_syntax_errors(&db, file, config).to_vec();
-        let (_, full) = panache::parser::parse_with_errors(&new_text, None);
+        let (_, full) = panache_dev::parser::parse_with_errors(&new_text, None);
         assert_eq!(reused, full, "error vectors diverged {label}");
     }
 }
@@ -355,7 +356,7 @@ fn a_worker_snapshot_reads_a_consistent_tree_while_the_writer_edits() {
             let ok = salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
                 let parsed = parsed_document(&snapshot, file, config);
                 let text = snapshot_text(&snapshot, file);
-                let root = panache::SyntaxNode::new_root(parsed.green.clone());
+                let root = panache_dev::SyntaxNode::new_root(parsed.green.clone());
                 root.to_string() == text
             }));
             if let Ok(consistent) = ok {

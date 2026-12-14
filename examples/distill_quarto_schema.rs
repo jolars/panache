@@ -11,7 +11,7 @@
 
 use std::process::ExitCode;
 
-use panache::linter::quarto_schema::distill::{default_roots, distill};
+use panache_dev::linter::quarto_schema::distill::{default_roots, distill};
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);

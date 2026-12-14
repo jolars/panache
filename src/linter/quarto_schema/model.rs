@@ -9,7 +9,7 @@
 //! cross-references by definition id—so a Quarto version bump produces a small,
 //! reviewable diff.
 //!
-//! Produced at vendor time by the `distill_quarto_schema` bin (driven by
+//! Produced at vendor time by the `distill_quarto_schema` example (driven by
 //! `scripts/update-quarto-schema.sh`) and embedded at build time via
 //! `include_str!` (see [`super`]). The distiller emits exactly these types, so
 //! the committed artifact is guaranteed to deserialize.

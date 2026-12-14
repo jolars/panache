@@ -1,4 +1,4 @@
-use panache::{Config, format, parse};
+use panache_dev::{Config, format, parse};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::env;
@@ -167,7 +167,7 @@ fn run_warm_format_check(set: &FixtureSet, cfg: &Config, cache: &mut BenchCache)
 fn run_cold_lint(set: &FixtureSet, cfg: &Config) {
     for doc in &set.docs {
         let tree = parse(&doc.input, Some(cfg.clone()));
-        let diags = panache::linter::lint(&tree, &doc.input, cfg);
+        let diags = panache_dev::linter::lint(&tree, &doc.input, cfg);
         black_box(diags);
     }
 }
@@ -190,7 +190,7 @@ fn run_warm_lint(set: &FixtureSet, cfg: &Config, cache: &mut BenchCache) {
         }
 
         let tree = parse(&doc.input, Some(cfg.clone()));
-        let diagnostics = panache::linter::lint(&tree, &doc.input, cfg);
+        let diagnostics = panache_dev::linter::lint(&tree, &doc.input, cfg);
         let cached_doc = CachedLintDocumentBench {
             path: key.clone(),
             input: doc.input.clone(),

@@ -2,11 +2,11 @@
 //!
 //! Test files are stored in `tests/linting/*.md` and tested with direct assertions.
 
-use panache::{Config, linter::lint};
+use panache_dev::{Config, linter::lint};
 use std::fs;
 use std::path::Path;
 
-fn lint_file(filename: &str) -> Vec<panache::linter::Diagnostic> {
+fn lint_file(filename: &str) -> Vec<panache_dev::linter::Diagnostic> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("linting")
@@ -15,18 +15,21 @@ fn lint_file(filename: &str) -> Vec<panache::linter::Diagnostic> {
     let input = fs::read_to_string(&path).unwrap_or_else(|_| panic!("Failed to read {}", filename));
 
     let config = Config::default();
-    let tree = panache::parse(&input, Some(config.clone()));
+    let tree = panache_dev::parse(&input, Some(config.clone()));
     lint(&tree, &input, &config)
 }
 
-fn lint_file_with_config(filename: &str, config_toml: &str) -> Vec<panache::linter::Diagnostic> {
+fn lint_file_with_config(
+    filename: &str,
+    config_toml: &str,
+) -> Vec<panache_dev::linter::Diagnostic> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("linting")
         .join(filename);
     let input = fs::read_to_string(&path).unwrap_or_else(|_| panic!("Failed to read {}", filename));
     let config = toml::from_str::<Config>(config_toml).expect("valid config");
-    let tree = panache::parse(&input, Some(config.clone()));
+    let tree = panache_dev::parse(&input, Some(config.clone()));
     lint(&tree, &input, &config)
 }
 
@@ -56,7 +59,7 @@ fn space_before_punctuation_reports_precise_unsafe_edits_by_default() {
         assert_eq!(diagnostic.location.line, 1);
         assert_eq!(&input[diagnostic.location.range], gap);
         let fix = diagnostic.fix.as_ref().expect("punctuation spacing fix");
-        assert_eq!(fix.safety, panache::linter::FixSafety::Unsafe);
+        assert_eq!(fix.safety, panache_dev::linter::FixSafety::Unsafe);
         assert_eq!(fix.edits.len(), 1);
         assert_eq!(fix.edits[0].range, diagnostic.location.range);
         assert!(fix.edits[0].replacement.is_empty());
@@ -790,10 +793,10 @@ fn test_unused_definitions_resolved_across_project_files() {
 
     let input = fs::read_to_string(&doc1).unwrap();
     let config = toml::from_str::<Config>("flavor = \"rmarkdown\"").expect("valid config");
-    let tree = panache::parse(&input, Some(config.clone()));
-    let metadata = panache::metadata::extract_project_metadata(&tree, &doc1).ok();
+    let tree = panache_dev::parse(&input, Some(config.clone()));
+    let metadata = panache_dev::metadata::extract_project_metadata(&tree, &doc1).ok();
     let diagnostics =
-        panache::linter::lint_with_metadata(&tree, &input, &config, metadata.as_ref());
+        panache_dev::linter::lint_with_metadata(&tree, &input, &config, metadata.as_ref());
 
     let unused_labels: Vec<_> = diagnostics
         .iter()
@@ -823,7 +826,7 @@ fn html_unclosed_attribute_reports_precise_warnings() {
         assert_eq!(diagnostic.location.line, line);
         assert_eq!(&input[diagnostic.location.range], quote);
         assert!(diagnostic.message.contains(attribute));
-        assert_eq!(diagnostic.severity, panache::linter::Severity::Warning);
+        assert_eq!(diagnostic.severity, panache_dev::linter::Severity::Warning);
         assert!(diagnostic.fix.is_none());
     }
 }
@@ -854,7 +857,7 @@ fn html_unclosed_attribute_requires_raw_html_even_when_selected() {
 fn html_unclosed_attribute_respects_ignore_directives() {
     let input = "<!-- panache-ignore-start -->\n<a id=\"ignored>\n<!-- panache-ignore-end -->\n\n<a id=\"visible>\n";
     let config = Config::default();
-    let tree = panache::parse(input, Some(config.clone()));
+    let tree = panache_dev::parse(input, Some(config.clone()));
     let diagnostics = lint(&tree, input, &config);
     let issues: Vec<_> = diagnostics
         .iter()
@@ -1154,7 +1157,7 @@ fn test_separate_fenced_div_attribute_blocks() {
     );
     let input = include_str!("linting/issue_584_fenced_div_attributes.md");
     for issue in issues {
-        assert_eq!(issue.severity, panache::linter::Severity::Warning);
+        assert_eq!(issue.severity, panache_dev::linter::Severity::Warning);
         assert_eq!(
             &input[std::ops::Range::<usize>::from(issue.location.range)],
             ":::"
@@ -1249,7 +1252,7 @@ fn test_unspaced_list_marker() {
         .collect();
     assert_eq!(positions, vec![(2, 3), (8, 4)]);
     for diagnostic in issues {
-        assert_eq!(diagnostic.severity, panache::linter::Severity::Warning);
+        assert_eq!(diagnostic.severity, panache_dev::linter::Severity::Warning);
         assert_eq!(&input[diagnostic.location.range], "-\\");
         assert!(diagnostic.fix.is_none());
     }
@@ -1271,7 +1274,7 @@ fn test_unspaced_list_marker_respects_ignore_directives() {
         include_str!("linting/unspaced_list_marker.md")
     );
     let config = Config::default();
-    let tree = panache::parse(&input, Some(config.clone()));
+    let tree = panache_dev::parse(&input, Some(config.clone()));
     let diagnostics = lint(&tree, &input, &config);
     assert!(diagnostics.iter().all(|d| d.code != "unspaced-list-marker"));
 }
@@ -1294,7 +1297,7 @@ fn test_unsupported_metadata_key() {
     assert!(
         issues
             .iter()
-            .all(|d| d.severity == panache::linter::Severity::Error)
+            .all(|d| d.severity == panache_dev::linter::Severity::Error)
     );
     assert!(issues.iter().all(|d| d.fix.is_none()));
     assert!(
@@ -1350,13 +1353,13 @@ fn test_footnote_swallowed_by_bracket() {
 
     // Reference-label form: intent is unambiguous, so the fix is safe.
     let bracket_fix = issues[0].fix.as_ref().expect("bracket form should fix");
-    assert_eq!(bracket_fix.safety, panache::linter::FixSafety::Safe);
+    assert_eq!(bracket_fix.safety, panache_dev::linter::FixSafety::Safe);
     assert_eq!(bracket_fix.edits.len(), 1);
     assert_eq!(bracket_fix.edits[0].replacement, " ");
 
     // Inline-destination form could be a stray caret, so the fix is unsafe.
     let paren_fix = issues[1].fix.as_ref().expect("paren form should fix");
-    assert_eq!(paren_fix.safety, panache::linter::FixSafety::Unsafe);
+    assert_eq!(paren_fix.safety, panache_dev::linter::FixSafety::Unsafe);
 }
 
 #[test]
@@ -1403,7 +1406,7 @@ fn test_reversed_footnote_marker() {
 
     for issue in &issues[..3] {
         let fix = issue.fix.as_ref().expect("marker swap fix");
-        assert_eq!(fix.safety, panache::linter::FixSafety::Unsafe);
+        assert_eq!(fix.safety, panache_dev::linter::FixSafety::Unsafe);
         assert_eq!(fix.edits.len(), 1);
         assert_eq!(fix.edits[0].replacement, "^[");
     }
@@ -1574,7 +1577,7 @@ flavor = "quarto"
     assert!(divergent.iter().all(|d| {
         d.fix
             .as_ref()
-            .is_some_and(|f| f.safety == panache::linter::FixSafety::Unsafe)
+            .is_some_and(|f| f.safety == panache_dev::linter::FixSafety::Unsafe)
     }));
 }
 
@@ -1606,7 +1609,7 @@ fn test_empty_values() {
     assert!(empty.iter().all(|d| {
         d.fix
             .as_ref()
-            .is_some_and(|f| f.safety == panache::linter::FixSafety::Unsafe)
+            .is_some_and(|f| f.safety == panache_dev::linter::FixSafety::Unsafe)
     }));
 }
 
@@ -1615,7 +1618,7 @@ fn narrative_citation_suffix_is_not_an_undefined_reference() {
     let input = include_str!("linting/citation_narrative_suffix_590.md");
     for flavor in ["pandoc", "quarto", "rmarkdown"] {
         let config: Config = toml::from_str(&format!("flavor = \"{flavor}\"\n")).unwrap();
-        let tree = panache::parse(input, Some(config.clone()));
+        let tree = panache_dev::parse(input, Some(config.clone()));
         let diagnostics = lint(&tree, input, &config);
         let missing: Vec<_> = diagnostics
             .iter()
@@ -1638,7 +1641,7 @@ fn narrative_citation_does_not_hide_other_undefined_references() {
         "*em*@a [missing]",
     ] {
         let config = Config::default();
-        let tree = panache::parse(input, Some(config.clone()));
+        let tree = panache_dev::parse(input, Some(config.clone()));
         let diagnostics = lint(&tree, input, &config);
         let missing: Vec<_> = diagnostics
             .iter()
@@ -1656,7 +1659,7 @@ fn narrative_citation_does_not_hide_other_undefined_references() {
 fn narrative_citation_suffix_requires_citations() {
     let input = "@a [missing]";
     let config: Config = toml::from_str("[extensions]\ncitations = false\n").unwrap();
-    let tree = panache::parse(input, Some(config.clone()));
+    let tree = panache_dev::parse(input, Some(config.clone()));
     let diagnostics = lint(&tree, input, &config);
     assert!(
         diagnostics
@@ -1711,7 +1714,7 @@ fn test_malformed_citation() {
     for (diagnostic, (line, span)) in flagged.iter().zip(expected) {
         assert_eq!(diagnostic.location.line, line);
         assert_eq!(&input[diagnostic.location.range], span);
-        assert_eq!(diagnostic.severity, panache::linter::Severity::Warning);
+        assert_eq!(diagnostic.severity, panache_dev::linter::Severity::Warning);
         assert!(diagnostic.fix.is_none());
     }
     assert!(
@@ -1780,7 +1783,7 @@ fn selection_adds_an_opt_in_rule_once_and_keeps_defaults() {
     let config: Config = toml::from_str(
         "[lint]\nextend-select = [\"heading-strip-comments-residue\", \"heading-strip-comments-residue\"]\n",
     ).unwrap();
-    let tree = panache::parse(input, Some(config.clone()));
+    let tree = panache_dev::parse(input, Some(config.clone()));
     let diagnostics = lint(&tree, input, &config);
     assert!(diagnostics.iter().any(|d| d.code == "heading-hierarchy"));
     assert_eq!(
@@ -1799,6 +1802,6 @@ fn selection_does_not_override_flavor_or_extension_requirements() {
         "flavor = \"commonmark\"\n[lint]\nselect = [\"heading-strip-comments-residue\"]\n",
     )
     .unwrap();
-    let tree = panache::parse(input, Some(config.clone()));
+    let tree = panache_dev::parse(input, Some(config.clone()));
     assert!(lint(&tree, input, &config).is_empty());
 }

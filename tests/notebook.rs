@@ -1,4 +1,4 @@
-use panache::{
+use panache_dev::{
     Config,
     config::{Extensions, Flavor, FormatterExtensions},
     format_notebook,
@@ -74,11 +74,11 @@ fn jupyter_math_is_lossless_and_idempotent() {
         "`$foo` and `$bar`\n",
         "![plot](attachment:plot.png)\n",
     ] {
-        let tree = panache::parse(input, Some(config()));
+        let tree = panache_dev::parse(input, Some(config()));
         assert_eq!(tree.text().to_string(), input);
-        let output = panache::format(input, Some(config()), None);
+        let output = panache_dev::format(input, Some(config()), None);
         assert_eq!(
-            panache::format(&output, Some(config()), None),
+            panache_dev::format(&output, Some(config()), None),
             output,
             "{input}"
         );
@@ -88,9 +88,9 @@ fn jupyter_math_is_lossless_and_idempotent() {
 #[test]
 fn jupyter_math_boundaries_match_upstream_examples() {
     // JupyterLab packages/rendermime/test/latex.spec.ts, default MathJax mode.
-    use panache::syntax::SyntaxKind;
+    use panache_dev::syntax::SyntaxKind;
     for input in ["$ /alpha $", "$5 and $10", "$x\n+ y$", r"\\(x * y\\)"] {
-        let tree = panache::parse(input, Some(config()));
+        let tree = panache_dev::parse(input, Some(config()));
         assert_eq!(
             tree.descendants()
                 .filter(|n| n.kind() == SyntaxKind::INLINE_MATH)
@@ -101,7 +101,7 @@ fn jupyter_math_boundaries_match_upstream_examples() {
         assert!(!tree.descendants().any(|n| n.kind() == SyntaxKind::EMPHASIS));
     }
     for input in [r"\(literal\)", "`$foo` and `$bar`", "$x\n\ny$"] {
-        let tree = panache::parse(input, Some(config()));
+        let tree = panache_dev::parse(input, Some(config()));
         assert!(
             !tree
                 .descendants()
@@ -113,10 +113,10 @@ fn jupyter_math_boundaries_match_upstream_examples() {
 
 #[test]
 fn jupyter_math_pipes_stay_inside_table_cells() {
-    use panache::syntax::SyntaxKind;
+    use panache_dev::syntax::SyntaxKind;
 
     let input = "| $a|b$ | note |\n| --- | --- |\n";
-    let tree = panache::parse(input, Some(config()));
+    let tree = panache_dev::parse(input, Some(config()));
     assert_eq!(tree.text().to_string(), input);
     assert!(
         tree.descendants()
@@ -129,7 +129,7 @@ fn jupyter_math_pipes_stay_inside_table_cells() {
 
     let mut disabled = config();
     disabled.extensions.tex_math_jupyter = false;
-    let tree = panache::parse(input, Some(disabled));
+    let tree = panache_dev::parse(input, Some(disabled));
     assert!(
         !tree
             .descendants()
@@ -139,7 +139,7 @@ fn jupyter_math_pipes_stay_inside_table_cells() {
 
 #[test]
 fn jupyter_multiline_math_stays_in_one_table_row() {
-    use panache::syntax::SyntaxKind;
+    use panache_dev::syntax::SyntaxKind;
 
     for input in [
         "| A | B |\n| --- | --- |\n| $x\n+y$ | z |\n",
@@ -153,7 +153,7 @@ fn jupyter_multiline_math_stays_in_one_table_row() {
         "| A | B |\n| --- | --- |\n| $x\ny$ and $z\nw$ | z |\n",
         "- | A | B |\n  | --- | --- |\n  | \\begin{align}x\n  +y\\end{align} | z |\n",
     ] {
-        let tree = panache::parse(input, Some(config()));
+        let tree = panache_dev::parse(input, Some(config()));
         assert_eq!(tree.text().to_string(), input, "{tree:#?}");
         assert_eq!(
             tree.descendants()
@@ -169,21 +169,21 @@ fn jupyter_multiline_math_stays_in_one_table_row() {
             4,
             "{input}\n{tree:#?}"
         );
-        let output = panache::format(input, Some(config()), None);
-        assert_eq!(panache::format(&output, Some(config()), None), output);
+        let output = panache_dev::format(input, Some(config()), None);
+        assert_eq!(panache_dev::format(&output, Some(config()), None), output);
     }
 }
 
 #[test]
 fn jupyter_multiline_table_math_verbatim_preserves_content() {
-    use panache::syntax::{AstNode, DisplayMath, InlineMath};
+    use panache_dev::syntax::{AstNode, DisplayMath, InlineMath};
 
     let cfg = Config {
-        math: panache::MathMode::Verbatim,
+        math: panache_dev::MathMode::Verbatim,
         ..config()
     };
     let contents = |text: &str| {
-        panache::parse(text, Some(cfg.clone()))
+        panache_dev::parse(text, Some(cfg.clone()))
             .descendants()
             .filter_map(|node| {
                 InlineMath::cast(node.clone())
@@ -200,9 +200,12 @@ fn jupyter_multiline_table_math_verbatim_preserves_content() {
     ] {
         let before = contents(input);
         assert_eq!(before.len(), 1);
-        let output = panache::format(input, Some(cfg.clone()), None);
+        let output = panache_dev::format(input, Some(cfg.clone()), None);
         assert_eq!(contents(&output), before, "{input:?} -> {output:?}");
-        assert_eq!(panache::format(&output, Some(cfg.clone()), None), output);
+        assert_eq!(
+            panache_dev::format(&output, Some(cfg.clone()), None),
+            output
+        );
     }
 }
 
@@ -216,9 +219,12 @@ fn jupyter_multiline_table_rows_align_closing_pipes() {
         "| A | B |\n| --- | --- |\n| $$a % comment\n+b$$ | $$c % comment\n+d$$ |\n",
         "| A | B |\n| --- | --- |\n| \\begin{align}x\n+y\\end{align} | z |\n",
     ] {
-        for math in [panache::MathMode::Reflow, panache::MathMode::Verbatim] {
+        for math in [
+            panache_dev::MathMode::Reflow,
+            panache_dev::MathMode::Verbatim,
+        ] {
             let cfg = Config { math, ..config() };
-            let output = panache::format(input, Some(cfg.clone()), None);
+            let output = panache_dev::format(input, Some(cfg.clone()), None);
             let closing_columns: Vec<_> = output
                 .lines()
                 .filter(|line| line.ends_with('|'))
@@ -234,17 +240,17 @@ fn jupyter_multiline_table_rows_align_closing_pipes() {
                     .all(|column| *column == closing_columns[0]),
                 "{math:?}: closing pipes should align:\n{output}"
             );
-            assert_eq!(panache::format(&output, Some(cfg), None), output);
+            assert_eq!(panache_dev::format(&output, Some(cfg), None), output);
         }
     }
 }
 
 #[test]
 fn jupyter_multiline_table_display_math_keeps_comment_boundaries() {
-    use panache::syntax::{AstNode, DisplayMath};
+    use panache_dev::syntax::{AstNode, DisplayMath};
 
     let contents = |text: &str| {
-        panache::parse(text, Some(config()))
+        panache_dev::parse(text, Some(config()))
             .descendants()
             .filter_map(DisplayMath::cast)
             .map(|math| math.content())
@@ -256,15 +262,15 @@ fn jupyter_multiline_table_display_math_keeps_comment_boundaries() {
     ] {
         let before = contents(input);
         assert_eq!(before.len(), 1);
-        let output = panache::format(input, Some(config()), None);
+        let output = panache_dev::format(input, Some(config()), None);
         assert_eq!(contents(&output), before, "{input:?} -> {output:?}");
-        assert_eq!(panache::format(&output, Some(config()), None), output);
+        assert_eq!(panache_dev::format(&output, Some(config()), None), output);
     }
 }
 
 #[test]
 fn jupyter_multiline_math_can_be_a_setext_heading() {
-    use panache::syntax::SyntaxKind;
+    use panache_dev::syntax::SyntaxKind;
 
     for input in [
         "$x\ny$\n---\n",
@@ -275,7 +281,7 @@ fn jupyter_multiline_math_can_be_a_setext_heading() {
         "> - $x\n>   y$\n>   ---\n",
         "- > $x\n  > y$\n  > ===\n",
     ] {
-        let tree = panache::parse(input, Some(config()));
+        let tree = panache_dev::parse(input, Some(config()));
         assert_eq!(tree.text().to_string(), input);
         let heading = tree
             .descendants()
@@ -286,12 +292,12 @@ fn jupyter_multiline_math_can_be_a_setext_heading() {
                 .descendants()
                 .any(|node| node.kind() == SyntaxKind::INLINE_MATH)
         );
-        let output = panache::format(input, Some(config()), None);
-        assert_eq!(panache::format(&output, Some(config()), None), output);
+        let output = panache_dev::format(input, Some(config()), None);
+        assert_eq!(panache_dev::format(&output, Some(config()), None), output);
     }
 
     let input = "$x\ny$ and $z\n---\nw$\n";
-    let tree = panache::parse(input, Some(config()));
+    let tree = panache_dev::parse(input, Some(config()));
     assert_eq!(tree.text().to_string(), input);
     assert!(
         !tree
@@ -302,10 +308,10 @@ fn jupyter_multiline_math_can_be_a_setext_heading() {
 
 #[test]
 fn jupyter_unmatched_double_dollars_keep_markdown_emphasis() {
-    use panache::syntax::SyntaxKind;
+    use panache_dev::syntax::SyntaxKind;
 
     for input in ["$$a *b*$\n", "$$a *b\nc*$\n"] {
-        let tree = panache::parse(input, Some(config()));
+        let tree = panache_dev::parse(input, Some(config()));
         assert_eq!(tree.text().to_string(), input);
         assert!(
             tree.descendants()
@@ -316,7 +322,7 @@ fn jupyter_unmatched_double_dollars_keep_markdown_emphasis() {
             node.kind(),
             SyntaxKind::INLINE_MATH | SyntaxKind::DISPLAY_MATH
         )));
-        let output = panache::format(input, Some(config()), None);
+        let output = panache_dev::format(input, Some(config()), None);
         assert_eq!(
             output,
             input.replace('\n', " ").trim_end().to_string() + "\n"
@@ -326,12 +332,12 @@ fn jupyter_unmatched_double_dollars_keep_markdown_emphasis() {
 
 #[test]
 fn jupyter_empty_math_survives_modes_and_delimiter_normalization() {
-    use panache::MathMode;
-    use panache::config::MathDelimiterStyle;
-    use panache::syntax::SyntaxKind;
+    use panache_dev::MathMode;
+    use panache_dev::config::MathDelimiterStyle;
+    use panache_dev::syntax::SyntaxKind;
 
     let math_counts = |text: &str, cfg: &Config| {
-        let tree = panache::parse(text, Some(cfg.clone()));
+        let tree = panache_dev::parse(text, Some(cfg.clone()));
         [SyntaxKind::INLINE_MATH, SyntaxKind::DISPLAY_MATH].map(|kind| {
             tree.descendants()
                 .filter(|node| node.kind() == kind)
@@ -366,14 +372,14 @@ fn jupyter_empty_math_survives_modes_and_delimiter_normalization() {
                 "Empty $$ $$ display.\n",
                 "| $ $ | $$ $$ |\n| --- | --- |\n",
             ] {
-                let output = panache::format(input, Some(cfg.clone()), None);
+                let output = panache_dev::format(input, Some(cfg.clone()), None);
                 assert_eq!(
                     math_counts(&output, &cfg),
                     math_counts(input, &cfg),
                     "{math:?}, {math_delimiter_style:?}: {input:?} -> {output:?}"
                 );
                 assert_eq!(
-                    panache::format(&output, Some(cfg.clone()), None),
+                    panache_dev::format(&output, Some(cfg.clone()), None),
                     output,
                     "{math:?}, {math_delimiter_style:?}: {input:?}"
                 );
@@ -384,7 +390,7 @@ fn jupyter_empty_math_survives_modes_and_delimiter_normalization() {
 
 #[test]
 fn jupyter_bare_environments_survive_block_like_continuations() {
-    use panache::syntax::SyntaxKind;
+    use panache_dev::syntax::SyntaxKind;
 
     for input in [
         "Here \\begin{align}\n+ x &= y\n\\end{align}\n",
@@ -393,27 +399,27 @@ fn jupyter_bare_environments_survive_block_like_continuations() {
         "- > Here \\begin{align}\n  > + x &= y\n  > \\end{align}\n",
         "- > Here \\begin{custom}\n  > + x &= y\n  > \\end{custom}\n",
     ] {
-        let tree = panache::parse(input, Some(config()));
+        let tree = panache_dev::parse(input, Some(config()));
         assert_eq!(tree.text().to_string(), input);
         assert!(
             tree.descendants()
                 .any(|n| n.kind() == SyntaxKind::LATEX_COMMAND),
             "{input}\n{tree:#?}"
         );
-        let output = panache::format(input, Some(config()), None);
-        assert_eq!(panache::format(&output, Some(config()), None), output);
+        let output = panache_dev::format(input, Some(config()), None);
+        assert_eq!(panache_dev::format(&output, Some(config()), None), output);
     }
 }
 
 #[test]
 fn jupyter_braced_dollars_do_not_end_multiline_math() {
-    use panache::syntax::SyntaxKind;
+    use panache_dev::syntax::SyntaxKind;
 
     for input in [
         "$x + \\def\\foo{$}\n+ y$\n",
         "- $x + \\def\\foo{$}\n  + y$\n",
     ] {
-        let tree = panache::parse(input, Some(config()));
+        let tree = panache_dev::parse(input, Some(config()));
         assert_eq!(tree.text().to_string(), input);
         assert!(
             tree.descendants()
@@ -426,7 +432,7 @@ fn jupyter_braced_dollars_do_not_end_multiline_math() {
 
 #[test]
 fn jupyter_headings_include_matched_multiline_math() {
-    use panache::syntax::SyntaxKind;
+    use panache_dev::syntax::SyntaxKind;
 
     for input in [
         "# $x\n+ y$\n",
@@ -436,7 +442,7 @@ fn jupyter_headings_include_matched_multiline_math() {
         "> - # $x\n>   + y$\n",
         "- > # $x\n  > + y$\n",
     ] {
-        let tree = panache::parse(input, Some(config()));
+        let tree = panache_dev::parse(input, Some(config()));
         assert_eq!(tree.text().to_string(), input);
         let heading = tree
             .descendants()
@@ -449,7 +455,7 @@ fn jupyter_headings_include_matched_multiline_math() {
             "{input}\n{tree:#?}"
         );
         assert_eq!(
-            panache::format(input, Some(config()), None)
+            panache_dev::format(input, Some(config()), None)
                 .matches("$x + y$")
                 .count(),
             1
@@ -460,15 +466,15 @@ fn jupyter_headings_include_matched_multiline_math() {
 #[test]
 fn jupyter_plain_markdown_is_not_a_json_container() {
     let input = "---\ntitle: ordinary prose\n---\n";
-    let tree = panache::parse(input, Some(config()));
+    let tree = panache_dev::parse(input, Some(config()));
     assert!(
         !tree
             .descendants_with_tokens()
-            .any(|element| element.kind() == panache::syntax::SyntaxKind::YAML_METADATA_DELIM)
+            .any(|element| element.kind() == panache_dev::syntax::SyntaxKind::YAML_METADATA_DELIM)
     );
     let input = r#"{"cells": []}"#;
     assert_eq!(
-        panache::format(input, Some(config()), None),
+        panache_dev::format(input, Some(config()), None),
         "{\"cells\": \\[\\]}\n"
     );
 }
@@ -482,10 +488,10 @@ fn jupyter_unclosed_math_does_not_swallow_headings() {
         "Here \\begin{align}\n# Heading\n",
         "- Here \\begin{align}\n  # Heading\n",
     ] {
-        let tree = panache::parse(input, Some(config()));
+        let tree = panache_dev::parse(input, Some(config()));
         assert!(
             tree.descendants()
-                .any(|n| n.kind() == panache::syntax::SyntaxKind::HEADING),
+                .any(|n| n.kind() == panache_dev::syntax::SyntaxKind::HEADING),
             "{input}\n{tree:#?}"
         );
     }
@@ -495,16 +501,16 @@ fn jupyter_unclosed_math_does_not_swallow_headings() {
 fn jupyter_unclosed_dollar_does_not_capture_a_code_fence() {
     for fence in ["```", "~~~"] {
         let input = format!("$unclosed\n{fence}python\nprice = '$5'\n{fence}\n");
-        let tree = panache::parse(&input, Some(config()));
+        let tree = panache_dev::parse(&input, Some(config()));
         assert!(
             tree.descendants()
-                .any(|n| n.kind() == panache::syntax::SyntaxKind::CODE_BLOCK),
+                .any(|n| n.kind() == panache_dev::syntax::SyntaxKind::CODE_BLOCK),
             "{tree:#?}"
         );
         assert!(
             !tree
                 .descendants()
-                .any(|n| n.kind() == panache::syntax::SyntaxKind::INLINE_MATH)
+                .any(|n| n.kind() == panache_dev::syntax::SyntaxKind::INLINE_MATH)
         );
     }
 }
@@ -512,7 +518,7 @@ fn jupyter_unclosed_dollar_does_not_capture_a_code_fence() {
 #[test]
 fn jupyter_backslash_normalization_remains_math() {
     let cfg = Config {
-        math_delimiter_style: panache::config::MathDelimiterStyle::Backslash,
+        math_delimiter_style: panache_dev::config::MathDelimiterStyle::Backslash,
         ..config()
     };
     for (input, marker) in [
@@ -520,19 +526,22 @@ fn jupyter_backslash_normalization_remains_math() {
         ("$$\nx + y\n$$\n", r"\\["),
         ("- $x + y$\n", r"\\("),
     ] {
-        let output = panache::format(input, Some(cfg.clone()), None);
+        let output = panache_dev::format(input, Some(cfg.clone()), None);
         assert!(output.contains(marker), "{output}");
-        assert_eq!(panache::format(&output, Some(cfg.clone()), None), output);
+        assert_eq!(
+            panache_dev::format(&output, Some(cfg.clone()), None),
+            output
+        );
     }
 }
 
 #[test]
 fn jupyter_dollar_normalization_keeps_adjacent_inline_math_separate() {
-    use panache::config::MathDelimiterStyle;
-    use panache::syntax::{AstNode, InlineMath};
+    use panache_dev::config::MathDelimiterStyle;
+    use panache_dev::syntax::{AstNode, InlineMath};
 
     fn contents(text: &str, cfg: &Config) -> Vec<String> {
-        panache::parse(text, Some(cfg.clone()))
+        panache_dev::parse(text, Some(cfg.clone()))
             .descendants()
             .filter_map(InlineMath::cast)
             .map(|math| math.content())
@@ -541,10 +550,10 @@ fn jupyter_dollar_normalization_keeps_adjacent_inline_math_separate() {
 
     let input = include_str!("fixtures/cases/jupyter_math_adjacent_dollars/input.md");
     for math in [
-        panache::MathMode::Reflow,
-        panache::MathMode::Preserve,
-        panache::MathMode::SingleLine,
-        panache::MathMode::Verbatim,
+        panache_dev::MathMode::Reflow,
+        panache_dev::MathMode::Preserve,
+        panache_dev::MathMode::SingleLine,
+        panache_dev::MathMode::Verbatim,
     ] {
         let cfg = Config {
             math,
@@ -553,18 +562,18 @@ fn jupyter_dollar_normalization_keeps_adjacent_inline_math_separate() {
         };
         let before = contents(input, &cfg);
         assert!(!before.is_empty());
-        let output = panache::format(input, Some(cfg.clone()), None);
+        let output = panache_dev::format(input, Some(cfg.clone()), None);
         assert_eq!(contents(&output, &cfg), before, "{math:?}: {output}");
-        assert_eq!(panache::format(&output, Some(cfg), None), output);
+        assert_eq!(panache_dev::format(&output, Some(cfg), None), output);
     }
 }
 
 #[test]
 fn jupyter_display_math_verbatim_preserves_content_across_block_like_lines() {
-    use panache::syntax::{AstNode, DisplayMath};
+    use panache_dev::syntax::{AstNode, DisplayMath};
 
     fn math_contents(text: &str, cfg: &Config) -> Vec<String> {
-        panache::parse(text, Some(cfg.clone()))
+        panache_dev::parse(text, Some(cfg.clone()))
             .descendants()
             .filter_map(DisplayMath::cast)
             .map(|math| math.content())
@@ -572,7 +581,7 @@ fn jupyter_display_math_verbatim_preserves_content_across_block_like_lines() {
     }
 
     let cfg = Config {
-        math: panache::MathMode::Verbatim,
+        math: panache_dev::MathMode::Verbatim,
         // Keep the host's display indent out of this body-preservation check.
         math_indent: 0,
         ..config()
@@ -580,20 +589,20 @@ fn jupyter_display_math_verbatim_preserves_content_across_block_like_lines() {
     let input = include_str!("fixtures/cases/jupyter_math_block_precedence/input.md");
     let before = math_contents(input, &cfg);
     assert!(!before.is_empty());
-    let output = panache::format(input, Some(cfg.clone()), None);
+    let output = panache_dev::format(input, Some(cfg.clone()), None);
     assert_eq!(math_contents(&output, &cfg), before);
 }
 
 #[test]
 fn jupyter_inline_math_verbatim_preserves_content_across_block_like_lines() {
-    use panache::syntax::{AstNode, InlineMath};
+    use panache_dev::syntax::{AstNode, InlineMath};
 
     let cfg = Config {
-        math: panache::MathMode::Verbatim,
+        math: panache_dev::MathMode::Verbatim,
         ..config()
     };
     let math_contents = |text: &str| {
-        panache::parse(text, Some(cfg.clone()))
+        panache_dev::parse(text, Some(cfg.clone()))
             .descendants()
             .filter_map(InlineMath::cast)
             .map(|math| math.content())
@@ -605,8 +614,11 @@ fn jupyter_inline_math_verbatim_preserves_content_across_block_like_lines() {
     ] {
         let before = math_contents(input);
         assert!(!before.is_empty());
-        let output = panache::format(input, Some(cfg.clone()), None);
+        let output = panache_dev::format(input, Some(cfg.clone()), None);
         assert_eq!(math_contents(&output), before);
-        assert_eq!(panache::format(&output, Some(cfg.clone()), None), output);
+        assert_eq!(
+            panache_dev::format(&output, Some(cfg.clone()), None),
+            output
+        );
     }
 }

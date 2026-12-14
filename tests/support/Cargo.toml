@@ -1,0 +1,60 @@
+[package]
+name = "panache-dev"
+version = "0.0.0"
+edition.workspace = true
+rust-version = "1.95"
+publish = false
+
+# Compile the CLI runtime for in-process tests, benchmarks, and examples.
+[lib]
+path = "../../src/runtime.rs"
+doctest = false
+# The binary target runs the shared runtime unit tests.
+test = false
+
+[dependencies]
+annotate-snippets.workspace = true
+panache-formatter = { path = "../../crates/panache-formatter", features = ["serde", "schema"] }
+panache-parser = { path = "../../crates/panache-parser", features = ["serde", "schema"] }
+dirs.workspace = true
+env_logger.workspace = true
+emojis.workspace = true
+flate2.workspace = true
+crossbeam-channel = { workspace = true, optional = true }
+globset.workspace = true
+ignore = { workspace = true, optional = true }
+log.workspace = true
+lsp-server = { workspace = true, optional = true }
+lsp-types = { workspace = true, optional = true }
+memchr.workspace = true
+num_cpus = { workspace = true, optional = true }
+percent-encoding = { workspace = true, optional = true }
+regex.workspace = true
+rowan.workspace = true
+salsa.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+unicode-normalization.workspace = true
+unicode-width.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon.workspace = true
+which.workspace = true
+uuid.workspace = true
+
+[features]
+default = ["cli", "lsp"]
+cli = ["dep:ignore"]
+lsp = [
+    "dep:lsp-server",
+    "dep:lsp-types",
+    "dep:crossbeam-channel",
+    "dep:num_cpus",
+    "dep:percent-encoding",
+]
+
+[build-dependencies]
+flate2.workspace = true

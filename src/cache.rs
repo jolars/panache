@@ -138,7 +138,7 @@ pub struct CliCache {
 }
 
 pub fn resolve_cache_dir_for_cli(
-    cfg: &panache::Config,
+    cfg: &crate::Config,
     explicit_config: Option<&Path>,
     start_dir: &Path,
 ) -> io::Result<PathBuf> {
@@ -171,7 +171,7 @@ where
 
 impl CliCache {
     pub fn open(
-        cfg: &panache::Config,
+        cfg: &crate::Config,
         explicit_config: Option<&Path>,
         start_dir: &Path,
     ) -> io::Result<Option<Self>> {
@@ -219,16 +219,16 @@ impl CliCache {
         Ok(())
     }
 
-    pub fn supports_lint(&self, cfg: &panache::Config) -> bool {
+    pub fn supports_lint(&self, cfg: &crate::Config) -> bool {
         // These tools discover configuration outside Panache's dependency graph.
         // Re-run them so edits to their project or inherited configs take effect.
         // The host also checks parent execution plans after discovering a batch.
         !cfg.linters.values().any(|name| {
-            panache::config::linter_uses_project_config(name, cfg.linter_definitions.get(name))
+            crate::config::linter_uses_project_config(name, cfg.linter_definitions.get(name))
         })
     }
 
-    pub fn supports_format_mode(&self, _cfg: &panache::Config, _mode: FormatCacheMode) -> bool {
+    pub fn supports_format_mode(&self, _cfg: &crate::Config, _mode: FormatCacheMode) -> bool {
         true
     }
 
@@ -236,7 +236,7 @@ impl CliCache {
         format!("{:x}", stable_hash(input))
     }
 
-    pub fn config_fingerprint(cfg: &panache::Config) -> String {
+    pub fn config_fingerprint(cfg: &crate::Config) -> String {
         format!("{:x}", stable_hash(&format!("{cfg:?}")))
     }
 
@@ -329,7 +329,7 @@ fn mode_to_str(mode: FormatCacheMode) -> &'static str {
 }
 
 fn resolve_cache_dir_with_base(
-    cfg: &panache::Config,
+    cfg: &crate::Config,
     explicit_config: Option<&Path>,
     start_dir: &Path,
     global_cache_base: Option<&Path>,
@@ -399,10 +399,10 @@ fn unique_suffix() -> u64 {
 mod tests {
     use super::*;
 
-    fn cache_enabled_config(cache_dir: &Path) -> panache::Config {
-        panache::Config {
+    fn cache_enabled_config(cache_dir: &Path) -> crate::Config {
+        crate::Config {
             cache_dir: Some(cache_dir.to_string_lossy().to_string()),
-            ..panache::Config::default()
+            ..crate::Config::default()
         }
     }
 
@@ -478,7 +478,7 @@ mod tests {
         fs::create_dir_all(&workspace).expect("create workspace");
         let global_base = tmp.path().join("global-cache");
 
-        let cfg = panache::Config::default();
+        let cfg = crate::Config::default();
         let resolved = resolve_cache_dir_with_base(&cfg, None, &workspace, Some(&global_base))
             .expect("resolve cache dir");
         let namespace = workspace_cache_namespace(&workspace).expect("workspace namespace");
@@ -493,7 +493,7 @@ mod tests {
         fs::create_dir_all(&config_dir).expect("create cfg dir");
         let explicit_config = config_dir.join("panache.toml");
 
-        let cfg = panache::Config::default();
+        let cfg = crate::Config::default();
         let resolved =
             resolve_cache_dir_with_base(&cfg, Some(explicit_config.as_path()), tmp.path(), None)
                 .expect("resolve cache dir");
@@ -533,9 +533,9 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let start_dir = tmp.path().join("project");
         fs::create_dir_all(&start_dir).expect("create start dir");
-        let cfg = panache::Config {
+        let cfg = crate::Config {
             cache_dir: Some("cache/custom".to_string()),
-            ..panache::Config::default()
+            ..crate::Config::default()
         };
 
         let resolved =

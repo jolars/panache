@@ -1050,6 +1050,7 @@ dependencies = [
  "lsp-types",
  "memchr",
  "num_cpus",
+ "panache-dev",
  "panache-formatter",
  "panache-parser",
  "percent-encoding",
@@ -1070,6 +1071,41 @@ dependencies = [
  "uuid",
  "which",
  "wincode",
+]
+
+[[package]]
+name = "panache-dev"
+version = "0.0.0"
+dependencies = [
+ "annotate-snippets",
+ "crossbeam-channel",
+ "dirs",
+ "emojis",
+ "env_logger",
+ "flate2",
+ "globset",
+ "ignore",
+ "log",
+ "lsp-server",
+ "lsp-types",
+ "memchr",
+ "num_cpus",
+ "panache-formatter",
+ "panache-parser",
+ "percent-encoding",
+ "rayon",
+ "regex",
+ "rowan 0.17.0",
+ "salsa",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "unicode-normalization",
+ "unicode-width",
+ "uuid",
+ "which",
 ]
 
 [[package]]

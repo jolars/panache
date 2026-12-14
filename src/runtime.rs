@@ -15,7 +15,7 @@ pub mod linter;
 pub mod lsp;
 pub mod metadata;
 pub mod notebook;
-pub use notebook::{NotebookError, format_notebook};
+pub use notebook::format_notebook;
 pub mod parser;
 pub mod range_utils;
 pub mod salsa;
@@ -28,7 +28,6 @@ mod yaml_regions;
 
 pub use config::BlankLines;
 pub use config::Config;
-pub use config::ConfigBuilder;
 pub use config::MathMode;
 #[cfg(not(target_arch = "wasm32"))]
 pub use external_tools_common::init_external_tool_budget;
@@ -37,10 +36,6 @@ pub use external_tools_common::set_warning_color_override;
 pub use formatter::format_tree;
 pub use parser::parse;
 pub use syntax::SyntaxNode;
-
-pub fn markdown_extensions() -> &'static [&'static str] {
-    &["md", "markdown", "mdown", "mkd", "mkdn"]
-}
 
 pub fn all_document_extensions() -> &'static [&'static str] {
     &[
@@ -59,7 +54,7 @@ pub fn all_document_extensions() -> &'static [&'static str] {
 }
 
 #[cfg(debug_assertions)]
-fn init_logger() {
+fn init_format_logger() {
     let _ = env_logger::builder().is_test(true).try_init();
 }
 
@@ -91,32 +86,12 @@ fn apply_line_ending(text: &str, target: &str) -> String {
     }
 }
 
-/// Formats a Quarto document string with the specified configuration.
-///
-/// This is the primary formatting function. It runs synchronously and includes
-/// external formatter support via threads.
-///
-/// # Examples
-///
-/// ```rust
-/// use panache::format;
-///
-/// let cfg = panache::ConfigBuilder::default().line_width(80).build();
-///
-/// let input = "This is a very long line that should be wrapped.";
-/// let formatted = format(input, Some(cfg), None);
-/// ```
-///
-/// # Arguments
-///
-/// * `input` - The Quarto document content to format
-/// * `config` - Optional configuration (defaults to default config)
-/// * `range` - Optional line range (start_line, end_line) to format, 1-indexed and inclusive.
-///   If None, formats entire document. Range will be expanded to complete block boundaries.
+/// Format a document using the CLI configuration and external formatters.
+/// A line range is 1-indexed and inclusive and expands to complete blocks.
 pub fn format(input: &str, config: Option<Config>, range: Option<(usize, usize)>) -> String {
     #[cfg(debug_assertions)]
     {
-        init_logger();
+        init_format_logger();
     }
 
     let config = config.unwrap_or_default();
@@ -182,9 +157,4 @@ pub fn format_with_tree(
 
     // Apply line ending normalization if needed
     apply_line_ending(&out, target_line_ending)
-}
-
-/// Formats a Quarto document string using default configuration.
-pub fn format_with_defaults(input: &str) -> String {
-    format(input, None, None)
 }

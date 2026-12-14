@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lsp_types::TextDocumentContentChangeEvent;
-use panache::lsp::LspTester;
+use panache_dev::lsp::LspTester;
 
 /// Open-document counts to sweep. 100 deliberately exceeds the `built_in_lint_plan`
 /// LRU (64) so we see whether eviction, not memo cost, becomes the bottleneck.

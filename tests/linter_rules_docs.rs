@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use panache::linter::docs::{lint_example, render_catalog};
-use panache::linter::fix::apply_fixes;
-use panache::linter::{FixSafety, all_rules};
+use panache_dev::linter::docs::{lint_example, render_catalog};
+use panache_dev::linter::fix::apply_fixes;
+use panache_dev::linter::{FixSafety, all_rules};
 
 #[test]
 fn every_rule_has_a_description_and_executable_examples() {
@@ -118,7 +118,7 @@ fn fix_examples_respect_safety_and_resolve_the_demonstrated_issue() {
             );
             let source = fixed.output;
             let fixed_diagnostics =
-                panache::linter::docs::lint_example_source(rule.as_ref(), example, &source)
+                panache_dev::linter::docs::lint_example_source(rule.as_ref(), example, &source)
                     .unwrap();
             assert!(
                 fixed_diagnostics.is_empty(),

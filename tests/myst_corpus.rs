@@ -23,8 +23,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use panache::config::{Extensions, Flavor};
-use panache::{Config, format, parse};
+use panache_dev::config::{Extensions, Flavor};
+use panache_dev::{Config, format, parse};
 
 /// `file::title` identifiers for cases that do not yet satisfy losslessness or
 /// idempotency. Populated from the first run; shrinking this set is the point of

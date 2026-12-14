@@ -1,5 +1,5 @@
-use panache::config::{Extensions, Flavor};
-use panache::{Config, format};
+use panache_dev::config::{Extensions, Flavor};
+use panache_dev::{Config, format};
 use std::collections::HashMap;
 
 #[test]
@@ -15,7 +15,7 @@ fn code_style_width_is_scoped_to_each_code_block() {
     };
     config.formatters.insert(
         "r".to_string(),
-        vec![panache::config::get_formatter_preset("arity").unwrap()],
+        vec![panache_dev::config::get_formatter_preset("arity").unwrap()],
     );
 
     let input = "```{r}\n#| code-style:\n#|   line-width: 40\n\nresult <- some_function(first_argument, second_argument)\n```\n\n```{.r code-style=\"{line-width: 80}\"}\nresult <- some_function(first_argument, second_argument)\n```\n\n```{r}\nresult <- some_function(first_argument, second_argument)\n```\n";
@@ -48,7 +48,7 @@ fn document_code_style_defaults_merge_with_block_options() {
     };
     config.formatters.insert(
         "r".to_string(),
-        vec![panache::config::get_formatter_preset("arity").unwrap()],
+        vec![panache_dev::config::get_formatter_preset("arity").unwrap()],
     );
 
     let input = "---\ncode-style:\n  line-width: 40\n  indent-width: 4\n---\n\n```{r}\nresult <- some_function(first_argument, second_argument)\n```\n\n```{r}\n#| code-style: {indent-width: 2}\n\nresult <- some_function(first_argument, second_argument)\n```\n\n```{.r code-style=\"{line-width: 80}\"}\nresult <- some_function(first_argument, second_argument)\n```\n";
@@ -114,7 +114,7 @@ fn ruff_preset_translates_code_style_width() {
     };
     config.formatters.insert(
         "python".to_string(),
-        vec![panache::config::get_formatter_preset("ruff").unwrap()],
+        vec![panache_dev::config::get_formatter_preset("ruff").unwrap()],
     );
 
     let input = "```{python}\n#| code-style:\n#|   line-width: 40\n\nx = some_function(first_argument, second_argument)\n```\n";
@@ -136,7 +136,7 @@ fn code_block_with_shfmt() {
     let mut formatters = HashMap::new();
     formatters.insert(
         "sh".to_string(),
-        vec![panache::config::FormatterConfig {
+        vec![panache_dev::config::FormatterConfig {
             cmd: "shfmt".to_string(),
             args: vec![],
             stdin: true,
@@ -178,7 +178,7 @@ fn formatter_key_resolves_via_language_alias() {
     let mut formatters = HashMap::new();
     formatters.insert(
         "bash".to_string(),
-        vec![panache::config::FormatterConfig {
+        vec![panache_dev::config::FormatterConfig {
             cmd: "shfmt".to_string(),
             args: vec![],
             stdin: true,
@@ -221,7 +221,7 @@ fn identical_blocks_are_deduplicated_and_all_formatted() {
     let mut formatters = HashMap::new();
     formatters.insert(
         "sh".to_string(),
-        vec![panache::config::FormatterConfig {
+        vec![panache_dev::config::FormatterConfig {
             cmd: "shfmt".to_string(),
             args: vec![],
             stdin: true,
@@ -262,7 +262,7 @@ fn code_block_with_external_formatter() {
     let mut formatters = HashMap::new();
     formatters.insert(
         "test".to_string(),
-        vec![panache::config::FormatterConfig {
+        vec![panache_dev::config::FormatterConfig {
             cmd: "tr".to_string(),
             args: vec!["[:lower:]".to_string(), "[:upper:]".to_string()],
             stdin: true,
@@ -300,7 +300,7 @@ fn myst_directive_body_with_external_formatter() {
     let mut formatters = HashMap::new();
     formatters.insert(
         "test".to_string(),
-        vec![panache::config::FormatterConfig {
+        vec![panache_dev::config::FormatterConfig {
             cmd: "tr".to_string(),
             args: vec!["[:lower:]".to_string(), "[:upper:]".to_string()],
             stdin: true,
@@ -344,7 +344,7 @@ fn myst_non_code_directives_preserve_bodies_with_matching_formatter() {
     };
     config.formatters.insert(
         "test".to_string(),
-        vec![panache::config::FormatterConfig {
+        vec![panache_dev::config::FormatterConfig {
             cmd: "tr".to_string(),
             args: vec!["[:lower:]".to_string(), "[:upper:]".to_string()],
             stdin: true,
@@ -378,7 +378,7 @@ fn formatter_args_substitute_lang_placeholder() {
     let mut formatters = HashMap::new();
     formatters.insert(
         "python".to_string(),
-        vec![panache::config::FormatterConfig {
+        vec![panache_dev::config::FormatterConfig {
             cmd: "sed".to_string(),
             args: vec!["s/{lang}/REPL/g".to_string()],
             stdin: true,
@@ -414,7 +414,7 @@ fn untagged_code_block_with_empty_string_formatter_key() {
     let mut formatters = HashMap::new();
     formatters.insert(
         String::new(),
-        vec![panache::config::FormatterConfig {
+        vec![panache_dev::config::FormatterConfig {
             cmd: "tr".to_string(),
             args: vec!["[:lower:]".to_string(), "[:upper:]".to_string()],
             stdin: true,
@@ -510,7 +510,7 @@ fn code_block_with_failing_formatter() {
     let mut formatters = HashMap::new();
     formatters.insert(
         "test".to_string(),
-        vec![panache::config::FormatterConfig {
+        vec![panache_dev::config::FormatterConfig {
             cmd: "false".to_string(), // Always fails
             args: vec![],
             stdin: true,
@@ -542,7 +542,7 @@ fn python_hashpipe_prefix_preserved_with_external_formatter() {
     let mut formatters = HashMap::new();
     formatters.insert(
         "python".to_string(),
-        vec![panache::config::FormatterConfig {
+        vec![panache_dev::config::FormatterConfig {
             cmd: "tr".to_string(),
             args: vec!["[:lower:]".to_string(), "[:upper:]".to_string()],
             stdin: true,
@@ -586,7 +586,7 @@ fn r_air_formats_equals_spacing_in_quarto_r_block() {
     let mut formatters = HashMap::new();
     formatters.insert(
         "r".to_string(),
-        vec![panache::config::FormatterConfig {
+        vec![panache_dev::config::FormatterConfig {
             cmd: "air".to_string(),
             args: vec!["format".to_string(), "{}".to_string()],
             stdin: false,
@@ -626,7 +626,7 @@ fn r_air_preserves_single_blank_line_between_hashpipe_options_and_code() {
     let mut formatters = HashMap::new();
     formatters.insert(
         "r".to_string(),
-        vec![panache::config::FormatterConfig {
+        vec![panache_dev::config::FormatterConfig {
             cmd: "air".to_string(),
             args: vec!["format".to_string(), "{}".to_string()],
             stdin: false,

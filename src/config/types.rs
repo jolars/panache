@@ -1243,62 +1243,6 @@ impl Config {
     }
 }
 
-#[derive(Default, Clone)]
-pub struct ConfigBuilder {
-    config: Config,
-}
-
-impl ConfigBuilder {
-    pub fn math(mut self, mode: MathMode) -> Self {
-        self.config.math = mode;
-        self
-    }
-
-    pub fn math_indent(mut self, indent: usize) -> Self {
-        self.config.math_indent = indent;
-        self
-    }
-
-    pub fn tab_stops(mut self, mode: TabStopMode) -> Self {
-        self.config.tab_stops = mode;
-        self
-    }
-
-    pub fn tab_width(mut self, width: usize) -> Self {
-        self.config.tab_width = width;
-        self
-    }
-
-    pub fn line_width(mut self, width: usize) -> Self {
-        self.config.line_width = width;
-        self
-    }
-
-    pub fn line_ending(mut self, ending: LineEnding) -> Self {
-        self.config.line_ending = Some(ending);
-        self
-    }
-
-    pub fn horizontal_rule_style(mut self, style: HorizontalRuleStyle) -> Self {
-        self.config.horizontal_rule_style = style;
-        self
-    }
-
-    pub fn smart_punctuation(mut self, mode: SmartPunctuation) -> Self {
-        self.config.smart_punctuation = Some(mode);
-        self
-    }
-
-    pub fn blank_lines(mut self, mode: BlankLines) -> Self {
-        self.config.blank_lines = mode;
-        self
-    }
-
-    pub fn build(self) -> Config {
-        self.config
-    }
-}
-
 #[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum WrapMode {

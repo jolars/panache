@@ -1,6 +1,6 @@
 use super::helpers::*;
 use lsp_types::*;
-use panache::syntax::{SyntaxKind, Table};
+use panache_dev::syntax::{SyntaxKind, Table};
 
 fn actions(server: &TestLspServer, uri: &str, line: u32, character: u32) -> Vec<CodeAction> {
     server
@@ -302,7 +302,7 @@ fn offers_three_refactors_and_preserves_surroundings() {
         let result = apply(text, &action);
         assert!(result.starts_with("Before 😀.\n\n"));
         assert!(result.ends_with("\nAfter.\n"));
-        let tree = panache::parse(&result, None);
+        let tree = panache_dev::parse(&result, None);
         let table = tree.descendants().find_map(Table::cast).unwrap();
         assert_eq!(
             table.syntax().kind(),
@@ -329,7 +329,7 @@ fn preserves_nested_prefixes_and_crlf() {
         assert!(result.starts_with("- > "));
         assert!(result.contains("\r\n  > "));
         assert!(result.ends_with("\nAfter.\n"));
-        let tree = panache::parse(&result, None);
+        let tree = panache_dev::parse(&result, None);
         let table = tree.descendants().find_map(Table::cast).unwrap();
         assert!(
             table
@@ -404,7 +404,7 @@ fn converts_simple_and_multiline_tables_to_pipe() {
         if source.contains("three") {
             assert!(result.contains("one three"));
         }
-        let tree = panache::parse(&result, None);
+        let tree = panache_dev::parse(&result, None);
         assert_eq!(
             tree.descendants()
                 .find_map(Table::cast)
@@ -618,9 +618,9 @@ fn keeps_tables_in_their_containers() {
         assert_eq!(actions.len(), 3, "{text}");
         for action in actions {
             let result = apply(text, &action);
-            let original = panache::parse(text, None);
-            let parsed = panache::parse(&result, None);
-            let parent_kinds = |tree: &panache::syntax::SyntaxNode| {
+            let original = panache_dev::parse(text, None);
+            let parsed = panache_dev::parse(&result, None);
+            let parent_kinds = |tree: &panache_dev::syntax::SyntaxNode| {
                 tree.descendants()
                     .find_map(Table::cast)
                     .unwrap()
@@ -737,7 +737,7 @@ fn offers_grid_conversion_for_joined_emoji() {
     assert!(action.disabled.is_none());
     let output = apply(source, &action);
     assert!(output.contains("| 👩‍💻 | ok |"));
-    assert_eq!(panache::format(&output, None, None), output);
+    assert_eq!(panache_dev::format(&output, None, None), output);
 }
 
 #[test]

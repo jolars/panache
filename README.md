@@ -61,6 +61,13 @@ version.
 See [getting started](https://panache.bz/getting-started) for per-platform
 detail and the development version.
 
+## Rust libraries
+
+Use [`panache-parser`](https://docs.rs/panache-parser) to parse documents into
+lossless syntax trees, or
+[`panache-formatter`](https://docs.rs/panache-formatter) to format documents
+from Rust. The `panache` package provides the CLI.
+
 ## Usage
 
 Panache provides a single CLI interface for formatting, linting, and running the

@@ -1,4 +1,4 @@
-use panache::{format, parse};
+use panache_dev::{format, parse};
 use serde::Serialize;
 use std::env;
 use std::fs;
@@ -6,7 +6,7 @@ use std::hint::black_box;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-fn bench_parse(input: &str, config: &panache::Config, iterations: usize) -> Duration {
+fn bench_parse(input: &str, config: &panache_dev::Config, iterations: usize) -> Duration {
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(parse(black_box(input), Some(config.clone())));
@@ -14,7 +14,7 @@ fn bench_parse(input: &str, config: &panache::Config, iterations: usize) -> Dura
     start.elapsed()
 }
 
-fn bench_format(input: &str, config: &panache::Config, iterations: usize) -> Duration {
+fn bench_format(input: &str, config: &panache_dev::Config, iterations: usize) -> Duration {
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(format(black_box(input), Some(config.clone()), None));
@@ -22,12 +22,12 @@ fn bench_format(input: &str, config: &panache::Config, iterations: usize) -> Dur
     start.elapsed()
 }
 
-fn bench_parse_only(input: &str, config: &panache::Config, iterations: usize) -> Duration {
+fn bench_parse_only(input: &str, config: &panache_dev::Config, iterations: usize) -> Duration {
     // Parse once to get the CST, then format repeatedly
     let tree = parse(input, Some(config.clone()));
     let start = Instant::now();
     for _ in 0..iterations {
-        black_box(panache::formatter::format_tree(
+        black_box(panache_dev::formatter::format_tree(
             black_box(&tree),
             config,
             None,
@@ -63,13 +63,13 @@ fn run_benchmark(name: &str, doc_id: &str, input: &str, iterations: usize) -> Be
         .ok()
         .map(|value| {
             if value == "0" || value.eq_ignore_ascii_case("false") {
-                panache::MathMode::Verbatim
+                panache_dev::MathMode::Verbatim
             } else {
-                panache::MathMode::Reflow
+                panache_dev::MathMode::Reflow
             }
         })
         .unwrap_or_default();
-    let config = panache::Config {
+    let config = panache_dev::Config {
         math,
         ..Default::default()
     };
@@ -80,7 +80,7 @@ fn run_benchmark_with_config(
     name: &str,
     doc_id: &str,
     input: &str,
-    config: &panache::Config,
+    config: &panache_dev::Config,
     iterations: usize,
 ) -> BenchmarkResult {
     println!("\n{}", "=".repeat(60));
@@ -146,7 +146,7 @@ fn run_benchmark_with_config(
         line_count: input.lines().count(),
         iterations,
         built_in_greedy_wrap: config.built_in_greedy_wrap,
-        format_math: config.math != panache::MathMode::Verbatim,
+        format_math: config.math != panache_dev::MathMode::Verbatim,
         full_avg_us: full_avg,
         parse_avg_us: parse_avg,
         format_avg_us: format_avg,
@@ -187,9 +187,9 @@ fn main() {
             .as_deref()
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         {
-            let built_in = panache::Config {
+            let built_in = panache_dev::Config {
                 built_in_greedy_wrap: false,
-                ..panache::Config::default()
+                ..panache_dev::Config::default()
             };
             results.push(run_benchmark_with_config(
                 &format!("Selected profile doc ({doc_name}) [built-in-greedy-wrap=false]"),

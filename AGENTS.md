@@ -4,9 +4,10 @@ Use this file for durable, high-signal guidance.
 
 ## Project overview
 
-- Panache is a Rust 2024 workspace with a root `panache` crate (library + CLI).
-- Workspace crates are `crates/panache-parser`, `crates/panache-formatter`, and
-  `crates/panache-wasm`.
+- Panache is a Rust 2024 workspace with a binary-only root `panache` crate.
+- The parser, formatter, and WebAssembly crates live under `crates/`.
+- `tests/support` shares the CLI runtime with tests, benchmarks, and examples.
+  This crate is private and is excluded from crates.io releases.
 - `editors/zed` is intentionally outside the workspace.
 
 ## Project-wide guidance

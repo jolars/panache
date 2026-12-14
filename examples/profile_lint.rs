@@ -13,8 +13,8 @@
 use std::env;
 use std::fs;
 
-use panache::Config;
-use panache::config::{Extensions, Flavor};
+use panache_dev::Config;
+use panache_dev::config::{Extensions, Flavor};
 
 fn flavor_from_arg(name: &str) -> Flavor {
     match name.to_ascii_lowercase().as_str() {
@@ -45,18 +45,18 @@ fn main() {
     };
 
     // Parse once: we are measuring the lint pass, not parsing.
-    let tree = panache::parse(&input, Some(config.clone()));
+    let tree = panache_dev::parse(&input, Some(config.clone()));
 
     // Warm up so the first sample isn't dominated by lazy-static init
     // (entity tables, emoji sets, salsa scaffolding).
-    let warmup = panache::linter::lint(&tree, &input, &config);
+    let warmup = panache_dev::linter::lint(&tree, &input, &config);
     let diag_count = warmup.len();
 
     let mut samples: Vec<u128> = Vec::with_capacity(iters);
     let mut sink: usize = 0;
     for _ in 0..iters {
         let start = std::time::Instant::now();
-        let diags = std::hint::black_box(panache::linter::lint(&tree, &input, &config));
+        let diags = std::hint::black_box(panache_dev::linter::lint(&tree, &input, &config));
         samples.push(start.elapsed().as_nanos());
         sink = sink.wrapping_add(diags.len());
     }

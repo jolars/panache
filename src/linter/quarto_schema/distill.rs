@@ -1,7 +1,7 @@
 //! Vendor-time distillation of Quarto's `all-schema-definitions.json` into the
 //! compact [`QuartoSchema`] the linter embeds.
 //!
-//! This is dev-only tooling invoked by the `distill_quarto_schema` bin (see
+//! This is dev-only tooling invoked by the `distill_quarto_schema` example (see
 //! `scripts/update-quarto-schema.sh`), not part of any runtime path. It walks
 //! the raw schema, dropping editor-only metadata and keeping only the
 //! validation-relevant shape.

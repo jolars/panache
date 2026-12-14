@@ -14,7 +14,7 @@ use std::fs;
 use std::path::Path;
 
 use jsonschema::Validator;
-use panache::Config;
+use panache_dev::Config;
 use serde_json::Value;
 
 const SCHEMA_ID: &str = "https://panache.bz/panache.schema.json";

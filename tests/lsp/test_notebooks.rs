@@ -1,4 +1,4 @@
-use panache::lsp::LspTester;
+use panache_dev::lsp::LspTester;
 use serde_json::json;
 #[test]
 fn notebook_cells_have_independent_protocol_state() {
@@ -33,7 +33,7 @@ fn notebook_cells_have_independent_protocol_state() {
 #[test]
 fn notebook_uses_parent_config_and_exclusions() {
     use lsp_types::Uri;
-    use panache::lsp::UriExt;
+    use panache_dev::lsp::UriExt;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join(".git")).unwrap();
     std::fs::create_dir(dir.path().join("nested")).unwrap();

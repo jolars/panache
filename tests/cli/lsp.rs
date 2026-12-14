@@ -61,7 +61,7 @@ fn format_with_config(
     location: ConfigLocation,
     workspace: bool,
 ) -> serde_json::Value {
-    use panache::lsp::UriExt;
+    use panache_dev::lsp::UriExt;
     use serde_json::json;
     use std::{
         fs,

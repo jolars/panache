@@ -448,7 +448,7 @@ fn configuration_overrides_merge_with_hugo_defaults() {
         "flavor = 'hugo'\n[extensions]\nhugo-shortcodes = false\n",
     )
     .unwrap();
-    let (cfg, _) = panache::config::load(Some(&path), dir.path(), None, None).unwrap();
+    let (cfg, _) = panache_dev::config::load(Some(&path), dir.path(), None, None).unwrap();
     assert_eq!(cfg.flavor, Flavor::Hugo);
     assert!(!cfg.extensions.hugo_shortcodes);
     assert!(cfg.extensions.toml_metadata_block && cfg.extensions.pipe_tables);
@@ -460,7 +460,7 @@ fn configuration_overrides_merge_with_hugo_defaults() {
     )
     .unwrap();
     let file = dir.path().join("content/post/page.md");
-    let (cfg, _) = panache::config::load(Some(&path), dir.path(), Some(&file), None).unwrap();
+    let (cfg, _) = panache_dev::config::load(Some(&path), dir.path(), Some(&file), None).unwrap();
     assert_eq!(cfg.flavor, Flavor::Hugo);
     assert!(cfg.extensions.hugo_shortcodes && cfg.extensions.toml_metadata_block);
     assert!(!cfg.extensions.footnotes);
@@ -602,22 +602,22 @@ fn shortcode_heading_arguments_are_not_attributes() {
 
 #[test]
 fn cached_parses_resolve_shortcode_reference_destinations() {
-    use panache::salsa::{FileConfig, SalsaDb, parsed_tree_root, refdef_set};
+    use panache_dev::salsa::{FileConfig, SalsaDb, parsed_tree_root, refdef_set};
     let input = "[Read more][page]\n\n[page]: {{< relref \"about.md\" >}}\n";
     let mut db = SalsaDb::default();
     let file = db.update_file_text(
         std::path::PathBuf::from("/virtual/page.md"),
         input.to_owned(),
     );
-    let cfg = panache::Config {
+    let cfg = panache_dev::Config {
         flavor: Flavor::Hugo,
         extensions: Extensions::for_flavor(Flavor::Hugo),
-        ..panache::Config::default()
+        ..panache_dev::Config::default()
     };
     let config = FileConfig::new(&db, cfg.clone());
     assert!(refdef_set(&db, file, config).contains("page"));
     assert_eq!(
         parsed_tree_root(&db, file, config).green(),
-        panache::parser::parse(input, Some(cfg)).green()
+        panache_dev::parser::parse(input, Some(cfg)).green()
     );
 }

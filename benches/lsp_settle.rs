@@ -80,7 +80,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use lsp_types::{Position, Range, TextDocumentContentChangeEvent};
-use panache::lsp::LspTester;
+use panache_dev::lsp::LspTester;
 
 /// Document sizes to sweep. The span matters more than the absolute sizes: the
 /// `warm` row's claim is that it does not track them.

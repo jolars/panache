@@ -1,4 +1,4 @@
-use panache::salsa::{SalsaDb, intern_path};
+use panache_dev::salsa::{SalsaDb, intern_path};
 use std::collections::{HashMap, HashSet};
 use std::hint::black_box;
 use std::path::PathBuf;

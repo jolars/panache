@@ -1,5 +1,5 @@
 use assert_cmd::{Command, cargo::cargo_bin_cmd};
-use panache::config::{Extensions, FormatterExtensions};
+use panache_dev::config::{Extensions, FormatterExtensions};
 use predicates::prelude::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

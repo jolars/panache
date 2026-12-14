@@ -1,12 +1,12 @@
 //! Test helpers for LSP integration testing.
 //!
 //! The synchronous in-process harness lives in the crate
-//! (`panache::lsp::LspTester`); this module re-exports it as `TestLspServer`
+//! (`panache_dev::lsp::LspTester`); this module re-exports it as `TestLspServer`
 //! and provides small change-event constructors.
 
 use lsp_types::*;
 
-pub use panache::lsp::{LspTester as TestLspServer, UriExt};
+pub use panache_dev::lsp::{LspTester as TestLspServer, UriExt};
 
 /// Whether `PANACHE_INCREMENTAL_PARSING` is forcing the incremental-parsing
 /// flag, which makes assertions about the *client settings* plumbing moot.

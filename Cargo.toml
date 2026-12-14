@@ -12,9 +12,7 @@ name = "panache"
 version = "3.20.1"
 edition.workspace = true
 rust-version = "1.95"
-# `distill_quarto_schema` is a dev-only vendoring bin (src/bin/); keep bare
-# `cargo run` resolving to the CLI for tooling like the pre-commit format hook.
-default-run = "panache"
+autolib = false
 readme = "README.md"
 description = "Language server, formatter, and linter for Quarto and other Markdown flavors"
 license.workspace = true
@@ -44,10 +42,37 @@ members = [
     "crates/panache-parser",
     "crates/panache-formatter",
     "crates/panache-wasm",
+    "tests/support",
 ]
 
-[lib]
-doctest = false
+[workspace.dependencies]
+annotate-snippets = "0.12.15"
+crossbeam-channel = "0.5.15"
+dirs = "7.0.0"
+emojis = "0.9.0"
+env_logger = "0.11.10"
+flate2 = "1.1.9"
+globset = "0.4.19"
+ignore = "0.4.29"
+log = { version = "0.4.31", features = ["release_max_level_debug"] }
+lsp-server = "0.10.0"
+lsp-types = "0.97.0"
+memchr = "2.8.3"
+num_cpus = "1.17.0"
+percent-encoding = "2.3.2"
+rayon = "1.10.0"
+regex = "1.12.2"
+rowan = "0.17.0"
+salsa = "0.28.7"
+schemars = "1.2.1"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.150", features = ["raw_value"] }
+tempfile = "3.27.0"
+toml = "1.1.2"
+unicode-normalization = "0.1"
+unicode-width = "0.2.2"
+uuid = { version = "1.23.0", features = ["v4"] }
+which = "8.0.5"
 
 [profile.release]
 codegen-units = 1
@@ -59,43 +84,38 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [dependencies]
-panache-formatter = { path = "crates/panache-formatter", version = "0.31.1", features = [
-    "serde",
-    "schema",
-] }
-panache-parser = { path = "crates/panache-parser", version = "0.37.1", features = [
-    "serde",
-    "schema",
-] }
-annotate-snippets = "0.12.15"
+annotate-snippets.workspace = true
+panache-formatter = { path = "crates/panache-formatter", version = "0.31.1", features = ["serde", "schema"] }
+panache-parser = { path = "crates/panache-parser", version = "0.37.1", features = ["serde", "schema"] }
 clap = { version = "4.6.1", features = ["derive", "env"], optional = true }
-dirs = "7.0.0"
-env_logger = "0.11.10"
-emojis = "0.9.0"
-flate2 = "1.1.9"
-crossbeam-channel = { version = "0.5.15", optional = true }
-globset = "0.4.19"
-ignore = { version = "0.4.29", optional = true }
-log = { version = "0.4.31", features = ["release_max_level_debug"] }
-lsp-server = { version = "0.10.0", optional = true }
-lsp-types = { version = "0.97.0", optional = true }
-memchr = "2.8.3"
-num_cpus = { version = "1.17.0", optional = true }
-percent-encoding = { version = "2.3.2", optional = true }
-regex = "1.12.2"
-rowan = "0.17.0"
-salsa = "0.28.7"
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = { version = "1.0.150", features = ["raw_value"] }
-schemars = "1.2.1"
+dirs.workspace = true
+env_logger.workspace = true
+emojis.workspace = true
+flate2.workspace = true
+crossbeam-channel = { workspace = true, optional = true }
+globset.workspace = true
+ignore = { workspace = true, optional = true }
+log.workspace = true
+lsp-server = { workspace = true, optional = true }
+lsp-types = { workspace = true, optional = true }
+memchr.workspace = true
+num_cpus = { workspace = true, optional = true }
+percent-encoding = { workspace = true, optional = true }
+regex.workspace = true
+rowan.workspace = true
+salsa.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
 wincode = { version = "0.6.0", features = ["derive"] }
 similar = { version = "3.0.0", features = ["text"] }
-tempfile = "3.27.0"
-toml = "1.1.2"
-unicode-normalization = "0.1"
-unicode-width = "0.2.2"
+tempfile.workspace = true
+toml.workspace = true
+unicode-normalization.workspace = true
+unicode-width.workspace = true
 
 [dev-dependencies]
+panache-dev = { path = "tests/support" }
 similar-asserts = "2.0.0"
 insta = { version = "1.47.2", features = ["json"] }
 assert_cmd = "2.2.2"
@@ -103,9 +123,9 @@ predicates = "3.1.4"
 jsonschema = { version = "0.66.0", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rayon = "1.10.0"
-which = "8.0.5"
-uuid = { version = "1.23.0", features = ["v4"] }
+rayon.workspace = true
+which.workspace = true
+uuid.workspace = true
 
 [features]
 default = ["cli", "lsp"]
@@ -123,7 +143,7 @@ clap = { version = "4.6.1", features = ["derive", "env"] }
 clap_complete = "4.6.0"
 clap_mangen = "0.3.0"
 clapdown = "0.3.1"
-flate2 = "1.1.9"
+flate2.workspace = true
 
 [package.metadata.deb]
 maintainer = "Johan Larsson <johan@jolars.co>"

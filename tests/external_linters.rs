@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod tests {
-    use panache::{Config, linter, parse};
+    use panache_dev::{Config, linter, parse};
     use std::collections::HashMap;
 
     #[test]
@@ -15,9 +15,9 @@ mod tests {
             let input =
                 format!("```{{r}}\n#| label: setup\nx <- 42\n```\n\nThe answer is {expression}.\n");
             let config = Config {
-                flavor: panache::config::Flavor::Quarto,
-                extensions: panache::config::Extensions::for_flavor(
-                    panache::config::Flavor::Quarto,
+                flavor: panache_dev::config::Flavor::Quarto,
+                extensions: panache_dev::config::Extensions::for_flavor(
+                    panache_dev::config::Flavor::Quarto,
                 ),
                 linters: HashMap::from([("r".into(), "arity".into())]),
                 ..Config::default()
@@ -30,8 +30,10 @@ mod tests {
 
     fn quarto_external_config(language: &str, linter: &str) -> Config {
         Config {
-            flavor: panache::config::Flavor::Quarto,
-            extensions: panache::config::Extensions::for_flavor(panache::config::Flavor::Quarto),
+            flavor: panache_dev::config::Flavor::Quarto,
+            extensions: panache_dev::config::Extensions::for_flavor(
+                panache_dev::config::Flavor::Quarto,
+            ),
             linters: HashMap::from([(language.into(), linter.into())]),
             ..Config::default()
         }
@@ -44,8 +46,8 @@ mod tests {
             return;
         }
         for flavor in [
-            panache::config::Flavor::Quarto,
-            panache::config::Flavor::RMarkdown,
+            panache_dev::config::Flavor::Quarto,
+            panache_dev::config::Flavor::RMarkdown,
         ] {
             for option in ["#| error: true", "#| error: false"] {
                 let input = format!(
@@ -53,7 +55,7 @@ mod tests {
                 );
                 let config = Config {
                     flavor,
-                    extensions: panache::config::Extensions::for_flavor(flavor),
+                    extensions: panache_dev::config::Extensions::for_flavor(flavor),
                     linters: HashMap::from([("r".into(), "jarl".into())]),
                     ..Config::default()
                 };
@@ -407,10 +409,10 @@ mod tests {
             ),
             ("> ```{r sample}\r\n> mean(x <- 1)\r\n> ```\r\n", 2, 8),
         ] {
-            let flavor = panache::config::Flavor::RMarkdown;
+            let flavor = panache_dev::config::Flavor::RMarkdown;
             let config = Config {
                 flavor,
-                extensions: panache::config::Extensions::for_flavor(flavor),
+                extensions: panache_dev::config::Extensions::for_flavor(flavor),
                 linters: HashMap::from([("r".into(), "jarl".into())]),
                 ..Config::default()
             };
@@ -649,7 +651,7 @@ Wait ... what
             return;
         }
 
-        use panache::config::{Extensions, Flavor};
+        use panache_dev::config::{Extensions, Flavor};
 
         let input = "# Test\n\n```{julia}\nimport Printf\nx = 1\n```\n";
 
@@ -729,7 +731,7 @@ any(is.na(y))
             return;
         }
 
-        use panache::config::{Extensions, Flavor};
+        use panache_dev::config::{Extensions, Flavor};
 
         let input = "# Test\n\n```{code-block} python\nimport os\n```\n";
 
@@ -800,7 +802,7 @@ import os
         assert_eq!(ruff_diags[0].location.line, 4); // import os is on line 4
         assert_eq!(
             ruff_diags[0].origin,
-            panache::linter::diagnostics::DiagnosticOrigin::External
+            panache_dev::linter::diagnostics::DiagnosticOrigin::External
         );
         assert!(ruff_diags[0].fix.is_some(), "Ruff fixes should be enabled");
     }
@@ -904,7 +906,7 @@ echo $UNSET
         assert_eq!(shell_diags[0].location.line, 4); // echo $UNSET on line 4
         assert_eq!(
             shell_diags[0].severity,
-            panache::linter::diagnostics::Severity::Info
+            panache_dev::linter::diagnostics::Severity::Info
         );
         assert!(
             shell_diags[0].fix.is_some(),
@@ -1013,7 +1015,7 @@ echo $UNSET
             "Expected at least one ShellCheck fix"
         );
 
-        use panache::linter::diagnostics::Edit;
+        use panache_dev::linter::diagnostics::Edit;
 
         let mut edits: Vec<&Edit> = diagnostics
             .iter()
@@ -1107,7 +1109,7 @@ console.log(1)
             "Expected at least one ESLint fix or suggestion"
         );
 
-        use panache::linter::diagnostics::Edit;
+        use panache_dev::linter::diagnostics::Edit;
 
         let mut edits: Vec<&Edit> = diagnostics
             .iter()
@@ -1294,7 +1296,7 @@ More text.
         assert!(!with_fixes.is_empty(), "Expected at least one fix");
 
         // Simulate applying fixes (same logic as CLI --fix)
-        use panache::linter::diagnostics::Edit;
+        use panache_dev::linter::diagnostics::Edit;
 
         let mut edits: Vec<&Edit> = diagnostics
             .iter()
@@ -1368,7 +1370,7 @@ More text.
         let with_fixes: Vec<_> = diagnostics.iter().filter(|d| d.fix.is_some()).collect();
         assert!(!with_fixes.is_empty(), "Expected at least one fix");
 
-        use panache::linter::diagnostics::Edit;
+        use panache_dev::linter::diagnostics::Edit;
 
         let mut edits: Vec<&Edit> = diagnostics
             .iter()

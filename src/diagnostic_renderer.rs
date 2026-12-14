@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use crate::cli::MessageFormat;
-use panache::linter::render::DiagnosticRenderer;
-use panache::linter::{Diagnostic, DiagnosticOrigin};
+use crate::linter::render::DiagnosticRenderer;
+use crate::linter::{Diagnostic, DiagnosticOrigin};
 
 pub(crate) fn print_diagnostics(
     diagnostics: &[Diagnostic],
@@ -14,7 +14,7 @@ pub(crate) fn print_diagnostics(
 ) {
     let file_name = file.and_then(Path::to_str).unwrap_or("<stdin>");
     let renderer = DiagnosticRenderer::new(file_name, source, use_color);
-    let rule_metadata = panache::linter::builtin_rule_metadata();
+    let rule_metadata = crate::linter::builtin_rule_metadata();
 
     for diag in diagnostics {
         if matches!(message_format, MessageFormat::Short) {

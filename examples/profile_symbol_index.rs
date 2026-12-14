@@ -15,9 +15,9 @@
 use std::env;
 use std::fs;
 
-use panache::Config;
-use panache::config::{Extensions, Flavor};
-use panache::salsa::{SalsaDb, symbol_usage_index_from_tree};
+use panache_dev::Config;
+use panache_dev::config::{Extensions, Flavor};
+use panache_dev::salsa::{SalsaDb, symbol_usage_index_from_tree};
 
 fn flavor_from_arg(name: &str) -> Flavor {
     match name.to_ascii_lowercase().as_str() {
@@ -48,7 +48,7 @@ fn main() {
     };
 
     // Parse once: we are measuring index construction, not parsing.
-    let tree = panache::parse(&input, Some(config.clone()));
+    let tree = panache_dev::parse(&input, Some(config.clone()));
     let db = SalsaDb::default();
 
     // Warm up so the first sample isn't dominated by lazy-static init.

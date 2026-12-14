@@ -23,7 +23,7 @@ fn test_incremental_edit_simple() {
     let tree_after = server
         .get_document_tree("file:///test.qmd")
         .expect("tree after edit");
-    let expected = panache::parse("# Title\n\nNew text.", None);
+    let expected = panache_dev::parse("# Title\n\nNew text.", None);
     assert_eq!(tree_after.text_range(), expected.text_range());
     assert_eq!(tree_after.to_string(), expected.to_string());
 }
@@ -157,7 +157,7 @@ fn test_incremental_edit_multiple_changes_single_notification() {
     let tree_after = server
         .get_document_tree("file:///test.qmd")
         .expect("tree after edit");
-    let expected = panache::parse(
+    let expected = panache_dev::parse(
         "Inserted line 1\nInserted line 2\nLine 1\nLine 2\nLine 3 updated",
         None,
     );
@@ -274,7 +274,7 @@ fn test_incremental_edit_multiple_changes_with_utf16_positions() {
     let tree_after = server
         .get_document_tree("file:///utf16.qmd")
         .expect("tree after utf16 edit");
-    let expected = panache::parse("Title\nemoji: 😎\nResumé\n", None);
+    let expected = panache_dev::parse("Title\nemoji: 😎\nResumé\n", None);
     assert_eq!(tree_after.to_string(), expected.to_string());
 }
 
@@ -305,7 +305,7 @@ fn test_incremental_edit_many_changes_in_one_notification_match_full_parse() {
     let tree_after = server
         .get_document_tree("file:///cap.qmd")
         .expect("tree after cap edit");
-    let expected = panache::parse("bcdefghija\n", None);
+    let expected = panache_dev::parse("bcdefghija\n", None);
     assert_eq!(tree_after.to_string(), expected.to_string());
 }
 
@@ -344,7 +344,7 @@ fn test_incremental_edit_multiple_descending_changes_match_full_parse() {
     let tree_after = server
         .get_document_tree("file:///coalesce.qmd")
         .expect("tree after coalesced multi edit");
-    let expected = panache::parse("aYcXef\n", None);
+    let expected = panache_dev::parse("aYcXef\n", None);
     assert_eq!(tree_after.to_string(), expected.to_string());
 }
 
@@ -365,7 +365,7 @@ fn test_incremental_edit_setext_heading_transition_matches_full_parse() {
     let tree_after = server
         .get_document_tree("file:///setext.qmd")
         .expect("tree after setext edit");
-    let expected = panache::parse("Intro\nSecond\n-----\n\nTail\n", None);
+    let expected = panache_dev::parse("Intro\nSecond\n-----\n\nTail\n", None);
     assert_eq!(tree_after.to_string(), expected.to_string());
 }
 
@@ -390,7 +390,7 @@ fn test_incremental_edit_lazy_blockquote_transition_matches_full_parse() {
     let tree_after = server
         .get_document_tree("file:///blockquote.qmd")
         .expect("tree after blockquote edit");
-    let expected = panache::parse("> quoted\n> line\n\nnext\n", None);
+    let expected = panache_dev::parse("> quoted\n> line\n\nnext\n", None);
     assert_eq!(tree_after.to_string(), expected.to_string());
 }
 
@@ -437,7 +437,7 @@ fn test_incremental_edit_frontmatter_delimiter_with_experimental_mode() {
     let tree_after = server
         .get_document_tree("file:///frontmatter.qmd")
         .expect("tree after frontmatter delimiter edit");
-    let expected = panache::parse(expected_text, None);
+    let expected = panache_dev::parse(expected_text, None);
     assert_eq!(tree_after.to_string(), expected.to_string());
 }
 
@@ -481,7 +481,7 @@ fn test_incremental_edit_deleting_heading_boundary_with_experimental_mode() {
     let tree_after = server
         .get_document_tree("file:///headings.qmd")
         .expect("tree after heading boundary deletion");
-    let expected = panache::parse(expected_text, None);
+    let expected = panache_dev::parse(expected_text, None);
     assert_eq!(tree_after.to_string(), expected.to_string());
 }
 
@@ -549,7 +549,7 @@ fn test_incremental_edit_reuses_the_served_tree_when_enabled() {
         .expect("tree after edit");
     assert_eq!(
         after.to_string(),
-        panache::parse(expected_text, None).to_string(),
+        panache_dev::parse(expected_text, None).to_string(),
     );
     let after_first = after
         .green()
@@ -593,7 +593,10 @@ fn insert_inside_a_crlf_pair_matches_a_full_parse() {
     let tree = server
         .get_document_tree("file:///crlf.qmd")
         .expect("tree after edit");
-    assert_eq!(tree.to_string(), panache::parse(expected, None).to_string());
+    assert_eq!(
+        tree.to_string(),
+        panache_dev::parse(expected, None).to_string()
+    );
 }
 
 /// An edit that both sits next to an astral character and adds a line: the
@@ -627,7 +630,10 @@ fn insert_beside_an_astral_char_that_also_adds_a_line() {
     let tree = server
         .get_document_tree("file:///wide.qmd")
         .expect("tree after edits");
-    assert_eq!(tree.to_string(), panache::parse(expected, None).to_string());
+    assert_eq!(
+        tree.to_string(),
+        panache_dev::parse(expected, None).to_string()
+    );
 }
 
 /// One notification whose first change creates lines the second change then
@@ -656,7 +662,10 @@ fn a_later_change_targets_lines_an_earlier_one_created() {
     let tree = server
         .get_document_tree("file:///batch.qmd")
         .expect("tree after batch");
-    assert_eq!(tree.to_string(), panache::parse(expected, None).to_string());
+    assert_eq!(
+        tree.to_string(),
+        panache_dev::parse(expected, None).to_string()
+    );
 }
 
 /// A whole-document replacement followed by a ranged change in the same
@@ -683,5 +692,8 @@ fn full_replace_then_ranged_change_in_one_batch() {
     let tree = server
         .get_document_tree("file:///mixed.qmd")
         .expect("tree after mixed batch");
-    assert_eq!(tree.to_string(), panache::parse(expected, None).to_string());
+    assert_eq!(
+        tree.to_string(),
+        panache_dev::parse(expected, None).to_string()
+    );
 }

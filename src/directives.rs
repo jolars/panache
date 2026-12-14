@@ -53,7 +53,7 @@ impl DirectiveKind {
 /// # Examples
 ///
 /// ```
-/// use panache::directives::{parse_directive, Directive, DirectiveKind};
+/// use panache_dev::directives::{parse_directive, Directive, DirectiveKind};
 ///
 /// assert_eq!(
 ///     parse_directive("<!-- panache-ignore-start -->"),

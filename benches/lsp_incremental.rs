@@ -3,7 +3,7 @@
 //!
 //! # The model this mirrors
 //!
-//! The harness mirrors [`panache::salsa::parsed_document`]. It applies one
+//! The harness mirrors [`panache_dev::salsa::parsed_document`]. It applies one
 //! combined edit per notification and uses the resulting tree and labels as
 //! the base for the next edit. A successful splice reuses its labels. A
 //! declined splice runs the full parse and collects the labels again.
@@ -90,9 +90,11 @@ use std::hint::black_box;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use panache::incremental::EditSpan;
-use panache::parser::{RefdefMap, ReparseStrategy, SyntaxError, diff_edit, reparse_with_refdefs};
-use panache::{Config, SyntaxNode};
+use panache_dev::incremental::EditSpan;
+use panache_dev::parser::{
+    RefdefMap, ReparseStrategy, SyntaxError, diff_edit, reparse_with_refdefs,
+};
+use panache_dev::{Config, SyntaxNode};
 use panache_parser::parser::fingerprint;
 use serde::Serialize;
 
@@ -217,7 +219,7 @@ struct BenchCase {
 }
 
 /// The previous parse the incremental strategy splices against --- the same
-/// four fields [`panache::incremental::PrevParse`] keeps, minus the config,
+/// four fields [`panache_dev::incremental::PrevParse`] keeps, minus the config,
 /// which the bench never changes mid-stream.
 struct ReparseBase {
     green: rowan::GreenNode,
@@ -448,7 +450,7 @@ fn incremental_step(
     config: &Config,
 ) -> (Duration, StepOutcome) {
     let start = Instant::now();
-    let edit = panache::parser::Edit {
+    let edit = panache_dev::parser::Edit {
         range: edit.old.clone(),
         insert: new_text[edit.new.clone()].to_owned(),
     };

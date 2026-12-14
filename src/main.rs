@@ -7,15 +7,18 @@ use std::sync::{Arc, Mutex};
 use clap::Parser;
 use similar::{ChangeTag, TextDiff};
 
-use panache::linter::fix::apply_fixes;
-use panache::{format, parse};
+use crate::linter::fix::apply_fixes;
 use serde_json::json;
+
+// The development crate also compiles this runtime for in-process tests.
+include!("runtime.rs");
 
 mod cache;
 mod cli;
 mod diagnostic_renderer;
 mod inspect;
 mod io_context;
+use crate::config::{Flavor, WrapMode};
 use cache::{
     CachedLintDocument, CliCache, FormatCacheMode, FormatStoreArgs, global_cache_base_dir,
     resolve_cache_dir_for_cli,
@@ -23,7 +26,6 @@ use cache::{
 use cli::{Cli, CliFlavor, ColorMode, Commands, DebugChecks, DebugCommands, ParseOutput};
 use diagnostic_renderer::print_diagnostics;
 use io_context::IoResultExt;
-use panache::config::{Flavor, WrapMode};
 
 impl From<CliFlavor> for Flavor {
     fn from(value: CliFlavor) -> Self {
@@ -44,7 +46,7 @@ impl From<CliFlavor> for Flavor {
 }
 
 /// Apply CLI `-o key=value` overrides on top of a loaded config.
-fn apply_cli_overrides(cfg: &mut panache::Config, overrides: &[String]) -> Result<(), String> {
+fn apply_cli_overrides(cfg: &mut crate::Config, overrides: &[String]) -> Result<(), String> {
     let mut extension_overrides: std::collections::HashMap<String, bool> =
         std::collections::HashMap::new();
     for raw in overrides {
@@ -81,9 +83,9 @@ fn apply_cli_overrides(cfg: &mut panache::Config, overrides: &[String]) -> Resul
             }
             "smart-punctuation" => {
                 cfg.smart_punctuation = Some(match value {
-                    "preserve" => panache::config::SmartPunctuation::Preserve,
-                    "ascii" => panache::config::SmartPunctuation::Ascii,
-                    "unicode" => panache::config::SmartPunctuation::Unicode,
+                    "preserve" => crate::config::SmartPunctuation::Preserve,
+                    "ascii" => crate::config::SmartPunctuation::Ascii,
+                    "unicode" => crate::config::SmartPunctuation::Unicode,
                     other => {
                         return Err(format!(
                             "invalid value for `smart-punctuation`: `{other}` (expected one of: preserve, ascii, unicode)"
@@ -111,7 +113,7 @@ fn apply_cli_overrides(cfg: &mut panache::Config, overrides: &[String]) -> Resul
                         "invalid --option `{raw}`: missing extension name after `extensions.`"
                     ));
                 }
-                panache::config::validate_extension_name(name, "--option")?;
+                crate::config::validate_extension_name(name, "--option")?;
                 let bool_value = match value.to_ascii_lowercase().as_str() {
                     "true" | "1" | "yes" | "on" => true,
                     "false" | "0" | "no" | "off" => false,
@@ -156,17 +158,17 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
 
 fn format_input(
     input: &str,
-    cfg: &panache::Config,
+    cfg: &crate::Config,
     range: Option<(usize, usize)>,
     path: Option<&Path>,
 ) -> io::Result<String> {
-    if path.is_some_and(panache::notebook::is_notebook_path) {
+    if path.is_some_and(crate::notebook::is_notebook_path) {
         if range.is_some() {
             return Err(io::Error::other(
                 "--range is not supported for notebooks; format a cell in your editor",
             ));
         }
-        panache::format_notebook(input, cfg).map_err(|e| {
+        crate::format_notebook(input, cfg).map_err(|e| {
             io::Error::other(format!("{}: {e}", path.expect("notebook path").display()))
         })
     } else {
@@ -204,13 +206,13 @@ fn init_lsp_debug_log() -> io::Result<PathBuf> {
 }
 
 struct PathFilters {
-    exclude: panache::config::GlobMatcher,
-    include: panache::config::GlobMatcher,
+    exclude: crate::config::GlobMatcher,
+    include: crate::config::GlobMatcher,
 }
 
-fn effective_exclude_patterns(cfg: &panache::Config) -> Vec<String> {
+fn effective_exclude_patterns(cfg: &crate::Config) -> Vec<String> {
     let mut patterns = cfg.exclude.clone().unwrap_or_else(|| {
-        panache::config::DEFAULT_EXCLUDE_PATTERNS
+        crate::config::DEFAULT_EXCLUDE_PATTERNS
             .iter()
             .map(|s| s.to_string())
             .collect()
@@ -219,9 +221,9 @@ fn effective_exclude_patterns(cfg: &panache::Config) -> Vec<String> {
     patterns
 }
 
-fn effective_include_patterns(cfg: &panache::Config) -> Vec<String> {
+fn effective_include_patterns(cfg: &crate::Config) -> Vec<String> {
     let mut patterns = cfg.include.clone().unwrap_or_else(|| {
-        panache::config::DEFAULT_INCLUDE_PATTERNS
+        crate::config::DEFAULT_INCLUDE_PATTERNS
             .iter()
             .map(|s| s.to_string())
             .collect()
@@ -230,12 +232,12 @@ fn effective_include_patterns(cfg: &panache::Config) -> Vec<String> {
     patterns
 }
 
-fn build_path_filters(cfg: &panache::Config) -> io::Result<PathFilters> {
+fn build_path_filters(cfg: &crate::Config) -> io::Result<PathFilters> {
     // Anchoring is applied by computing config-dir-relative paths in
     // `expand_paths`; the matchers themselves are anchor-agnostic.
-    let exclude = panache::config::GlobMatcher::build(&effective_exclude_patterns(cfg))
+    let exclude = crate::config::GlobMatcher::build(&effective_exclude_patterns(cfg))
         .map_err(io::Error::other)?;
-    let include = panache::config::GlobMatcher::build(&effective_include_patterns(cfg))
+    let include = crate::config::GlobMatcher::build(&effective_include_patterns(cfg))
         .map_err(io::Error::other)?;
     Ok(PathFilters { exclude, include })
 }
@@ -255,7 +257,7 @@ fn relative_path_from_root(path: &Path, root: &Path) -> Option<PathBuf> {
 /// Expand paths to include all supported files, recursively handling directories
 fn expand_paths(
     paths: &[PathBuf],
-    cfg: &panache::Config,
+    cfg: &crate::Config,
     anchor: &Path,
     force_exclude: bool,
     accept_any_extension: bool,
@@ -280,7 +282,7 @@ fn expand_paths(
             if force_exclude && filters.exclude.is_match(&rel) {
                 continue;
             }
-            if panache::notebook::is_notebook_path(path) {
+            if crate::notebook::is_notebook_path(path) {
                 if notebooks {
                     files.push(path.clone());
                 } else {
@@ -326,7 +328,7 @@ fn expand_paths(
                 if !filters.include.is_match(&rel) {
                     continue;
                 }
-                if !notebooks && panache::notebook::is_notebook_path(entry_path) {
+                if !notebooks && crate::notebook::is_notebook_path(entry_path) {
                     continue;
                 }
                 if entry_path.is_file() {
@@ -361,7 +363,7 @@ fn effective_parallelism(cli_jobs: usize, n_files: usize) -> usize {
 /// Per-file share of the shared external-tool budget when the outer pool
 /// processes `workers` files concurrently.
 ///
-/// The shared budget ([`panache::init_external_tool_budget`]) caps the *global*
+/// The shared budget ([`crate::init_external_tool_budget`]) caps the *global*
 /// live-subprocess count, so each in-flight file may dispatch up to its share
 /// without the total ever exceeding the user-configured ceiling. Splitting the
 /// budget — rather than forcing 1-per-file — lets a handful of files still
@@ -643,7 +645,7 @@ fn format_clean_summary(summary: Option<(usize, u64)>) -> String {
 }
 
 fn open_cli_cache_best_effort(
-    cfg: &panache::Config,
+    cfg: &crate::Config,
     explicit_config: Option<&Path>,
     start_dir: &Path,
 ) -> Option<CliCache> {
@@ -675,7 +677,7 @@ fn load_config_for_cli(
     start_dir: &Path,
     input_path: Option<&Path>,
     flavor_override: Option<Flavor>,
-) -> io::Result<(panache::Config, panache::config::ConfigSource)> {
+) -> io::Result<(crate::Config, crate::config::ConfigSource)> {
     let (cfg, source, _) = load_config_for_cli_with_chain(
         config_path,
         isolated,
@@ -694,23 +696,23 @@ fn load_config_for_cli_with_chain(
     start_dir: &Path,
     input_path: Option<&Path>,
     flavor_override: Option<Flavor>,
-) -> io::Result<(panache::Config, panache::config::ConfigSource, Vec<PathBuf>)> {
+) -> io::Result<(crate::Config, crate::config::ConfigSource, Vec<PathBuf>)> {
     let mut loaded = if !isolated {
-        panache::config::load_with_chain(config_path, start_dir, input_path, flavor_override)?
+        crate::config::load_with_chain(config_path, start_dir, input_path, flavor_override)?
     } else {
-        let mut cfg = panache::Config::default();
+        let mut cfg = crate::Config::default();
         // Delegate to the canonical flavor defaults so `--isolated` stays in
         // lockstep with the config-file path (notably mdsvex's `.svx` and the
         // compound `.svelte.md`); a reduced match here previously omitted them.
         let isolated_flavor = flavor_override
-            .or_else(|| input_path.and_then(|p| panache::config::detect_flavor_from_path(p, &cfg)));
+            .or_else(|| input_path.and_then(|p| crate::config::detect_flavor_from_path(p, &cfg)));
 
         if let Some(flavor) = isolated_flavor {
             cfg.flavor = flavor;
-            cfg.extensions = panache::config::Extensions::for_flavor(flavor);
-            cfg.formatter_extensions = panache::config::FormatterExtensions::for_flavor(flavor);
+            cfg.extensions = crate::config::Extensions::for_flavor(flavor);
+            cfg.formatter_extensions = crate::config::FormatterExtensions::for_flavor(flavor);
         }
-        (cfg, panache::config::ConfigSource::None, Vec::new())
+        (cfg, crate::config::ConfigSource::None, Vec::new())
     };
 
     if let Some(cache_dir) = cli_cache_dir {
@@ -932,12 +934,12 @@ fn write_debug_artifacts(
 
 fn run_debug_checks_for_content(
     input: &str,
-    cfg: &panache::Config,
+    cfg: &crate::Config,
     checks: DebugChecks,
     target_label: &str,
     path: Option<&Path>,
 ) -> io::Result<DebugRunArtifacts> {
-    let notebook = path.is_some_and(panache::notebook::is_notebook_path);
+    let notebook = path.is_some_and(crate::notebook::is_notebook_path);
     let notebook_error = |error| io::Error::other(format!("{target_label}: {error}"));
     let check_losslessness = matches!(checks, DebugChecks::Losslessness | DebugChecks::All);
     let check_idempotency = matches!(checks, DebugChecks::Idempotency | DebugChecks::All);
@@ -951,7 +953,7 @@ fn run_debug_checks_for_content(
     if check_losslessness {
         log::debug!("debug format: losslessness start target={}", target_label);
         let tree_text = if notebook {
-            panache::notebook::reparse_notebook(input, cfg).map_err(notebook_error)?
+            crate::notebook::reparse_notebook(input, cfg).map_err(notebook_error)?
         } else {
             parse(input, Some(cfg.clone())).text().to_string()
         };
@@ -979,7 +981,7 @@ fn run_debug_checks_for_content(
         );
         if check_container {
             let mask = |content| {
-                panache::notebook::notebook_without_markdown(content).map_err(notebook_error)
+                crate::notebook::notebook_without_markdown(content).map_err(notebook_error)
             };
             let before = mask(input)?;
             let after = mask(&once)?;
@@ -1038,7 +1040,7 @@ fn main() -> ExitCode {
 fn run() -> io::Result<()> {
     let cli = Cli::parse();
     let use_color = color_enabled(cli.color, cli.no_color);
-    panache::set_warning_color_override(use_color);
+    crate::set_warning_color_override(use_color);
     let debug_log = match &cli.command {
         Commands::Lsp { debug } if *debug => Some(init_lsp_debug_log()?),
         _ => None,
@@ -1048,7 +1050,7 @@ fn run() -> io::Result<()> {
     match cli.command {
         Commands::Inspect { file, json, option } => {
             let input_path = file.as_deref().or(cli.stdin_filename.as_deref());
-            if input_path.is_some_and(panache::notebook::is_notebook_path) {
+            if input_path.is_some_and(crate::notebook::is_notebook_path) {
                 return Err(io::Error::other("notebooks support formatting only"));
             }
             let start_dir = start_dir_for(input_path)?;
@@ -1066,7 +1068,7 @@ fn run() -> io::Result<()> {
         Commands::Parse { file, to, json } => {
             let file = normalize_parse_path_or_exit(file);
             let input_path = file.as_deref().or(cli.stdin_filename.as_deref());
-            if input_path.is_some_and(panache::notebook::is_notebook_path) {
+            if input_path.is_some_and(crate::notebook::is_notebook_path) {
                 return Err(io::Error::other("notebooks support formatting only"));
             }
             let start_dir = start_dir_for(input_path)?;
@@ -1089,7 +1091,7 @@ fn run() -> io::Result<()> {
             let parser_options = cfg.parser_options();
             let tree = parse(&input, Some(cfg));
             if let Some(json_path) = json {
-                let json_value = panache::syntax::cst_to_json(&tree);
+                let json_value = crate::syntax::cst_to_json(&tree);
                 let json_output =
                     serde_json::to_string_pretty(&json_value).map_err(io::Error::other)?;
                 fs::write(&json_path, json_output).with_path(&json_path)?;
@@ -1100,13 +1102,13 @@ fn run() -> io::Result<()> {
                     ParseOutput::PandocAst => {
                         println!(
                             "{}",
-                            panache::parser::to_pandoc_ast_with_options(&tree, &parser_options)
+                            crate::parser::to_pandoc_ast_with_options(&tree, &parser_options)
                         );
                     }
                     ParseOutput::PandocJson => {
                         println!(
                             "{}",
-                            panache::parser::to_pandoc_json_with_options(&tree, &parser_options)
+                            crate::parser::to_pandoc_json_with_options(&tree, &parser_options)
                         );
                     }
                 }
@@ -1196,7 +1198,7 @@ fn run() -> io::Result<()> {
                 traversal_anchor,
                 cli.flavor.map(Flavor::from),
             )?;
-            let anchor = panache::config::anchor_dir(&traversal_cfg_source, &traversal_start_dir);
+            let anchor = crate::config::anchor_dir(&traversal_cfg_source, &traversal_start_dir);
             let expanded_files = expand_paths(
                 &files,
                 &traversal_cfg,
@@ -1263,7 +1265,7 @@ fn run() -> io::Result<()> {
                 // value, then split that ceiling across the files processed
                 // concurrently so a few files can saturate it while a large
                 // batch stays at ~1-per-file.
-                panache::init_external_tool_budget(cfg.external_max_parallel);
+                crate::init_external_tool_budget(cfg.external_max_parallel);
                 if parallel {
                     cfg.external_max_parallel =
                         per_file_external_parallel(cfg.external_max_parallel, workers);
@@ -1597,7 +1599,7 @@ fn run() -> io::Result<()> {
                         cli.flavor.map(Flavor::from),
                     )?;
                     let anchor =
-                        panache::config::anchor_dir(&traversal_cfg_source, &traversal_start_dir);
+                        crate::config::anchor_dir(&traversal_cfg_source, &traversal_start_dir);
                     expand_paths(
                         &files,
                         &traversal_cfg,
@@ -1766,7 +1768,7 @@ fn run() -> io::Result<()> {
         },
         #[cfg(feature = "lsp")]
         Commands::Lsp { .. } => {
-            panache::lsp::run()?;
+            crate::lsp::run()?;
             Ok(())
         }
         Commands::Lint {
@@ -1783,7 +1785,7 @@ fn run() -> io::Result<()> {
             if cli
                 .stdin_filename
                 .as_deref()
-                .is_some_and(panache::notebook::is_notebook_path)
+                .is_some_and(crate::notebook::is_notebook_path)
             {
                 return Err(io::Error::other("notebooks support formatting only"));
             }
@@ -1819,7 +1821,7 @@ fn run() -> io::Result<()> {
             // explicit `--flavor` overrides it — matching how a `.qmd` behaves.
             let (manifest_files, files): (Vec<PathBuf>, Vec<PathBuf>) = files
                 .into_iter()
-                .partition(|p| panache::linter::quarto_schema::manifest_schema_root(p).is_some());
+                .partition(|p| crate::linter::quarto_schema::manifest_schema_root(p).is_some());
             // Handle stdin case
             if files.is_empty() && manifest_files.is_empty() {
                 let start_dir = start_dir_for(cli.stdin_filename.as_deref())?;
@@ -1838,10 +1840,10 @@ fn run() -> io::Result<()> {
                     .stdin_filename
                     .as_deref()
                     .unwrap_or(Path::new("stdin.md"));
-                let metadata = panache::metadata::extract_project_metadata(&tree, stdin_path).ok();
+                let metadata = crate::metadata::extract_project_metadata(&tree, stdin_path).ok();
                 let mut included_documents = Vec::new();
                 let execution_documents = if let Some(filename) = cli.stdin_filename.as_deref() {
-                    let absolute = panache::linter::execution_context::normalize_path(
+                    let absolute = crate::linter::execution_context::normalize_path(
                         &std::path::absolute(filename)?,
                     );
                     lint_stdin_execution(&input, &cfg, &absolute, |candidate| {
@@ -1855,7 +1857,7 @@ fn run() -> io::Result<()> {
                     None
                 };
                 let mut diagnostics = if let Some(documents) = execution_documents {
-                    let path = panache::linter::execution_context::normalize_path(
+                    let path = crate::linter::execution_context::normalize_path(
                         &std::path::absolute(stdin_path)?,
                     );
                     let mut own = Vec::new();
@@ -1868,18 +1870,18 @@ fn run() -> io::Result<()> {
                     }
                     own
                 } else {
-                    panache::linter::lint_with_external_sync_and_metadata(
+                    crate::linter::lint_with_external_sync_and_metadata(
                         &tree,
                         &input,
                         &cfg,
                         metadata.as_ref(),
                     )
                 };
-                let db = panache::salsa::SalsaDb::default();
-                let yaml_diags = panache::salsa::built_in_lint_plan(
+                let db = crate::salsa::SalsaDb::default();
+                let yaml_diags = crate::salsa::built_in_lint_plan(
                     &db,
-                    panache::salsa::FileText::from_str(&db, input.clone()),
-                    panache::salsa::FileConfig::new(&db, cfg.clone()),
+                    crate::salsa::FileText::from_str(&db, input.clone()),
+                    crate::salsa::FileConfig::new(&db, cfg.clone()),
                 )
                 .diagnostics
                 .iter()
@@ -1959,7 +1961,7 @@ fn run() -> io::Result<()> {
             };
             let (traversal_cfg, traversal_cfg_source) =
                 load_lint_config(&traversal_start_dir, traversal_anchor)?;
-            let anchor = panache::config::anchor_dir(&traversal_cfg_source, &traversal_start_dir);
+            let anchor = crate::config::anchor_dir(&traversal_cfg_source, &traversal_start_dir);
             let expanded_files = expand_paths(
                 &files,
                 &traversal_cfg,
@@ -2006,9 +2008,9 @@ fn run() -> io::Result<()> {
                 idx: usize,
                 file_path: PathBuf,
                 input: String,
-                cfg: panache::Config,
-                file_config: panache::salsa::FileConfig,
-                file_text: panache::salsa::FileText,
+                cfg: crate::Config,
+                file_config: crate::salsa::FileConfig,
+                file_text: crate::salsa::FileText,
                 cache_store: Option<(String, String, String)>,
             }
             enum Prepared {
@@ -2023,12 +2025,12 @@ fn run() -> io::Result<()> {
             // writes for a group happen here, on one thread.
             let prepare = |idx: usize,
                            file_path: &Path,
-                           db: &mut panache::salsa::SalsaDb,
-                           intern: &mut Vec<(panache::Config, panache::salsa::FileConfig)>,
+                           db: &mut crate::salsa::SalsaDb,
+                           intern: &mut Vec<(crate::Config, crate::salsa::FileConfig)>,
                            defer_cache: bool|
              -> Prepared {
                 let mut load = || -> io::Result<Prepared> {
-                    let absolute_path = panache::linter::execution_context::normalize_path(
+                    let absolute_path = crate::linter::execution_context::normalize_path(
                         &std::path::absolute(file_path)?,
                     );
                     let file_path = absolute_path.as_path();
@@ -2036,7 +2038,7 @@ fn run() -> io::Result<()> {
                     let (mut cfg, cfg_source) = load_lint_config(&start_dir, Some(file_path))?;
                     // Size the shared external-tool budget from the user-configured
                     // value, then split it across the files processed concurrently.
-                    panache::init_external_tool_budget(cfg.external_max_parallel);
+                    crate::init_external_tool_budget(cfg.external_max_parallel);
                     if parallel {
                         cfg.external_max_parallel =
                             per_file_external_parallel(cfg.external_max_parallel, workers);
@@ -2087,7 +2089,7 @@ fn run() -> io::Result<()> {
                     let file_config = match intern.iter().find(|(c, _)| c == &cfg) {
                         Some((_, handle)) => *handle,
                         None => {
-                            let handle = panache::salsa::FileConfig::new(db, cfg.clone());
+                            let handle = crate::salsa::FileConfig::new(db, cfg.clone());
                             intern.push((cfg.clone(), handle));
                             handle
                         }
@@ -2122,14 +2124,14 @@ fn run() -> io::Result<()> {
                 |files: &[(usize, PathBuf)]| -> Vec<(usize, io::Result<LintOutcome>)> {
                     use rayon::prelude::*;
 
-                    let mut db = panache::salsa::SalsaDb::default();
-                    let mut intern: Vec<(panache::Config, panache::salsa::FileConfig)> = Vec::new();
+                    let mut db = crate::salsa::SalsaDb::default();
+                    let mut intern: Vec<(crate::Config, crate::salsa::FileConfig)> = Vec::new();
                     let mut results: Vec<(usize, io::Result<LintOutcome>)> = Vec::new();
                     let mut jobs: Vec<PreparedJob> = Vec::new();
 
                     let is_project = files.first().is_some_and(|(_, p)| {
                         let canonical = p.canonicalize().unwrap_or_else(|_| p.clone());
-                        panache::includes::find_project_roots(&canonical)
+                        crate::includes::find_project_roots(&canonical)
                             .quarto_first()
                             .is_some()
                     });
@@ -2158,7 +2160,7 @@ fn run() -> io::Result<()> {
                     // never has to mint a `FileText` (a write) for an unloaded include.
                     {
                         let mut loaded_by_config: Vec<(
-                            panache::salsa::FileConfig,
+                            crate::salsa::FileConfig,
                             std::collections::HashSet<PathBuf>,
                         )> = Vec::new();
                         for job in &jobs {
@@ -2187,7 +2189,7 @@ fn run() -> io::Result<()> {
                     // Precompute the project's cross-document diagnostics once per
                     // distinct config (projects are almost always single-config).
                     let mut graph_by_config: Vec<(
-                        panache::salsa::FileConfig,
+                        crate::salsa::FileConfig,
                         ProjectGraphDiagnostics,
                     )> = Vec::new();
                     if is_project {
@@ -2196,8 +2198,8 @@ fn run() -> io::Result<()> {
                                 continue;
                             }
                             let mut map: ProjectGraphDiagnostics = std::collections::HashMap::new();
-                            for entry in panache::salsa::project_graph::accumulated::<
-                                panache::salsa::GraphDiagnostic,
+                            for entry in crate::salsa::project_graph::accumulated::<
+                                crate::salsa::GraphDiagnostic,
                             >(
                                 &db, job.file_text, job.file_config
                             ) {
@@ -2247,7 +2249,7 @@ fn run() -> io::Result<()> {
                     // `Arc`-shared, so all the writer-phase memos are visible). This
                     // mirrors the LSP's per-worker `db.clone()` snapshot model.
                     let lint_job = |job: &PreparedJob,
-                                    db: panache::salsa::SalsaDb|
+                                    db: crate::salsa::SalsaDb|
                      -> (usize, io::Result<LintOutcome>) {
                         let graph_diags = if is_project {
                             graph_ref
@@ -2339,7 +2341,7 @@ fn run() -> io::Result<()> {
                         }
                     };
 
-                    let job_dbs: Vec<panache::salsa::SalsaDb> =
+                    let job_dbs: Vec<crate::salsa::SalsaDb> =
                         jobs.iter().map(|_| db.clone()).collect();
                     let job_results: Vec<(usize, io::Result<LintOutcome>)> = if parallel {
                         jobs.par_iter()
@@ -2367,7 +2369,7 @@ fn run() -> io::Result<()> {
                 let canonical = file_path
                     .canonicalize()
                     .unwrap_or_else(|_| file_path.to_path_buf());
-                panache::includes::find_project_roots(&canonical)
+                crate::includes::find_project_roots(&canonical)
                     .quarto_first()
                     .unwrap_or_default()
             };
@@ -2573,7 +2575,7 @@ fn run() -> io::Result<()> {
                 let mut discovered: std::collections::BTreeSet<PathBuf> =
                     std::collections::BTreeSet::new();
                 for doc in &expanded_files {
-                    for manifest in panache::metadata::project_manifests_for(doc) {
+                    for manifest in crate::metadata::project_manifests_for(doc) {
                         if !explicit.contains(&manifest) {
                             discovered.insert(manifest);
                         }
@@ -2635,16 +2637,16 @@ fn run() -> io::Result<()> {
 struct LintedDocument {
     path: PathBuf,
     input: String,
-    diagnostics: Vec<panache::linter::Diagnostic>,
+    diagnostics: Vec<crate::linter::Diagnostic>,
 }
 
 /// Lint a standalone Quarto project manifest (`_quarto.yml` / `_metadata.yml`)
 /// against the Quarto schema. The schema half honors the `quarto-schema` rule
 /// toggle (resolved from config near the manifest); YAML parse errors are always
 /// reported. The caller guarantees `path` is a recognized manifest.
-fn lint_quarto_manifest(path: &Path, cfg: &panache::Config) -> io::Result<LintedDocument> {
+fn lint_quarto_manifest(path: &Path, cfg: &crate::Config) -> io::Result<LintedDocument> {
     let input = fs::read_to_string(path).with_path(path)?;
-    let root = panache::linter::quarto_schema::manifest_schema_root(path)
+    let root = crate::linter::quarto_schema::manifest_schema_root(path)
         .expect("caller only passes recognized manifest paths");
     // The manifest filename detects as Quarto, so `cfg.flavor` is Quarto unless
     // an explicit `--flavor` overrode it; gate the schema half on that (and the
@@ -2657,7 +2659,7 @@ fn lint_quarto_manifest(path: &Path, cfg: &panache::Config) -> io::Result<Linted
         && cfg
             .lint
             .is_rule_explicitly_enabled("quarto-schema-unknown-key");
-    let mut diagnostics = panache::linter::quarto_schema::lint_manifest_text(
+    let mut diagnostics = crate::linter::quarto_schema::lint_manifest_text(
         &input,
         root,
         type_enum_enabled,
@@ -2667,7 +2669,7 @@ fn lint_quarto_manifest(path: &Path, cfg: &panache::Config) -> io::Result<Linted
     // keys here so an explicitly-targeted `_quarto.yml` reports them on itself.
     if cfg.extensions.citations && cfg.lint.is_rule_enabled("citation-keys") {
         diagnostics.extend(
-            panache::linter::metadata_diagnostics::manifest_bibliography_diagnostics(path, &input),
+            crate::linter::metadata_diagnostics::manifest_bibliography_diagnostics(path, &input),
         );
         diagnostics.sort_by_key(|d| (d.location.line, d.location.column));
     }
@@ -2682,10 +2684,10 @@ fn lint_quarto_manifest(path: &Path, cfg: &panache::Config) -> io::Result<Linted
 /// the bibliographies it declares, anchored to its own `bibliography:` value(s).
 /// Used for manifests discovered during a project (directory) lint, where the
 /// manifest itself is not an explicit target.
-fn lint_manifest_bibliography(path: &Path, cfg: &panache::Config) -> io::Result<LintedDocument> {
+fn lint_manifest_bibliography(path: &Path, cfg: &crate::Config) -> io::Result<LintedDocument> {
     let input = fs::read_to_string(path).with_path(path)?;
     let diagnostics = if cfg.extensions.citations && cfg.lint.is_rule_enabled("citation-keys") {
-        panache::linter::metadata_diagnostics::manifest_bibliography_diagnostics(path, &input)
+        crate::linter::metadata_diagnostics::manifest_bibliography_diagnostics(path, &input)
     } else {
         Vec::new()
     };
@@ -2726,24 +2728,22 @@ fn build_lint_outcome(file_path: &Path, documents: Vec<LintedDocument>) -> LintO
 /// the document they apply to. Computed once per project (see the `Commands::Lint`
 /// handler) and shared by every file's lint so the O(project) accumulator does
 /// not re-run per file.
-type ProjectGraphDiagnostics = std::collections::HashMap<PathBuf, Vec<panache::linter::Diagnostic>>;
+type ProjectGraphDiagnostics = std::collections::HashMap<PathBuf, Vec<crate::linter::Diagnostic>>;
 
 fn prepare_execution_batch(
-    db: &mut panache::salsa::SalsaDb,
-    selected: &[(PathBuf, panache::salsa::FileConfig)],
-    mut load_config: impl FnMut(&Path) -> io::Result<panache::Config>,
-) -> io::Result<Option<panache::linter::execution_context::ExecutionBatch>> {
-    use panache::linter::execution_context::{
-        ExecutionBatch, ExecutionRoot, load_execution_sources,
-    };
+    db: &mut crate::salsa::SalsaDb,
+    selected: &[(PathBuf, crate::salsa::FileConfig)],
+    mut load_config: impl FnMut(&Path) -> io::Result<crate::Config>,
+) -> io::Result<Option<crate::linter::execution_context::ExecutionBatch>> {
+    use crate::linter::execution_context::{ExecutionBatch, ExecutionRoot, load_execution_sources};
     let mut candidates = std::collections::BTreeMap::new();
     let mut configs = Vec::new();
     for (path, handle) in selected {
         candidates.entry(path.clone()).or_insert(false);
         configs.push((handle.config(db).clone(), *handle));
-        if let Some(project) = panache::includes::find_quarto_root(path) {
+        if let Some(project) = crate::includes::find_quarto_root(path) {
             for candidate in
-                panache::includes::find_project_documents(&project, handle.config(db), false)
+                crate::includes::find_project_documents(&project, handle.config(db), false)
             {
                 candidates.insert(candidate, true);
             }
@@ -2759,7 +2759,7 @@ fn prepare_execution_batch(
                 if let Some((_, handle)) = configs.iter().find(|(seen, _)| *seen == cfg) {
                     *handle
                 } else {
-                    let handle = panache::salsa::FileConfig::new(db, cfg.clone());
+                    let handle = crate::salsa::FileConfig::new(db, cfg.clone());
                     configs.push((cfg, handle));
                     handle
                 }
@@ -2793,15 +2793,15 @@ fn prepare_execution_batch(
 
 fn lint_stdin_execution(
     input: &str,
-    config: &panache::Config,
+    config: &crate::Config,
     filename: &Path,
-    load_config: impl FnMut(&Path) -> io::Result<panache::Config>,
+    load_config: impl FnMut(&Path) -> io::Result<crate::Config>,
 ) -> io::Result<Option<Vec<LintedDocument>>> {
-    use panache::linter::execution_context::normalize_path;
+    use crate::linter::execution_context::normalize_path;
     let path = normalize_path(&std::path::absolute(filename)?);
-    let mut db = panache::salsa::SalsaDb::default();
+    let mut db = crate::salsa::SalsaDb::default();
     let file = db.update_file_text(path.clone(), input.to_owned());
-    let file_config = panache::salsa::FileConfig::new(&db, config.clone());
+    let file_config = crate::salsa::FileConfig::new(&db, config.clone());
     db.load_referenced_files(file, file_config, path.clone());
     let Some(batch) =
         prepare_execution_batch(&mut db, &[(path.clone(), file_config)], load_config)?
@@ -2814,13 +2814,13 @@ fn lint_stdin_execution(
 
 fn lint_execution_sources(
     target: &Path,
-    config: panache::salsa::FileConfig,
-    db: &panache::salsa::SalsaDb,
-    batch: &panache::linter::execution_context::ExecutionBatch,
-    external: &panache::linter::execution_context::ExecutionResults,
+    config: crate::salsa::FileConfig,
+    db: &crate::salsa::SalsaDb,
+    batch: &crate::linter::execution_context::ExecutionBatch,
+    external: &crate::linter::execution_context::ExecutionResults,
     graph_diags: Option<&ProjectGraphDiagnostics>,
 ) -> io::Result<Vec<LintedDocument>> {
-    use panache::linter::execution_context::normalize_path;
+    use crate::linter::execution_context::normalize_path;
     let mut documents = Vec::new();
     let Some(scope) = batch.scopes.get(&normalize_path(target)) else {
         return Ok(documents);
@@ -2829,7 +2829,7 @@ fn lint_execution_sources(
     if graph_diags.is_none()
         && let Some(file) = db.file_text_if_cached(&normalize_path(target))
     {
-        for entry in panache::salsa::project_graph::accumulated::<panache::salsa::GraphDiagnostic>(
+        for entry in crate::salsa::project_graph::accumulated::<crate::salsa::GraphDiagnostic>(
             db, file, config,
         ) {
             local_graph
@@ -2844,7 +2844,7 @@ fn lint_execution_sources(
             continue;
         };
         let input = file.content_or_empty(db);
-        let mut diagnostics = panache::salsa::built_in_lint_plan(db, file, config)
+        let mut diagnostics = crate::salsa::built_in_lint_plan(db, file, config)
             .diagnostics
             .clone();
         if let Some(graph) = graph_diags.get(path) {
@@ -2871,9 +2871,9 @@ fn lint_execution_sources(
 }
 
 struct IncludeLintTraversal<'a> {
-    db: &'a panache::salsa::SalsaDb,
-    config: &'a panache::Config,
-    file_config: panache::salsa::FileConfig,
+    db: &'a crate::salsa::SalsaDb,
+    config: &'a crate::Config,
+    file_config: crate::salsa::FileConfig,
     graph_diags: Option<&'a ProjectGraphDiagnostics>,
     documents: Vec<LintedDocument>,
     visited: std::collections::HashSet<PathBuf>,
@@ -2885,7 +2885,7 @@ impl IncludeLintTraversal<'_> {
         &mut self,
         doc_path: &Path,
         input: &str,
-        file_text: Option<panache::salsa::FileText>,
+        file_text: Option<crate::salsa::FileText>,
     ) {
         if !self.visited.insert(doc_path.to_path_buf()) {
             return;
@@ -2900,14 +2900,14 @@ impl IncludeLintTraversal<'_> {
         // mint a fresh (pathless) one only as a last resort.
         let file_text = file_text
             .or_else(|| self.db.file_text_if_cached(doc_path))
-            .unwrap_or_else(|| panache::salsa::FileText::from_str(self.db, input));
+            .unwrap_or_else(|| crate::salsa::FileText::from_str(self.db, input));
 
         // Source built-in diagnostics from the salsa-tracked plan rather than
         // running the rule registry a second time in the host. Salsa's plan
         // already covers built-in rules, frontmatter-yaml errors, and the metadata
         // pipeline; the host adds external linters (sync) and project-graph
         // diagnostics on top.
-        let plan = panache::salsa::built_in_lint_plan(self.db, file_text, self.file_config).clone();
+        let plan = crate::salsa::built_in_lint_plan(self.db, file_text, self.file_config).clone();
         let mut diagnostics = plan.diagnostics;
         if !plan.external_jobs.is_empty() {
             diagnostics.extend(run_external_lint_jobs_sync(&plan.external_jobs, input));
@@ -2917,11 +2917,11 @@ impl IncludeLintTraversal<'_> {
         // Re-materialize the cached tree for the include scan; it is shared with
         // built_in_lint_plan/project_graph via salsa so this is a refcount bump,
         // not a parse.
-        let tree = panache::salsa::parsed_tree_root(self.db, file_text, self.file_config);
+        let tree = crate::salsa::parsed_tree_root(self.db, file_text, self.file_config);
         let base_dir = doc_path.parent().unwrap_or(Path::new("."));
-        let roots = panache::includes::find_project_roots(doc_path);
+        let roots = crate::includes::find_project_roots(doc_path);
         let project_root = roots.quarto.clone();
-        let resolution = panache::includes::collect_includes(
+        let resolution = crate::includes::collect_includes(
             &tree,
             input,
             base_dir,
@@ -2947,8 +2947,8 @@ impl IncludeLintTraversal<'_> {
             || roots.bookdown.is_some()
             || !resolution.includes.is_empty()
         {
-            let graph_diags = panache::salsa::project_graph::accumulated::<
-                panache::salsa::GraphDiagnostic,
+            let graph_diags = crate::salsa::project_graph::accumulated::<
+                crate::salsa::GraphDiagnostic,
             >(self.db, file_text, self.file_config);
             for entry in graph_diags {
                 if entry.0.path.as_path() == doc_path {
@@ -2959,7 +2959,7 @@ impl IncludeLintTraversal<'_> {
 
         for include in &resolution.includes {
             if self.active.contains(&include.path) {
-                diagnostics.push(panache::includes::include_cycle_diagnostic(
+                diagnostics.push(crate::includes::include_cycle_diagnostic(
                     input,
                     include.range,
                     &include.path,
@@ -2974,7 +2974,7 @@ impl IncludeLintTraversal<'_> {
                     self.lint_document(&include.path, &include_input, None);
                 }
                 Err(err) => {
-                    diagnostics.push(panache::includes::include_read_error_diagnostic(
+                    diagnostics.push(crate::includes::include_read_error_diagnostic(
                         input,
                         include.range,
                         &include.path,
@@ -3015,8 +3015,8 @@ fn print_fix_summary(fixed: usize, remaining: usize, file: &Path) {
 
 /// Whether a diagnostic's fix would be applied under the current safety mode:
 /// it must carry a fix that is either safe or, with `allow_unsafe`, any fix.
-fn fix_will_apply(diag: &panache::linter::Diagnostic, allow_unsafe: bool) -> bool {
-    use panache::linter::FixSafety;
+fn fix_will_apply(diag: &crate::linter::Diagnostic, allow_unsafe: bool) -> bool {
+    use crate::linter::FixSafety;
     diag.fix
         .as_ref()
         .is_some_and(|f| allow_unsafe || f.safety == FixSafety::Safe)
@@ -3024,8 +3024,8 @@ fn fix_will_apply(diag: &panache::linter::Diagnostic, allow_unsafe: bool) -> boo
 
 /// Number of diagnostics carrying an unsafe fix (regardless of whether it will
 /// be applied), used to surface the `--unsafe-fixes` hint.
-fn count_unsafe_fixes(diagnostics: &[panache::linter::Diagnostic]) -> usize {
-    use panache::linter::FixSafety;
+fn count_unsafe_fixes(diagnostics: &[crate::linter::Diagnostic]) -> usize {
+    use crate::linter::FixSafety;
     diagnostics
         .iter()
         .filter(|d| {
@@ -3045,8 +3045,8 @@ fn conflicting_fixes_hint(count: usize) -> String {
 }
 
 fn merge_missing_diagnostics(
-    diagnostics: &mut Vec<panache::linter::Diagnostic>,
-    additional: Vec<panache::linter::Diagnostic>,
+    diagnostics: &mut Vec<crate::linter::Diagnostic>,
+    additional: Vec<crate::linter::Diagnostic>,
 ) {
     for diag in additional {
         if diagnostics.iter().any(|existing| {
@@ -3063,10 +3063,10 @@ fn merge_missing_diagnostics(
 /// (`diagnostics.rs`), so the CLI and LSP share the same pre-computed plan
 /// instead of re-running the rule registry per-host.
 fn run_external_lint_jobs_sync(
-    jobs: &[panache::salsa::ExternalLintJob],
+    jobs: &[crate::salsa::ExternalLintJob],
     input: &str,
-) -> Vec<panache::linter::Diagnostic> {
-    use panache::linter::external_linters_sync::run_linter_job_sync;
+) -> Vec<crate::linter::Diagnostic> {
+    use crate::linter::external_linters_sync::run_linter_job_sync;
 
     let mut out = Vec::new();
     for job in jobs {
@@ -3109,28 +3109,28 @@ fn linted_document_from_cached(doc: &CachedLintDocument) -> LintedDocument {
     }
 }
 
-fn cached_diagnostic_from_runtime(diag: &panache::linter::Diagnostic) -> cache::CachedDiagnostic {
+fn cached_diagnostic_from_runtime(diag: &crate::linter::Diagnostic) -> cache::CachedDiagnostic {
     use cache::{
         CachedDiagnostic, CachedDiagnosticNote, CachedDiagnosticNoteKind, CachedDiagnosticOrigin,
         CachedEdit, CachedFix, CachedLocation, CachedSeverity,
     };
 
     let severity = match diag.severity {
-        panache::linter::Severity::Error => CachedSeverity::Error,
-        panache::linter::Severity::Warning => CachedSeverity::Warning,
-        panache::linter::Severity::Info => CachedSeverity::Info,
+        crate::linter::Severity::Error => CachedSeverity::Error,
+        crate::linter::Severity::Warning => CachedSeverity::Warning,
+        crate::linter::Severity::Info => CachedSeverity::Info,
     };
     let origin = match diag.origin {
-        panache::linter::DiagnosticOrigin::BuiltIn => CachedDiagnosticOrigin::BuiltIn,
-        panache::linter::DiagnosticOrigin::External => CachedDiagnosticOrigin::External,
+        crate::linter::DiagnosticOrigin::BuiltIn => CachedDiagnosticOrigin::BuiltIn,
+        crate::linter::DiagnosticOrigin::External => CachedDiagnosticOrigin::External,
     };
     let notes = diag
         .notes
         .iter()
         .map(|note| CachedDiagnosticNote {
             kind: match note.kind {
-                panache::linter::DiagnosticNoteKind::Note => CachedDiagnosticNoteKind::Note,
-                panache::linter::DiagnosticNoteKind::Help => CachedDiagnosticNoteKind::Help,
+                crate::linter::DiagnosticNoteKind::Note => CachedDiagnosticNoteKind::Note,
+                crate::linter::DiagnosticNoteKind::Help => CachedDiagnosticNoteKind::Help,
             },
             message: note.message.clone(),
         })
@@ -3147,8 +3147,8 @@ fn cached_diagnostic_from_runtime(diag: &panache::linter::Diagnostic) -> cache::
             })
             .collect(),
         safety: match fix.safety {
-            panache::linter::FixSafety::Safe => cache::CachedFixSafety::Safe,
-            panache::linter::FixSafety::Unsafe => cache::CachedFixSafety::Unsafe,
+            crate::linter::FixSafety::Safe => cache::CachedFixSafety::Safe,
+            crate::linter::FixSafety::Unsafe => cache::CachedFixSafety::Unsafe,
         },
     });
 
@@ -3168,48 +3168,48 @@ fn cached_diagnostic_from_runtime(diag: &panache::linter::Diagnostic) -> cache::
     }
 }
 
-fn runtime_diagnostic_from_cached(diag: &cache::CachedDiagnostic) -> panache::linter::Diagnostic {
+fn runtime_diagnostic_from_cached(diag: &cache::CachedDiagnostic) -> crate::linter::Diagnostic {
     use rowan::{TextRange, TextSize};
 
     let severity = match diag.severity {
-        cache::CachedSeverity::Error => panache::linter::Severity::Error,
-        cache::CachedSeverity::Warning => panache::linter::Severity::Warning,
-        cache::CachedSeverity::Info => panache::linter::Severity::Info,
+        cache::CachedSeverity::Error => crate::linter::Severity::Error,
+        cache::CachedSeverity::Warning => crate::linter::Severity::Warning,
+        cache::CachedSeverity::Info => crate::linter::Severity::Info,
     };
     let origin = match diag.origin {
-        cache::CachedDiagnosticOrigin::BuiltIn => panache::linter::DiagnosticOrigin::BuiltIn,
-        cache::CachedDiagnosticOrigin::External => panache::linter::DiagnosticOrigin::External,
+        cache::CachedDiagnosticOrigin::BuiltIn => crate::linter::DiagnosticOrigin::BuiltIn,
+        cache::CachedDiagnosticOrigin::External => crate::linter::DiagnosticOrigin::External,
     };
     let notes = diag
         .notes
         .iter()
-        .map(|note| panache::linter::DiagnosticNote {
+        .map(|note| crate::linter::DiagnosticNote {
             kind: match note.kind {
-                cache::CachedDiagnosticNoteKind::Note => panache::linter::DiagnosticNoteKind::Note,
-                cache::CachedDiagnosticNoteKind::Help => panache::linter::DiagnosticNoteKind::Help,
+                cache::CachedDiagnosticNoteKind::Note => crate::linter::DiagnosticNoteKind::Note,
+                cache::CachedDiagnosticNoteKind::Help => crate::linter::DiagnosticNoteKind::Help,
             },
             message: note.message.clone(),
         })
         .collect();
-    let fix = diag.fix.as_ref().map(|fix| panache::linter::Fix {
+    let fix = diag.fix.as_ref().map(|fix| crate::linter::Fix {
         message: fix.message.clone(),
         edits: fix
             .edits
             .iter()
-            .map(|edit| panache::linter::diagnostics::Edit {
+            .map(|edit| crate::linter::diagnostics::Edit {
                 range: TextRange::new(TextSize::from(edit.start), TextSize::from(edit.end)),
                 replacement: edit.replacement.clone(),
             })
             .collect(),
         safety: match fix.safety {
-            cache::CachedFixSafety::Safe => panache::linter::FixSafety::Safe,
-            cache::CachedFixSafety::Unsafe => panache::linter::FixSafety::Unsafe,
+            cache::CachedFixSafety::Safe => crate::linter::FixSafety::Safe,
+            cache::CachedFixSafety::Unsafe => crate::linter::FixSafety::Unsafe,
         },
     });
 
-    panache::linter::Diagnostic {
+    crate::linter::Diagnostic {
         severity,
-        location: panache::linter::Location {
+        location: crate::linter::Location {
             line: diag.location.line,
             column: diag.location.column,
             range: TextRange::new(
@@ -3326,7 +3326,7 @@ mod tests {
 
     mod apply_fixes {
         use super::super::apply_fixes;
-        use panache::linter::diagnostics::{Diagnostic, Edit, Fix, Location};
+        use crate::linter::diagnostics::{Diagnostic, Edit, Fix, Location};
         use rowan::TextRange;
 
         fn diag(input: &str, start: u32, end: u32, replacement: &str, safe: bool) -> Diagnostic {
@@ -3459,18 +3459,18 @@ mod tests {
     mod format_overrides {
         use crate::apply_cli_overrides;
 
-        fn cfg() -> panache::Config {
-            panache::Config::default()
+        fn cfg() -> crate::Config {
+            crate::Config::default()
         }
 
         #[test]
         fn smart_punctuation_overrides_the_configured_mode() {
             let mut c = cfg();
-            c.smart_punctuation = Some(panache::config::SmartPunctuation::Preserve);
+            c.smart_punctuation = Some(crate::config::SmartPunctuation::Preserve);
             apply_cli_overrides(&mut c, &["smart-punctuation=unicode".to_owned()]).unwrap();
             assert_eq!(
                 c.smart_punctuation,
-                Some(panache::config::SmartPunctuation::Unicode)
+                Some(crate::config::SmartPunctuation::Unicode)
             );
             assert!(apply_cli_overrides(&mut c, &["smart-punctuation=auto".to_owned()]).is_err());
         }

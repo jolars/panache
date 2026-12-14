@@ -7,7 +7,7 @@
 //!
 //! Run with `UPDATE_EXPECTED=1 cargo test` to regenerate expected outputs.
 
-use panache::{
+use panache_dev::{
     Config,
     config::{Extensions, Flavor, FormatterExtensions, WrapMode},
     format,
@@ -237,7 +237,7 @@ fn commonmark_indented_block_markers_after_hard_break() {
 
 #[test]
 fn formatter_preserves_html_closers_at_list_item_table_and_quote_boundaries() {
-    use panache::format_with_tree;
+    use panache_dev::format_with_tree;
     use panache_parser::parser::Parser;
 
     let config = Config::default();
@@ -2361,7 +2361,7 @@ fn reviewed_tabs_and_container_boundaries_format_idempotently() {
         (Flavor::Pandoc, None, "> - A\n> \t----\n", "> - ## A\n"),
         (
             Flavor::Pandoc,
-            Some(panache::config::WrapMode::Preserve),
+            Some(panache_dev::config::WrapMode::Preserve),
             "> > Text\n>    \t-----\n",
             "> > ## Text\n",
         ),
@@ -2586,7 +2586,7 @@ fn fenced_math_footnotes_keep_payload_and_separators() {
     );
     assert_eq!(format(&output, Some(config.clone()), None), output);
 
-    config.math = panache::config::MathMode::Verbatim;
+    config.math = panache_dev::config::MathMode::Verbatim;
     let blank = "[^n]: Note\n\n    ```math\n    x\n    \n\nAfter.[^n]\n";
     let output = format(blank, Some(config.clone()), None);
     assert_eq!(output, blank);
@@ -2600,7 +2600,7 @@ fn verbatim_math_fence_retains_a_literal_delimiter_in_a_list() {
         flavor,
         extensions: Extensions::for_flavor(flavor),
         formatter_extensions: FormatterExtensions::for_flavor(flavor),
-        math: panache::config::MathMode::Verbatim,
+        math: panache_dev::config::MathMode::Verbatim,
         ..Config::default()
     };
     let input = "- Item\n\n  ```math\n  x\n\t  ```\n  y\n  ```\n";
@@ -2612,7 +2612,7 @@ fn verbatim_math_fence_retains_a_literal_delimiter_in_a_list() {
 
 #[test]
 fn commonmark_leading_list_rule_survives_each_wrap_mode() {
-    use panache::config::WrapMode;
+    use panache_dev::config::WrapMode;
 
     let input = "- ***\n  text\n";
     for wrap in [
@@ -2709,7 +2709,7 @@ fn commonmark_formatting_preserves_tabbed_container_payloads() {
 
 #[test]
 fn pandoc_bare_item_heading_shaped_prose_stays_literal_in_each_wrap_mode() {
-    use panache::config::WrapMode;
+    use panache_dev::config::WrapMode;
 
     let input = "-\n  # First\n  ---\n";
     for wrap in [
@@ -2732,7 +2732,7 @@ fn pandoc_bare_item_heading_shaped_prose_stays_literal_in_each_wrap_mode() {
 fn pandoc_preserve_wrap_keeps_underindented_pipe_separator_as_prose() {
     let input = "123. A | B\n    --|--\n    x|y\n";
     let config = Config {
-        wrap: Some(panache::config::WrapMode::Preserve),
+        wrap: Some(panache_dev::config::WrapMode::Preserve),
         ..Config::default()
     };
     let output = format(input, Some(config.clone()), None);
@@ -2742,7 +2742,7 @@ fn pandoc_preserve_wrap_keeps_underindented_pipe_separator_as_prose() {
 
 #[test]
 fn formatting_preserves_reviewed_container_blocks() {
-    use panache::config::HorizontalRuleStyle;
+    use panache_dev::config::HorizontalRuleStyle;
 
     for (flavor, input, expected) in [
         (

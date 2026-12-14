@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use panache::Config;
-use panache::config::{ConfigSource, Extensions, Flavor, FormatterExtensions};
+use crate::Config;
+use crate::config::{ConfigSource, Extensions, Flavor, FormatterExtensions};
 use serde::Serialize;
 
 #[derive(Serialize)]

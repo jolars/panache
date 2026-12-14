@@ -102,7 +102,7 @@ use lsp_types::{
     DidChangeTextDocumentParams, Position, Range, TextDocumentContentChangeEvent, Uri,
     VersionedTextDocumentIdentifier,
 };
-use panache::lsp::LspTester;
+use panache_dev::lsp::LspTester;
 use serde::Serialize;
 
 /// Blocks per row: each is timed as a unit and the reported number is the

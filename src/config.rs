@@ -24,7 +24,6 @@ pub use panache_parser::PandocCompat;
 pub use panache_parser::ParserOptions;
 pub use types::BlankLines;
 pub use types::Config;
-pub use types::ConfigBuilder;
 pub use types::FormatterConfig;
 pub use types::FormatterDefinition;
 pub use types::FormatterValue;

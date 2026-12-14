@@ -11,7 +11,7 @@
 //!    runner unions them into a single shared index, so a rule that introduces
 //!    a `SyntaxKind` no other registered rule wanted pays a step change here
 //!    that has nothing to do with its own `check` body.
-//! 2. Full `panache::linter::lint`, the user-visible number.
+//! 2. Full `panache_dev::linter::lint`, the user-visible number.
 //! 3. Individual rules via `Rule::check_tree`, to attribute cost to a rule.
 //!
 //! Run with `taskset -c 0` and compare medians across several runs; per-run
@@ -24,10 +24,10 @@ use std::hint::black_box;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use panache::linter::index::LintIndex;
-use panache::linter::rules::Rule;
-use panache::linter::{Diagnostic, lint};
-use panache::syntax::{SyntaxKind, SyntaxNode};
+use panache_dev::linter::index::LintIndex;
+use panache_dev::linter::rules::Rule;
+use panache_dev::linter::{Diagnostic, lint};
+use panache_dev::syntax::{SyntaxKind, SyntaxNode};
 use serde::Serialize;
 
 /// Time `LintIndex::build` over a fixed interest set.
@@ -45,7 +45,7 @@ fn bench_index(tree: &SyntaxNode, want: &HashSet<SyntaxKind>, iterations: usize)
 fn bench_lint(
     tree: &SyntaxNode,
     input: &str,
-    config: &panache::Config,
+    config: &panache_dev::Config,
     iterations: usize,
 ) -> Duration {
     let start = Instant::now();
@@ -62,7 +62,7 @@ fn bench_rule(
     rule: &dyn Rule,
     tree: &SyntaxNode,
     input: &str,
-    config: &panache::Config,
+    config: &panache_dev::Config,
     iterations: usize,
 ) -> (Duration, usize) {
     let mut found = 0;
@@ -107,7 +107,7 @@ struct BenchmarkReport {
 /// buckets), so it doubles as a reference point for what a paragraph-walking
 /// rule costs on this corpus.
 fn individual_rules() -> Vec<Box<dyn Rule>> {
-    use panache::linter::rules::{stray_fenced_div_markers, swallowed_list_marker};
+    use panache_dev::linter::rules::{stray_fenced_div_markers, swallowed_list_marker};
     vec![
         Box::new(stray_fenced_div_markers::StrayFencedDivMarkersRule),
         Box::new(swallowed_list_marker::SwallowedListMarkerRule),
@@ -115,8 +115,8 @@ fn individual_rules() -> Vec<Box<dyn Rule>> {
 }
 
 fn run_benchmark(doc_id: &str, input: &str, iterations: usize) -> BenchmarkResult {
-    let config = panache::Config::default();
-    let tree = panache::parse(input, Some(config.clone()));
+    let config = panache_dev::Config::default();
+    let tree = panache_dev::parse(input, Some(config.clone()));
 
     println!("\n{}", "=".repeat(60));
     println!("Benchmark: {doc_id}");

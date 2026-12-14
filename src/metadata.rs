@@ -15,7 +15,7 @@
 //! # Usage
 //!
 //! ```rust,ignore
-//! use panache::metadata::extract_metadata;
+//! use panache_dev::metadata::extract_metadata;
 //!
 //! let tree = parse(document);
 //! let metadata = extract_metadata(&tree, Path::new("document.qmd"))?;

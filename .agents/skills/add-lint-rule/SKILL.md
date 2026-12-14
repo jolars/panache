@@ -177,7 +177,7 @@ info), regardless of whether it ships with an auto-fix.
    - Update any illustrative references in `docs/guide/linting.qmd` if needed.
 
 7. **Validate** in this order:
-   - Targeted: `cargo test --lib <rule_name>`,
+   - Targeted: `cargo test --bin panache <rule_name>`,
      `cargo test --test linting <test_name>`, and
      `cargo test --test linter_rules_docs` (catches docs/metadata drift).
    - CLI smoke check on a copy of the fixture:

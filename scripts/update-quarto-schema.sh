@@ -6,7 +6,7 @@ set -eu
 # Quarto compiles its machine-readable schema into a single resolved artifact,
 # `all-schema-definitions.json`, committed in the quarto-cli repo. That file is
 # ~2.9 MB and laden with editor-only metadata, so we distill it down to the
-# validation-relevant shape (see src/bin/distill_quarto_schema.rs) and commit
+# validation-relevant shape (see examples/distill_quarto_schema.rs) and commit
 # only the distilled form. The raw artifact is reproducible from the tag and
 # commit recorded in .panache-source.
 #
@@ -41,11 +41,9 @@ trap 'rm -f "$TMP_RAW"' EXIT
 echo "Downloading ${ARTIFACT}..."
 curl -fsSL "https://raw.githubusercontent.com/${REPO}/${TAG}/${ARTIFACT}" -o "$TMP_RAW"
 
-echo "Building distiller..."
-cargo build --quiet --manifest-path "${ROOT_DIR}/Cargo.toml" --bin distill_quarto_schema
-
 echo "Distilling..."
-"${ROOT_DIR}/target/debug/distill_quarto_schema" "$TMP_RAW" "$TAG" "$OUT_FILE"
+cargo run --quiet --manifest-path "${ROOT_DIR}/Cargo.toml" --example distill_quarto_schema -- \
+  "$TMP_RAW" "$TAG" "$OUT_FILE"
 
 cat >"$SOURCE_FILE" <<EOF
 repo=https://github.com/${REPO}
