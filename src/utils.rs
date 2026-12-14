@@ -171,7 +171,7 @@ fn extract_code_block(node: &SyntaxNode, input: &str) -> Option<CodeSnippet> {
                 })
             };
             if literal_bool("eval", "false") {
-                SnippetKind::DisplayBlock
+                SnippetKind::EvalDisabledBlock
             } else if language == "r" && literal_bool("error", "true") {
                 SnippetKind::ErrorHandledBlock
             } else {

@@ -2438,6 +2438,36 @@ fn jarl_discovers_config_from_the_document_path() {
 }
 
 #[test]
+fn quarto_ruff_skips_eval_false_chunks() {
+    if which::which("ruff").is_err() {
+        return;
+    }
+    let project = TempDir::new().unwrap();
+    fs::write(
+        project.path().join("panache.toml"),
+        "[lint]\nselect = []\n[linters]\npython = \"ruff\"\n",
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("doc.qmd"),
+        concat!(
+            "```{python}\ndf = [1]\n```\n\n",
+            "```{python}\n#| eval: false\nprint(df)\nexample_only = True\n```\n\n",
+            "```{python}\nprint(example_only)\n```\n",
+        ),
+    )
+    .unwrap();
+
+    cargo_bin_cmd!("panache")
+        .current_dir(project.path())
+        .args(["lint", "--no-cache", "doc.qmd"])
+        .assert()
+        .failure()
+        .stdout(predicate::str::contains("Undefined name `example_only`"))
+        .stdout(predicate::str::contains("Undefined name `df`").not());
+}
+
+#[test]
 fn ruff_project_config_changes_refresh_cached_diagnostics() {
     if which::which("ruff").is_err() {
         return;

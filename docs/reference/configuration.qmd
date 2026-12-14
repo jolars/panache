@@ -2013,7 +2013,8 @@ Available linters:
 
 External linters analyze code blocks within your document:
 
-1. **Collection** - Gathers all code blocks of the configured language
+1. **Collection** - Gathers code blocks of the configured language, skipping
+   Quarto chunks with a literal `eval: false` cell option
 2. **Concatenation** - Combines blocks with blank-line preservation to maintain
    original line numbers
 3. **Analysis** - Runs the external linter on the concatenated code

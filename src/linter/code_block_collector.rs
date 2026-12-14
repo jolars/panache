@@ -11,8 +11,10 @@ pub enum SnippetKind {
     Block,
     /// An executable R chunk that allows execution to continue after errors.
     ErrorHandledBlock,
-    /// A displayed fence or a chunk with evaluation disabled.
+    /// A displayed code fence or directive.
     DisplayBlock,
+    /// An executable cell with a literal `eval: false` option.
+    EvalDisabledBlock,
     Inline,
 }
 
@@ -54,11 +56,12 @@ pub fn concatenate_for_lint(blocks: &[CodeSnippet], flavor: Flavor) -> Vec<Conca
     }
 
     let mut groups = Vec::new();
-    let executable = concatenate_snippets(
-        blocks
-            .iter()
-            .filter(|block| block.kind != SnippetKind::DisplayBlock),
-    );
+    let executable = concatenate_snippets(blocks.iter().filter(|block| {
+        matches!(
+            block.kind,
+            SnippetKind::Block | SnippetKind::ErrorHandledBlock | SnippetKind::Inline
+        )
+    }));
     if !executable.mappings.is_empty() {
         groups.push(executable);
     }
@@ -200,24 +203,25 @@ mod tests {
     #[test]
     fn quarto_lint_groups_follow_cell_options_and_preserve_execution_order() {
         let cases = [
-            ("r", false),
-            ("{.r}", false),
-            ("{r}", true),
+            ("r", Some(1)),
+            ("{.r}", Some(1)),
+            ("{r}", Some(0)),
             (
                 "{r}\n#| label: example\n#| eval: false # Display only.",
-                false,
+                None,
             ),
-            ("{r, eval=FALSE}", false),
-            ("{r, eval=TRUE}\n#| eval: false", false),
-            ("{r, eval=FALSE}\n#| eval: true", true),
-            ("{r}\n#| echo: false\n#| include: false", true),
-            ("{r}\n#| eval: true", true),
-            ("{r}\n#| eval: 'false'", true),
-            ("{r}\n#| eval: !expr condition", true),
-            ("{r}\n#| eval: !expr false", true),
-            ("{r, eval=FALSE}\n#| eval: !expr false", true),
+            ("{r, eval=FALSE}", None),
+            ("{r, eval=TRUE}\n#| eval: false", None),
+            ("{r}\n#| eval: false\n#| error: true", None),
+            ("{r, eval=FALSE}\n#| eval: true", Some(0)),
+            ("{r}\n#| echo: false\n#| include: false", Some(0)),
+            ("{r}\n#| eval: true", Some(0)),
+            ("{r}\n#| eval: 'false'", Some(0)),
+            ("{r}\n#| eval: !expr condition", Some(0)),
+            ("{r}\n#| eval: !expr false", Some(0)),
+            ("{r, eval=FALSE}\n#| eval: !expr false", Some(0)),
         ];
-        for (fence, executes) in cases {
+        for (fence, example_group) in cases {
             let input = format!("```{{r}}\nbefore\n```\n\n```{fence}\nexample\n```\n\n`r after`\n");
             let config = Config {
                 flavor: Flavor::Quarto,
@@ -227,12 +231,22 @@ mod tests {
             let tree = parse(&input, Some(config));
             let snippets = collect_code_snippets(&tree, &input);
             let groups = concatenate_for_lint(&snippets["r"], Flavor::Quarto);
-            assert_eq!(groups.len(), if executes { 1 } else { 2 }, "{fence}");
+            assert_eq!(
+                groups.len(),
+                if example_group == Some(1) { 2 } else { 1 },
+                "{fence}"
+            );
             assert!(
                 groups[0].content.find("before").unwrap()
                     < groups[0].content.find("after").unwrap()
             );
-            assert_eq!(groups[0].content.contains("example"), executes, "{fence}");
+            assert_eq!(
+                groups
+                    .iter()
+                    .position(|group| group.content.contains("example")),
+                example_group,
+                "{fence}"
+            );
             for group in &groups {
                 assert!(!group.content.contains("#|"), "{fence}");
             }
@@ -251,7 +265,6 @@ mod tests {
             ("{r}\n#| error: !r true", false),
             ("{r}\n#| error: false", false),
             ("{r}", false),
-            ("{r}\n#| eval: false\n#| error: true", false),
             ("r\n#| error: true", false),
             ("{python}\n#| error: true", false),
         ] {

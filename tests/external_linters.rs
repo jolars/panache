@@ -197,7 +197,8 @@ mod tests {
         if which::which("arity").is_err() {
             return;
         }
-        let input = "> ```r\r\n> any(is.na(NA))\r\n> ```\r\n\r\n> ```{r}\r\n> #| eval: false\r\n> any(is.na(NA))\r\n> ```\r\n";
+        let input =
+            "> ```r\r\n> any(is.na(NA))\r\n> ```\r\n\r\n> ```{.r}\r\n> any(is.na(NA))\r\n> ```\r\n";
         let config = quarto_external_config("r", "arity");
         let tree = parse(input, Some(config.clone()));
         let diagnostics = linter::lint_with_external_sync(&tree, input, &config);
@@ -274,7 +275,7 @@ mod tests {
             return;
         }
         for (opening, prefix) in [("> ", "> "), ("- ", "  ")] {
-            for fence in ["python", "{python}", "{python}\n#| eval: false"] {
+            for fence in ["python", "{python}"] {
                 for newline in ["\n", "\r\n"] {
                     let fence = fence.replace('\n', &format!("{newline}{prefix}"));
                     let input = format!(

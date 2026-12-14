@@ -664,7 +664,7 @@ mod tests {
     }
 
     #[test]
-    fn quarto_displayed_examples_are_separate_in_both_lint_plans() {
+    fn quarto_lint_plans_skip_eval_disabled_cells_and_lint_displayed_examples() {
         let mut db = SalsaDb::default();
         let config = config(&db);
         let parent = root(
@@ -676,13 +676,12 @@ mod tests {
         let plan = execution_plan(&db, parent.file, config);
         let local = crate::salsa::built_in_lint_plan(&db, parent.file, config);
         for jobs in [&plan.jobs, &local.external_jobs] {
-            assert_eq!(jobs.len(), 3);
+            assert_eq!(jobs.len(), 2);
             assert!(jobs[0].content.contains("active"));
             assert!(jobs[0].content.contains("use"));
             assert!(!jobs[0].content.contains("displayed"));
             assert!(!jobs[0].content.contains("disabled"));
             assert_eq!(jobs[1].content.trim(), "displayed");
-            assert_eq!(jobs[2].content.trim(), "disabled");
         }
     }
 

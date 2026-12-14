@@ -280,11 +280,10 @@ External linters
     Configure command and argument overrides with `[linters.<preset>]` in
     `panache.toml`.
 
-    In Quarto documents, displayed fences and chunks with literal `eval: false`
-    options are linted independently. Their definitions do not supply bindings to
-    executable chunks or inline expressions, and they retain diagnostics and quick
-    fixes. Hashpipe options override the fence header, and expression-valued `eval`
-    options leave chunks in the executable context.
+    In Quarto documents, external linters skip chunks with a literal `eval: false`
+    cell option and lint each ordinary code fence independently. Hashpipe options
+    override the fence header. Chunks with expression-valued `eval` options are
+    linted with the other executable code.
 
     Quarto includes share their parent document's execution context. When a partial
     is open, Panache also considers known parents among the project's render targets
