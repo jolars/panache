@@ -488,6 +488,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "math-line-width": {
+          "default": null,
+          "description": "Target source width for display math reflow. Defaults to `line-width`.",
+          "format": "uint",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "math-signatures": {
           "additionalProperties": {
             "items": {
@@ -568,7 +578,9 @@
         "preserve",
         "reflow",
         "sentence",
-        "semantic"
+        "sentence-wrap",
+        "semantic",
+        "semantic-wrap"
       ],
       "type": "string"
     }

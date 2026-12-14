@@ -309,7 +309,8 @@ grow to keep a literal delimiter line inside the math.
    `:`.
 
 7. **Display line-breaking.** In `reflow` mode, a free display row (`$$…$$`,
-   non-environment) wider than `line-width` is broken after **top-level**
+   non-environment) uses `math-line-width` when set and falls back to
+   `line-width`. A row wider than its target is broken after **top-level**
    punctuation, around `\qquad`, or before top-level operators. Operator
    candidates follow parser `MathBreakPriority` (**relations** > **binary** >
    everything else). It chooses a subset of those candidates instead of breaking
@@ -340,9 +341,9 @@ grow to keep a literal delimiter line inside the math.
    than one relation chain, so relation breaks in that row receive a strong
    penalty. A row that exceeds the budget by only a source column can therefore
    stay intact when every available relation break would create operator
-   islands. The width budget otherwise charges the flat `math-indent` against
-   `line-width`. This is source-cosmetic only---math ignores whitespace, so the
-   rendered equation is unchanged:
+   islands. The width budget charges `math-indent` against the target and
+   includes the container prefix for display math blocks. Math ignores these
+   line breaks, so the rendered equation is unchanged:
 
    ```
    A = aaaaaaaaaa
@@ -375,7 +376,7 @@ grow to keep a literal delimiter line inside the math.
    ```
 
    This is **fully deterministic**: the reflow layout is a pure function of the
-   content, `line-width`, and `math-indent`---the author's own line breaks and
+   content, target width, and `math-indent`---the author's own line breaks and
    indentation are never preserved, only recomputed.
 
    - **Top-level only.** Punctuation or an operator at delimiter depth > 0 ---

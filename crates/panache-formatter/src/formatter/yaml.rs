@@ -101,7 +101,9 @@ pub fn options_from_config(config: &crate::config::Config) -> YamlFormatOptions 
     let wrap = match config.wrap {
         Some(HostWrap::Preserve) => WrapMode::Preserve,
         Some(HostWrap::Sentence) => WrapMode::Sentence,
+        Some(HostWrap::SentenceWrap) => WrapMode::SentenceWrap,
         Some(HostWrap::Semantic) => WrapMode::Semantic,
+        Some(HostWrap::SemanticWrap) => WrapMode::SemanticWrap,
         Some(HostWrap::Reflow) | None => WrapMode::Reflow,
     };
     let lang = config.lang.clone();

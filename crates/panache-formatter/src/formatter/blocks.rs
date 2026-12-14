@@ -179,14 +179,12 @@ impl Formatter {
                     self.output.push_str(line);
                 }
             }
-            WrapMode::Sentence | WrapMode::Semantic => {
-                let lines = if matches!(wrap_mode, WrapMode::Semantic) {
-                    log::trace!("Wrapping paragraph by semantic line breaks");
-                    self.semantic_lines_for_paragraph(node)
-                } else {
-                    log::trace!("Wrapping paragraph by sentence");
-                    self.sentence_lines_for_paragraph(node)
-                };
+            WrapMode::Sentence
+            | WrapMode::SentenceWrap
+            | WrapMode::Semantic
+            | WrapMode::SemanticWrap => {
+                let width = line_width.saturating_sub(indent);
+                let lines = self.sentence_lines_for_paragraph(node, &[width]);
 
                 for (i, line) in lines.iter().enumerate() {
                     if i > 0 {
@@ -302,18 +300,23 @@ impl Formatter {
                     self.output.push('\n');
                 }
             }
-            WrapMode::Sentence | WrapMode::Semantic => {
+            WrapMode::Sentence
+            | WrapMode::SentenceWrap
+            | WrapMode::Semantic
+            | WrapMode::SemanticWrap => {
                 let in_definition = self.output.ends_with(":   ");
                 let preserve_ambiguous_definition_emphasis =
                     in_definition && text.contains(r"\|*") && text.contains(".*");
                 let lines = if preserve_ambiguous_definition_emphasis {
                     text.lines().map(ToString::to_string).collect()
-                } else if matches!(wrap_mode, WrapMode::Semantic) {
-                    log::trace!("Wrapping Plain block by semantic line breaks");
-                    self.semantic_lines_for_paragraph(node)
                 } else {
-                    log::trace!("Wrapping Plain block by sentence");
-                    self.sentence_lines_for_paragraph(node)
+                    let width = line_width.saturating_sub(indent);
+                    let first_width = if in_definition {
+                        line_width.saturating_sub(indent.saturating_sub(4) + 4)
+                    } else {
+                        width
+                    };
+                    self.sentence_lines_for_paragraph(node, &[first_width, width])
                 };
 
                 for (i, line) in lines.iter().enumerate() {

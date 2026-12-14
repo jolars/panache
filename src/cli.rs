@@ -266,7 +266,8 @@ blockquotes.")]
             `line-width` (positive integer, measured in Unicode display columns, where \
             East Asian wide characters count as 2: `x宮` is 3 columns, not 2 characters \
             or 4 UTF-8 bytes); \
-            `wrap` (one of: reflow, sentence, semantic, preserve); \
+            `math-line-width` (positive integer, target source width for display math reflow); \
+            `wrap` (one of: reflow, sentence, sentence-wrap, semantic, semantic-wrap, preserve); \
             `smart-punctuation` (one of: preserve, ascii, unicode); and \
             `extensions.<name>=<bool>` to toggle any extension (booleans accept \
             true/false/1/0/yes/no/on/off).\

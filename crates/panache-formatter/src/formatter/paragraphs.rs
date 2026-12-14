@@ -133,7 +133,10 @@ pub(super) fn trim_prose_indent<'a>(
     line: &'a str,
     config: &FormatContext,
 ) -> &'a str {
-    if config.wrap == Some(WrapMode::Semantic)
+    if config
+        .wrap
+        .as_ref()
+        .is_some_and(WrapMode::preserves_sentence_line_breaks)
         && config.dialect() == Dialect::Pandoc
         && line
             .strip_prefix("    ")

@@ -612,10 +612,10 @@ for initial implementation.
 
 ### Wrapping options
 
-- [ ] Add `[format].math-line-width` for display math reflow. Fall back to
+- [x] Add `[format].math-line-width` for display math reflow. Fall back to
   `[format].line-width` when unset and use the existing `math` modes to
   select the line-breaking policy.
-- [ ] Add `sentence-wrap` and `semantic-wrap` as opt-in values for
+- [x] Add `sentence-wrap` and `semantic-wrap` as opt-in values for
   `[format].wrap`. Both start sentences on fresh lines and wrap long lines
   to `line-width`. `semantic-wrap` also keeps authored line breaks.
 - [ ] Evaluate a `stable` prose wrap mode that favors existing line breaks and
@@ -794,6 +794,12 @@ dollar-math, deflists, ...) stay opt-in.
   (never `Flavor::Myst` directly), via the `add-lint-rule` skill. Start with
   `undefined-references` (role target resolves to a `MystTarget`) and an
   unknown-directive/role check. Depends on the AST wrappers.
+
+## Panache 4.0
+
+- [ ] Consider a `[format.math]` table with `mode` and `line-width` keys. Define
+  how existing `[format]` configs using `math` and `math-line-width` would
+  migrate, including configs inherited through `extend`.
 
 ## Documentation site
 

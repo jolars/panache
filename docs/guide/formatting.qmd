@@ -55,12 +55,14 @@ wrap = "reflow"
 
 Choose a wrapping mode to suit how you write:
 
-  | Mode       | Behavior                                              |
-  | ---------- | ----------------------------------------------------- |
-  | `reflow`   | Rewrap paragraphs to fit `line-width`.                |
-  | `preserve` | Keep existing line breaks.                            |
-  | `sentence` | Put each sentence on its own line.                    |
-  | `semantic` | Keep line breaks and add a break after each sentence. |
+  | Mode            | Behavior                                                                    |
+  | ----------      | -----------------------------------------------------                       |
+  | `reflow`        | Rewrap paragraphs to fit `line-width`.                                      |
+  | `preserve`      | Keep existing line breaks.                                                  |
+  | `sentence`      | Put each sentence on its own line.                                          |
+  | `sentence-wrap` | Start each sentence on a new line and wrap long lines to `line-width`.      |
+  | `semantic`      | Keep line breaks and add a break after each sentence.                       |
+  | `semantic-wrap` | Keep line breaks, add sentence breaks, and wrap long lines to `line-width`. |
 
 Reflow keeps standalone `. . .` slide pauses on one line. It preserves
 nonbreaking spaces and form feeds in prose.
@@ -488,9 +490,10 @@ Output
     ```
 
 By default, Panache wraps long display equations at relation signs and operators
-to fit `line-width`. Content after a multiline environment starts on a new line
-at the display's indentation level. Subscripts, superscripts, and punctuation
-stay attached to the environment's closing marker.
+to fit `line-width`. Set `math-line-width` under `[format]` to give display math
+its own width. Content after a multiline environment starts on a new line at the
+display's indentation level. Subscripts, superscripts, and punctuation stay
+attached to the environment's closing marker.
 
 Use `math = "preserve"` to keep your line breaks, or `math = "verbatim"` to
 leave the math content untouched. Panache also leaves malformed math untouched,

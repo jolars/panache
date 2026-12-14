@@ -1,0 +1,12 @@
+Dr. Rivera reviews the source
+before editing.
+The next sentence starts
+fresh.
+
+> This quoted sentence is long
+> enough to wrap.
+> A short one follows.
+
+- This list item has a long
+  introductory sentence.
+  Here is another.

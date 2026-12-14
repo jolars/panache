@@ -930,6 +930,9 @@ fn apply_plain_scalar_wrap(buf: String, opts: &YamlFormatOptions) -> String {
                 }
                 join_sentences_as_plain(&sentences, indent)
             }
+            WrapMode::SentenceWrap | WrapMode::SemanticWrap => {
+                wrap_scalar_sentences(&text, scalar_col, indent, opts.line_width, profile)
+            }
             WrapMode::Preserve => continue,
         };
         if wrapped == text {
@@ -961,6 +964,58 @@ fn join_sentences_as_plain(sentences: &[String], indent: usize) -> String {
         out.push_str(sentence);
     }
     out
+}
+
+fn wrap_scalar_sentences(
+    text: &str,
+    start_col: usize,
+    indent: usize,
+    width: usize,
+    profile: ResolvedProfile<'_>,
+) -> String {
+    use unicode_width::UnicodeWidthStr;
+
+    // Every inserted break replaces exactly one ASCII space.
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    let mut chunks = Vec::new();
+    for (offset, _) in text.match_indices(' ') {
+        if offset > 0
+            && offset + 1 < bytes.len()
+            && !bytes[offset - 1].is_ascii_whitespace()
+            && !bytes[offset + 1].is_ascii_whitespace()
+        {
+            chunks.push(&text[start..offset]);
+            start = offset + 1;
+        }
+    }
+    chunks.push(&text[start..]);
+
+    let mut output = String::new();
+    let mut column = start_col;
+    for (index, chunk) in chunks.iter().enumerate() {
+        let chunk_width = chunk.width();
+        if index > 0 {
+            let previous = chunks[index - 1]
+                .split_ascii_whitespace()
+                .last()
+                .unwrap_or("");
+            let next = chunk.split_ascii_whitespace().next();
+            let sentence_break =
+                sentence_wrap::is_sentence_boundary_text(previous, next, true, false, profile);
+            if sentence_break || column + 1 + chunk_width > width {
+                output.push('\n');
+                output.push_str(&" ".repeat(indent));
+                column = indent;
+            } else {
+                output.push(' ');
+                column += 1;
+            }
+        }
+        output.push_str(chunk);
+        column += chunk_width;
+    }
+    output
 }
 
 fn has_block_seq_ancestor(value_node: &SyntaxNode) -> bool {
@@ -1147,7 +1202,10 @@ fn reflow_folded_scalar(
     let mut out_lines: Vec<String> = Vec::with_capacity(lines.len());
     let mut para: Vec<&str> = Vec::new();
     for line in &lines {
-        if line.trim().is_empty() || leading_spaces(line) != base_indent {
+        if line.trim().is_empty()
+            || leading_spaces(line) != base_indent
+            || line[base_indent..].starts_with('\t')
+        {
             if !para.is_empty() {
                 emit_folded_paragraph(
                     &para,
@@ -1206,6 +1264,19 @@ fn emit_folded_paragraph(
                 for sentence in sentence_wrap::split_sentence_text(line, profile) {
                     out.push(format!("{indent_str}{sentence}"));
                 }
+            }
+        }
+        WrapMode::SentenceWrap => {
+            let prose = para.join(" ");
+            let wrapped =
+                wrap_scalar_sentences(&prose, base_indent, base_indent, opts.line_width, profile);
+            out.push(format!("{indent_str}{wrapped}"));
+        }
+        WrapMode::SemanticWrap => {
+            for line in para {
+                let wrapped =
+                    wrap_scalar_sentences(line, base_indent, base_indent, opts.line_width, profile);
+                out.push(format!("{indent_str}{wrapped}"));
             }
         }
         WrapMode::Preserve => {

@@ -1,0 +1,5 @@
+flavor = "gfm"
+
+[format]
+line-width = 16
+math-line-width = 23

@@ -167,6 +167,9 @@ the load-bearing invariants.
     - **`sentence`**: join the paragraph, then emit one sentence per line.
     - **`semantic`**: keep the author's existing line breaks and additionally
       split each on sentence boundaries (semantic linefeeds).
+    - **`sentence-wrap`** and **`semantic-wrap`** follow their corresponding
+      sentence break policies and wrap long lines at `line_width`. The formatter
+      preserves significant runs of spaces and tabs.
     - **`preserve`**: leave the body's line breaks exactly as written.
 
     The sentence/semantic modes reuse the same sentence-boundary engine

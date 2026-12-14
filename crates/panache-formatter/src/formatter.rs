@@ -45,6 +45,7 @@ pub use indent_utils::continuation_indent_at;
 #[derive(Clone, Default)]
 pub(super) struct FormatContext {
     config: Config,
+    table_quote_prefix: Option<usize>,
     punctuation: Arc<std::collections::HashMap<u32, String>>,
     // Detached fragments cannot recover code spans' original source columns.
     code_span_payloads: std::collections::HashMap<u32, String>,
@@ -55,6 +56,7 @@ impl From<Config> for FormatContext {
     fn from(config: Config) -> Self {
         Self {
             config,
+            table_quote_prefix: None,
             punctuation: Arc::default(),
             code_span_payloads: Default::default(),
             refdef_labels: None,

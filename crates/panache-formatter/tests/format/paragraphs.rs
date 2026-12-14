@@ -3,6 +3,24 @@ use panache_formatter::format;
 use panache_formatter::{Config, MathMode};
 
 #[test]
+fn width_aware_sentence_modes_keep_significant_east_asian_spaces() {
+    let input = "漢字 漢字。 More words here.\n";
+    let expected = "漢字 漢字。\nMore\nwords\nhere.\n";
+    for mode in [WrapMode::SentenceWrap, WrapMode::SemanticWrap] {
+        let mut config = Config {
+            wrap: Some(mode),
+            line_width: 6,
+            ..Config::default()
+        };
+        config.parser_extensions.east_asian_line_breaks = true;
+        config.formatter_extensions.east_asian_line_breaks = true;
+        let output = format(input, Some(config.clone()), None);
+        assert_eq!(output, expected);
+        assert_eq!(format(&output, Some(config), None), expected);
+    }
+}
+
+#[test]
 fn preserves_inline_code_whitespace() {
     let input = "This is `foo   bar` inline code.";
     let output = format(input, None, None);

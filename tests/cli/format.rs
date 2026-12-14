@@ -969,6 +969,29 @@ fn test_format_option_line_width_rejects_zero() {
 }
 
 #[test]
+fn test_format_option_math_line_width_overrides_config() {
+    let temp_dir = TempDir::new().unwrap();
+    let config_file = temp_dir.path().join("panache.toml");
+    fs::write(&config_file, "[format]\nmath-line-width = 16\n").unwrap();
+
+    cargo_bin_cmd!("panache")
+        .args([
+            "--config",
+            config_file.to_str().unwrap(),
+            "format",
+            "--stdin-filename",
+            "doc.qmd",
+            "-o",
+            "math-line-width=23",
+            "-",
+        ])
+        .write_stdin("$$\naa = bbbbbb = ccccccc\n$$\n")
+        .assert()
+        .success()
+        .stdout("$$\n  aa = bbbbbb = ccccccc\n$$\n");
+}
+
+#[test]
 fn test_format_option_wrap_preserve_keeps_existing_breaks() {
     let input = "First short line.\nSecond short line.\n";
     let assert = cargo_bin_cmd!("panache")
@@ -1311,4 +1334,89 @@ fn notebook_container_detection_is_independent_of_flavor_override() {
         .assert()
         .success()
         .stdout("# Hello\n");
+}
+
+#[test]
+fn width_aware_wrapping_preserves_markup_and_yaml_whitespace() {
+    for mode in ["sentence-wrap", "semantic-wrap"] {
+        for (flavor, width, input, expected) in [
+            (
+                "commonmark",
+                "12",
+                "Text before <div> some words </div> and after. New words.\n",
+                "Text before <div>\n",
+            ),
+            (
+                "pandoc",
+                "12",
+                "| Header |\n| --- |\n| value |\n\n: [Example](<a path>) and words.\n",
+                "[Example](<a path>)",
+            ),
+            (
+                "pandoc",
+                "20",
+                "> > > | Header |\n> > > | --- |\n> > > | value |\n> > >\n> > > : A long caption with more words.\n",
+                "> > > : A long\n> > >   caption",
+            ),
+            (
+                "pandoc",
+                "12",
+                "---\nmsg: longer\u{a0}text. Another phrase.\n---\n",
+                "longer\u{a0}text.\n",
+            ),
+            (
+                "pandoc",
+                "40",
+                "---\nmsg: >-\n  This item has  two words that should stay together. The next sentence can wrap too.\n---\n",
+                "has  two words that should\n",
+            ),
+            (
+                "pandoc",
+                "7",
+                "---\nmsg: >-\n  宮田 宮田\n---\n",
+                "  宮田\n  宮田\n",
+            ),
+            (
+                "pandoc",
+                "12",
+                "---\nmsg: >-\n  Before a literal line.\n  \tliteral\n  After the literal line.\n---\n",
+                "line.\n  \tliteral\n",
+            ),
+        ] {
+            cargo_bin_cmd!("panache")
+                .args([
+                    "--isolated",
+                    "--flavor",
+                    flavor,
+                    "format",
+                    "-o",
+                    &format!("wrap={mode}"),
+                    "-o",
+                    &format!("line-width={width}"),
+                    "-",
+                ])
+                .write_stdin(input)
+                .assert()
+                .success()
+                .stdout(predicate::str::contains(expected));
+        }
+    }
+}
+
+#[test]
+fn math_line_width_accounts_for_a_quote_prefix() {
+    cargo_bin_cmd!("panache")
+        .args([
+            "--isolated",
+            "--flavor",
+            "quarto",
+            "format",
+            "-o",
+            "math-line-width=23",
+            "-",
+        ])
+        .write_stdin("> $$\n> aa = bbbbbb = ccccccc\n> $$\n")
+        .assert()
+        .success()
+        .stdout("> $$\n>   aa = bbbbbb\n>      = ccccccc\n> $$\n");
 }

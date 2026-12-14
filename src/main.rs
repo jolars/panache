@@ -56,26 +56,27 @@ fn apply_cli_overrides(cfg: &mut crate::Config, overrides: &[String]) -> Result<
         let key = key.trim();
         let value = value.trim();
         match key {
-            "line-width" => {
-                let n: usize = value.parse().map_err(|_| {
-                    format!("invalid value for `line-width`: `{value}` (expected positive integer)")
+            "line-width" | "math-line-width" => {
+                let width: std::num::NonZeroUsize = value.parse().map_err(|_| {
+                    format!("invalid value for `{key}`: `{value}` (expected positive integer)")
                 })?;
-                if n == 0 {
-                    return Err(
-                        "invalid value for `line-width`: 0 (expected positive integer)".into(),
-                    );
+                if key == "line-width" {
+                    cfg.line_width = width.get();
+                } else {
+                    cfg.math_line_width = Some(width);
                 }
-                cfg.line_width = n;
             }
             "wrap" => {
                 let mode = match value {
                     "reflow" => WrapMode::Reflow,
                     "sentence" => WrapMode::Sentence,
+                    "sentence-wrap" => WrapMode::SentenceWrap,
                     "semantic" => WrapMode::Semantic,
+                    "semantic-wrap" => WrapMode::SemanticWrap,
                     "preserve" => WrapMode::Preserve,
                     other => {
                         return Err(format!(
-                            "invalid value for `wrap`: `{other}` (expected one of: reflow, sentence, semantic, preserve)"
+                            "invalid value for `wrap`: `{other}` (expected one of: reflow, sentence, sentence-wrap, semantic, semantic-wrap, preserve)"
                         ));
                     }
                 };
@@ -127,7 +128,7 @@ fn apply_cli_overrides(cfg: &mut crate::Config, overrides: &[String]) -> Result<
             }
             other => {
                 return Err(format!(
-                    "unknown config key in --option: `{other}` (supported: line-width, wrap, table-indent, smart-punctuation, extensions.<name>)"
+                    "unknown config key in --option: `{other}` (supported: line-width, math-line-width, wrap, table-indent, smart-punctuation, extensions.<name>)"
                 ));
             }
         }

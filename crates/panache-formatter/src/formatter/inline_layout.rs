@@ -1,7 +1,7 @@
 use super::FormatContext;
 use super::paragraphs::is_literal_setext_underline;
 use super::utils::MARKDOWN_WHITESPACE;
-use crate::config::{Config, Dialect};
+use crate::config::{Config, Dialect, WrapMode};
 use crate::formatter::sentence_wrap::{
     ResolvedProfile, SentenceBoundaryClass, SentenceLanguage, SentenceProfileCache,
     SentenceSegment, is_sentence_boundary_segment,
@@ -253,6 +253,7 @@ struct LineStartPolicy {
     avoid_tilde_fence_line_start: bool,
     avoid_hugo_shortcode_line_start: bool,
     avoid_vitepress_fence_line_start: bool,
+    keep_east_asian_space: bool,
     escape_fancy_list_line_start: bool,
 }
 
@@ -282,9 +283,9 @@ impl<'a> NodeWrapOptions<'a> {
         }
     }
 
-    pub(super) fn sentence() -> Self {
+    pub(super) fn sentence(widths: &'a [usize]) -> Self {
         Self {
-            widths: &[],
+            widths,
             mode: NodeWrapMode::Sentence,
             atomic_links_root: true,
             line_start: LineStartPolicy {
@@ -294,14 +295,6 @@ impl<'a> NodeWrapOptions<'a> {
                 ..LineStartPolicy::default()
             },
             preserve_newlines: false,
-        }
-    }
-
-    /// Sentence-break path plus soft-break preservation (the `Semantic` mode).
-    pub(super) fn semantic() -> Self {
-        Self {
-            preserve_newlines: true,
-            ..Self::sentence()
         }
     }
 }
@@ -320,8 +313,24 @@ impl WrapStrategy {
                 options.line_start.avoid_blockquote_line_start = avoid_blockquote_start;
                 options
             }
-            Self::ParagraphSentence | Self::ListSentence => NodeWrapOptions::sentence(),
-            Self::ParagraphSemantic | Self::ListSemantic => NodeWrapOptions::semantic(),
+            Self::ParagraphSentence
+            | Self::ListSentence
+            | Self::ParagraphSemantic
+            | Self::ListSemantic => {
+                let widths = if config
+                    .wrap
+                    .as_ref()
+                    .is_some_and(WrapMode::wraps_sentences_to_width)
+                {
+                    widths
+                } else {
+                    &[]
+                };
+                let mut options = NodeWrapOptions::sentence(widths);
+                options.preserve_newlines =
+                    matches!(self, Self::ParagraphSemantic | Self::ListSemantic);
+                options
+            }
         };
         options.line_start.avoid_tilde_fence_line_start =
             config.dialect() == Dialect::CommonMark && config.parser_extensions.fenced_code_blocks;
@@ -329,6 +338,29 @@ impl WrapStrategy {
             config.parser_extensions.definition_lists;
         options
     }
+}
+
+fn starts_html_block(piece: &str) -> bool {
+    use panache_parser::parser::blocks::html_blocks::{
+        is_html_block_tag_name, is_pandoc_block_tag_name,
+    };
+
+    let Some(tail) = piece.strip_prefix('<') else {
+        return false;
+    };
+    if tail.starts_with(['!', '?']) {
+        return true;
+    }
+    let tail = tail.strip_prefix('/').unwrap_or(tail);
+    let name = tail
+        .split(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))
+        .next()
+        .unwrap_or("");
+    is_html_block_tag_name(name)
+        || is_pandoc_block_tag_name(name)
+        || ["script", "style", "pre", "textarea"]
+            .iter()
+            .any(|tag| name.eq_ignore_ascii_case(tag))
 }
 
 fn is_unsafe_block_line_start_piece(piece: &str) -> bool {
@@ -524,7 +556,7 @@ fn escape_commonmark_continuation_marker(token: &SyntaxToken, text: &mut Cow<'_,
 }
 
 struct StreamingCoreSink<'a> {
-    default_line_width: usize,
+    default_line_width: Option<usize>,
     line_widths: &'a [usize],
     sentence_mode: bool,
     out: Vec<String>,
@@ -547,7 +579,7 @@ impl<'a> StreamingCoreSink<'a> {
         line_start: LineStartPolicy,
     ) -> Self {
         Self {
-            default_line_width: line_widths.last().copied().unwrap_or(0),
+            default_line_width: line_widths.last().copied(),
             line_widths,
             sentence_mode,
             out: Vec::new(),
@@ -584,15 +616,31 @@ impl<'a> StreamingCoreSink<'a> {
         next_segment: Option<&SentenceSegment>,
     ) {
         let piece_width = UnicodeWidthStr::width(segment.text.as_str());
-        if !self.sentence_mode {
-            let width_limit = self
-                .line_widths
-                .get(self.out.len())
-                .copied()
-                .unwrap_or(self.default_line_width);
+        if let Some(width_limit) = self
+            .line_widths
+            .get(self.out.len())
+            .copied()
+            .or(self.default_line_width)
+        {
             let spacer_width = usize::from(self.line_has_piece && self.prev_ws_after);
-            let would_start_line_with_unsafe_piece =
-                self.prev_ws_after && self.piece_would_start_unsafe_line(segment.text.as_str());
+            let would_start_line_with_unsafe_piece = self.prev_ws_after
+                && (self.piece_would_start_unsafe_line(segment.text.as_str())
+                    || self.sentence_mode && starts_html_block(&segment.text));
+            // Pandoc drops soft breaks between two wide characters.
+            let would_remove_east_asian_space = self.line_start.keep_east_asian_space
+                && spacer_width != 0
+                && self
+                    .line
+                    .chars()
+                    .next_back()
+                    .and_then(UnicodeWidthChar::width)
+                    == Some(2)
+                && segment
+                    .text
+                    .chars()
+                    .next()
+                    .and_then(UnicodeWidthChar::width)
+                    == Some(2);
             // A literal colon run at the start of a paragraph must also stay
             // with its next word so it cannot become a standalone closer.
             let would_end_with_vitepress_fence = self.line_start.avoid_vitepress_fence_line_start
@@ -602,6 +650,7 @@ impl<'a> StreamingCoreSink<'a> {
                 && self.line_width + spacer_width + piece_width > width_limit
                 && !would_start_line_with_unsafe_piece
                 && !would_end_with_vitepress_fence
+                && !would_remove_east_asian_space
             {
                 self.out.push(std::mem::take(&mut self.line));
                 self.line_width = 0;
@@ -903,12 +952,14 @@ impl<'a> TraversalBuilder<'a> {
             self.current_piece_boundary_class = boundary_class;
             self.pending_space = false;
         } else if let Some(current) = &mut self.current_piece {
+            // If an initial shortcode shares this piece, classify the following word alone.
+            self.current_piece_boundary_text =
+                (self.pending_space && self.sink.sentence_mode).then(|| text.to_string());
             if self.pending_space {
                 current.push(' ');
                 self.pending_space = false;
             }
             current.push_str(text);
-            self.current_piece_boundary_text = None;
             self.current_piece_boundary_class = boundary_class;
         } else {
             self.current_piece = Some(text.to_string());
@@ -1410,7 +1461,7 @@ fn process_node_recursive(
                     sink.push_piece_with_boundary(&text, SentenceBoundaryClass::NonBoundary);
                 }
                 SyntaxKind::HUGO_SHORTCODE => {
-                    let is_initial_shortcode = !sink.sink.sentence_mode
+                    let is_initial_shortcode = sink.sink.default_line_width.is_some()
                         && (sink.keep_initial_shortcode_with_next_piece
                             || (sink.current_piece.is_none()
                                 && !sink.sink.has_content_or_pending()));
@@ -1419,8 +1470,7 @@ fn process_node_recursive(
                         SentenceBoundaryClass::NonBoundary,
                     );
                     // Width wrapping must not leave an initial inline call alone: the next
-                    // parse would treat it as a block. Sentence wrapping already keeps
-                    // shortcode pieces with the following word.
+                    // parse would treat it as a block.
                     sink.keep_initial_shortcode_with_next_piece = is_initial_shortcode;
                 }
                 SyntaxKind::WIKI_LINK | SyntaxKind::IMAGE_WIKI_LINK => {
@@ -1601,39 +1651,28 @@ pub(super) fn sentence_lines_for_paragraph(
     config: &FormatContext,
     sentence_profile: &SentenceProfileCache,
     node: &SyntaxNode,
+    widths: &[usize],
     format_inline_fn: &dyn Fn(&SyntaxNode) -> String,
 ) -> Vec<String> {
     if should_preserve_paragraph_layout(config, node) {
         return preserved_paragraph_lines(node);
     }
-    log::trace!("sentence_lines_for_paragraph called");
+    let strategy = if config
+        .wrap
+        .as_ref()
+        .is_some_and(WrapMode::preserves_sentence_line_breaks)
+    {
+        WrapStrategy::ParagraphSemantic
+    } else {
+        WrapStrategy::ParagraphSentence
+    };
     wrapped_lines_for_node(
         config,
         sentence_profile,
         node,
-        &[],
+        widths,
         format_inline_fn,
-        WrapStrategy::ParagraphSentence,
-    )
-}
-
-pub(super) fn semantic_lines_for_paragraph(
-    config: &FormatContext,
-    sentence_profile: &SentenceProfileCache,
-    node: &SyntaxNode,
-    format_inline_fn: &dyn Fn(&SyntaxNode) -> String,
-) -> Vec<String> {
-    if should_preserve_paragraph_layout(config, node) {
-        return preserved_paragraph_lines(node);
-    }
-    log::trace!("semantic_lines_for_paragraph called");
-    wrapped_lines_for_node(
-        config,
-        sentence_profile,
-        node,
-        &[],
-        format_inline_fn,
-        WrapStrategy::ParagraphSemantic,
+        strategy,
     )
 }
 
@@ -1733,17 +1772,31 @@ pub(super) fn wrapped_lines_for_node(
     format_inline_fn: &dyn Fn(&SyntaxNode) -> String,
     strategy: WrapStrategy,
 ) -> Vec<String> {
+    let profile = if matches!(
+        strategy,
+        WrapStrategy::ParagraphReflow | WrapStrategy::ListReflow
+    ) {
+        ResolvedProfile::builtin_only(SentenceLanguage::English)
+    } else {
+        sentence_profile.resolve(node, config)
+    };
+    wrapped_lines_with_profile(config, profile, node, widths, format_inline_fn, strategy)
+}
+
+pub(super) fn wrapped_lines_with_profile(
+    config: &FormatContext,
+    profile: ResolvedProfile<'_>,
+    node: &SyntaxNode,
+    widths: &[usize],
+    format_inline_fn: &dyn Fn(&SyntaxNode) -> String,
+    strategy: WrapStrategy,
+) -> Vec<String> {
     let options = strategy.options(config, widths);
     let sentence_mode = matches!(options.mode, NodeWrapMode::Sentence);
     let line_widths = if sentence_mode || !options.widths.is_empty() {
         options.widths
     } else {
         &[1]
-    };
-    let profile = if sentence_mode {
-        sentence_profile.resolve(node, config)
-    } else {
-        ResolvedProfile::builtin_only(SentenceLanguage::English)
     };
     let escape_literal_tildes =
         !options.preserve_newlines && east_asian_break_creates_subscript(config, node);
@@ -1764,6 +1817,7 @@ pub(super) fn wrapped_lines_for_node(
         // A shortcode on its own physical line interrupts Markdown inlines.
         avoid_hugo_shortcode_line_start: config.parser_extensions.hugo_shortcodes,
         avoid_vitepress_fence_line_start: config.parser_extensions.vitepress_containers,
+        keep_east_asian_space: sentence_mode && config.formatter_extensions.east_asian_line_breaks,
         escape_fancy_list_line_start: options.preserve_newlines
             && config.parser_extensions.fancy_lists
             && node

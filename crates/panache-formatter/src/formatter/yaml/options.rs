@@ -20,9 +20,13 @@ pub enum WrapMode {
     Reflow,
     /// One sentence per line; line length is not bounded.
     Sentence,
+    /// Begin each sentence on a new line and wrap it to the target width.
+    SentenceWrap,
     /// Sentence breaks layered on top of the author's existing line
     /// breaks (semantic linefeeds); line length is not bounded.
     Semantic,
+    /// Preserve source line breaks, add sentence breaks, and wrap to the target width.
+    SemanticWrap,
     /// Leave the scalar's line breaks exactly as the author wrote them.
     Preserve,
 }

@@ -483,7 +483,15 @@ impl SentenceProfileCache {
     }
 
     pub(super) fn for_wrap_mode(&self, node: &SyntaxNode, config: &Config) -> ResolvedProfile<'_> {
-        if matches!(config.wrap, Some(WrapMode::Sentence | WrapMode::Semantic)) {
+        if matches!(
+            config.wrap,
+            Some(
+                WrapMode::Sentence
+                    | WrapMode::SentenceWrap
+                    | WrapMode::Semantic
+                    | WrapMode::SemanticWrap
+            )
+        ) {
             self.resolve(node, config)
         } else {
             ResolvedProfile::builtin_only(SentenceLanguage::English)

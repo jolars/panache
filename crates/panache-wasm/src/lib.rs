@@ -177,7 +177,9 @@ fn parse_wrap_mode(value: &str) -> Option<WrapMode> {
         "preserve" => Some(WrapMode::Preserve),
         "reflow" => Some(WrapMode::Reflow),
         "sentence" => Some(WrapMode::Sentence),
+        "sentence-wrap" => Some(WrapMode::SentenceWrap),
         "semantic" => Some(WrapMode::Semantic),
+        "semantic-wrap" => Some(WrapMode::SemanticWrap),
         _ => None,
     }
 }

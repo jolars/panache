@@ -137,6 +137,30 @@ fn semantic_mode_preserves_breaks_and_splits_sentences() {
 }
 
 #[test]
+fn width_aware_sentence_modes_wrap_folded_scalars() {
+    let input = "---\nmsg: >-\n  This author\n  wrote a sentence with extra words. Another sentence follows.\n---\n";
+    let words = "This author wrote a sentence with extra words. Another sentence follows.";
+    for (mode, first_line) in [
+        (WrapMode::SentenceWrap, "  This author wrote a sentence"),
+        (WrapMode::SemanticWrap, "  This author"),
+    ] {
+        let mut config = cfg(mode);
+        config.line_width = 30;
+        let out = format(input, Some(config.clone()), None);
+        let lines = body_lines(&out, "msg");
+        assert_eq!(lines[0], first_line);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("  Another sentence"))
+        );
+        assert!(lines.iter().all(|line| line.len() <= 30));
+        assert_eq!(folded_body_words(&out, "msg"), words);
+        assert_eq!(format(&out, Some(config), None), out);
+    }
+}
+
+#[test]
 fn literal_scalar_never_wraps() {
     let input = format!("---\nscript: |\n  {LONG}\n---\n\n# Test\n");
     let out = format(&input, Some(reflow80()), None);

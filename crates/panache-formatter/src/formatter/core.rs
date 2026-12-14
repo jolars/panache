@@ -156,20 +156,16 @@ impl Formatter {
         )
     }
 
-    pub(super) fn sentence_lines_for_paragraph(&self, node: &SyntaxNode) -> Vec<String> {
+    pub(super) fn sentence_lines_for_paragraph(
+        &self,
+        node: &SyntaxNode,
+        widths: &[usize],
+    ) -> Vec<String> {
         inline_layout::sentence_lines_for_paragraph(
             &self.config,
             &self.sentence_profile,
             node,
-            &|n| self.format_inline_node(n),
-        )
-    }
-
-    pub(super) fn semantic_lines_for_paragraph(&self, node: &SyntaxNode) -> Vec<String> {
-        inline_layout::semantic_lines_for_paragraph(
-            &self.config,
-            &self.sentence_profile,
-            node,
+            widths,
             &|n| self.format_inline_node(n),
         )
     }
@@ -292,25 +288,41 @@ impl Formatter {
         let first_line = lines.next()?.trim_start_matches([' ', '\t']);
         try_parse_atx_heading(first_line)?;
 
-        let remainder = lines
-            .flat_map(str::split_whitespace)
-            .collect::<Vec<_>>()
-            .join(" ");
+        let remainder = if self.config.wrap == Some(WrapMode::SemanticWrap) {
+            lines.map(str::trim).collect::<Vec<_>>().join("\n")
+        } else {
+            lines
+                .flat_map(str::split_whitespace)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
 
-        if remainder.is_empty() {
+        if remainder.trim().is_empty() {
             return None;
         }
 
         Some((first_line.trim_end().to_string(), remainder))
     }
 
-    pub(super) fn wrap_text_for_indent(&self, text: &str, indent: usize) -> Vec<String> {
+    pub(super) fn wrap_text_for_indent(
+        &self,
+        node: &SyntaxNode,
+        text: &str,
+        indent: usize,
+    ) -> Vec<String> {
         let wrap_mode = self.config.wrap.clone().unwrap_or(WrapMode::Reflow);
         let width = self.config.line_width.saturating_sub(indent);
         match wrap_mode {
             WrapMode::Preserve | WrapMode::Semantic => vec![text.to_string()],
             WrapMode::Reflow | WrapMode::Sentence => {
                 inline_layout::wrap_text_first_fit(text, width)
+            }
+            WrapMode::SentenceWrap | WrapMode::SemanticWrap => {
+                let profile = self.sentence_profile.resolve(node, &self.config);
+                text.lines()
+                    .flat_map(|line| super::sentence_wrap::split_sentence_text(line, profile))
+                    .flat_map(|sentence| inline_layout::wrap_text_first_fit(&sentence, width))
+                    .collect()
             }
         }
     }
@@ -646,7 +658,7 @@ impl Formatter {
     ///
     /// Callers that re-prefix the result line by line (blockquote children,
     /// most of all) need the rendering in isolation. `width_reduction` shrinks
-    /// `line_width` for the duration so wrapped content still fits once the
+    /// the wrap widths for the duration so wrapped content still fits once the
     /// prefix is put back in front of it.
     pub(super) fn render_to_buffer(
         &mut self,
@@ -656,11 +668,15 @@ impl Formatter {
     ) -> String {
         let saved_output = std::mem::take(&mut self.output);
         let saved_line_width = self.config.line_width;
+        let saved_math_line_width = self.config.math_line_width;
         self.config.line_width = saved_line_width.saturating_sub(width_reduction);
+        self.config.math_line_width =
+            saved_math_line_width.map(|width| width.saturating_sub(width_reduction));
 
         self.format_node_sync(node, indent);
 
         self.config.line_width = saved_line_width;
+        self.config.math_line_width = saved_math_line_width;
         std::mem::replace(&mut self.output, saved_output)
     }
 

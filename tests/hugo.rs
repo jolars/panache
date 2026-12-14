@@ -294,7 +294,9 @@ fn initial_inline_shortcodes_stay_attached_to_following_prose() {
             for wrap in [
                 WrapMode::Reflow,
                 WrapMode::Sentence,
+                WrapMode::SentenceWrap,
                 WrapMode::Semantic,
+                WrapMode::SemanticWrap,
                 WrapMode::Preserve,
             ] {
                 let mut cfg = config(wrap);
@@ -333,10 +335,16 @@ fn hugo_heading_source_spaces_survive_formatting() {
 
 #[test]
 fn initial_shortcodes_preserve_abbreviation_sentence_boundaries() {
-    for wrap in [WrapMode::Sentence, WrapMode::Semantic] {
+    for wrap in [
+        WrapMode::Sentence,
+        WrapMode::SentenceWrap,
+        WrapMode::Semantic,
+        WrapMode::SemanticWrap,
+    ] {
         for abbreviation in ["e.g.", "Dr.", "U.S."] {
             let input = format!("{{{{< foo >}}}} {abbreviation} Example follows. Next sentence.\n");
-            let cfg = config(wrap.clone());
+            let mut cfg = config(wrap.clone());
+            cfg.line_width = 80;
             let output = format(&input, Some(cfg.clone()), None);
             assert_eq!(
                 output,

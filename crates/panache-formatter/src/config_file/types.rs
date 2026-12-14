@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::num::NonZeroUsize;
 
 #[cfg(feature = "schema")]
 use schemars::{JsonSchema, Schema};
@@ -356,6 +357,8 @@ pub struct StyleConfig {
     pub math_delimiter_style: MathDelimiterStyle,
     /// Math indentation (spaces)
     pub math_indent: usize,
+    /// Target source width for display math reflow. Defaults to `line-width`.
+    pub math_line_width: Option<NonZeroUsize>,
     /// Math content formatting and display line-breaking policy. Defaults to
     /// `reflow`.
     #[cfg_attr(feature = "schema", schemars(with = "MathMode", transform = stable_math_schema))]
@@ -396,6 +399,7 @@ impl Default for StyleConfig {
             blank_lines: BlankLines::Collapse,
             math_delimiter_style: MathDelimiterStyle::default(),
             math_indent: 2,
+            math_line_width: None,
             math: None,
             math_signatures: std::collections::BTreeMap::new(),
             table_indent: DEFAULT_TABLE_INDENT,
@@ -992,6 +996,7 @@ impl RawConfig {
             smart_punctuation: style.smart_punctuation,
             math_delimiter_style: style.math_delimiter_style,
             math_indent: style.math_indent,
+            math_line_width: style.math_line_width,
             math,
             math_signatures: style.math_signatures,
             table_indent: style.table_indent,
@@ -1148,6 +1153,8 @@ pub struct Config {
     pub line_ending: Option<LineEnding>,
     pub line_width: usize,
     pub math_indent: usize,
+    /// Optional width override for display math reflow.
+    pub math_line_width: Option<NonZeroUsize>,
     /// Math content formatting and display line-breaking policy.
     pub math: MathMode,
     /// Explicit positional signatures for TeX math commands.
@@ -1229,6 +1236,7 @@ impl Default for Config {
             line_ending: Some(LineEnding::Auto),
             line_width: 80,
             math_indent: 2,
+            math_line_width: None,
             math: MathMode::default(),
             math_signatures: std::collections::BTreeMap::new(),
             math_delimiter_style: MathDelimiterStyle::default(),
@@ -1281,7 +1289,9 @@ impl Config {
             WrapMode::Preserve => crate::WrapMode::Preserve,
             WrapMode::Reflow => crate::WrapMode::Reflow,
             WrapMode::Sentence => crate::WrapMode::Sentence,
+            WrapMode::SentenceWrap => crate::WrapMode::SentenceWrap,
             WrapMode::Semantic => crate::WrapMode::Semantic,
+            WrapMode::SemanticWrap => crate::WrapMode::SemanticWrap,
         });
         let blank_lines = match self.blank_lines {
             BlankLines::Preserve => crate::BlankLines::Preserve,
@@ -1341,6 +1351,7 @@ impl Config {
             line_ending,
             line_width: self.line_width,
             math_indent: self.math_indent,
+            math_line_width: self.math_line_width.map(NonZeroUsize::get),
             math_signatures: self.math_signatures.clone(),
             // Derived per document by `resolve_math_signature_scope` below; the
             // configured signatures alone are not the effective scope.
@@ -1384,7 +1395,9 @@ pub enum WrapMode {
     Preserve,
     Reflow,
     Sentence,
+    SentenceWrap,
     Semantic,
+    SemanticWrap,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

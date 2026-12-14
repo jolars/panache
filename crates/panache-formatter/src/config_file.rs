@@ -1762,7 +1762,7 @@ args = ["override"]
         let tmp = tempfile::tempdir().expect("tempdir");
         std::fs::write(
             tmp.path().join("base.toml"),
-            "[format]\nline-width = 80\nwrap = \"preserve\"\n",
+            "[format]\nline-width = 80\nmath-line-width = 120\nwrap = \"preserve\"\n",
         )
         .unwrap();
         let child = tmp.path().join("panache.toml");
@@ -1774,6 +1774,7 @@ args = ["override"]
 
         let (cfg, _src) = load(Some(&child), tmp.path(), None, None).expect("load");
         assert_eq!(cfg.line_width, 100, "child overrides the base scalar");
+        assert_eq!(cfg.formatter_config().math_line_width, Some(120));
         assert_eq!(
             cfg.wrap,
             Some(WrapMode::Preserve),
@@ -2587,6 +2588,13 @@ args = ["override"]
         let cfg = parse_config_str("flavor = \"quarto\"\n", Path::new("panache.toml"))
             .expect("config without math must parse");
         assert_eq!(cfg.math, MathMode::Reflow);
+    }
+
+    #[test]
+    fn math_line_width_must_be_positive() {
+        let err = parse_config_str("[format]\nmath-line-width = 0\n", Path::new("panache.toml"))
+            .expect_err("zero is not a math line width");
+        assert!(err.to_string().contains("math-line-width"));
     }
 
     #[test]

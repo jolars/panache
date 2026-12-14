@@ -366,7 +366,7 @@ impl Formatter {
                             self.output.push_str(&heading_line);
                             self.output.push('\n');
                             self.output.push('\n');
-                            for line in self.wrap_text_for_indent(&remainder, def_indent) {
+                            for line in self.wrap_text_for_indent(n, &remainder, def_indent) {
                                 self.output.push_str(&" ".repeat(def_indent));
                                 self.output.push_str(line.trim_start());
                                 self.output.push('\n');
@@ -388,8 +388,12 @@ impl Formatter {
                                 WrapMode::Reflow => {
                                     self.wrapped_lines_for_paragraph_with_widths(n, &widths)
                                 }
-                                WrapMode::Sentence => self.sentence_lines_for_paragraph(n),
-                                WrapMode::Semantic => self.semantic_lines_for_paragraph(n),
+                                WrapMode::Sentence
+                                | WrapMode::SentenceWrap
+                                | WrapMode::Semantic
+                                | WrapMode::SemanticWrap => {
+                                    self.sentence_lines_for_paragraph(n, &widths)
+                                }
                             };
 
                             if !lines.is_empty() {
@@ -721,8 +725,10 @@ impl Formatter {
         let mut lines = match wrap_mode {
             WrapMode::Preserve => preserve_lines_unprefixed(node, &self.config),
             WrapMode::Reflow => self.wrapped_lines_for_paragraph(node, line_width),
-            WrapMode::Sentence => self.sentence_lines_for_paragraph(node),
-            WrapMode::Semantic => self.semantic_lines_for_paragraph(node),
+            WrapMode::Sentence
+            | WrapMode::SentenceWrap
+            | WrapMode::Semantic
+            | WrapMode::SemanticWrap => self.sentence_lines_for_paragraph(node, &[line_width]),
         };
         self.guard_reference_definition_start(&mut lines);
         let prefix = " ".repeat(indent);
@@ -1562,7 +1568,11 @@ impl Formatter {
             .unwrap_or(false);
         let line_widths = [available_width];
         let lines = match wrap_mode {
-            WrapMode::Preserve | WrapMode::Sentence | WrapMode::Semantic => Vec::new(),
+            WrapMode::Preserve
+            | WrapMode::Sentence
+            | WrapMode::SentenceWrap
+            | WrapMode::Semantic
+            | WrapMode::SemanticWrap => Vec::new(),
             WrapMode::Reflow => wrap_source
                 .map(|source| {
                     inline_layout::wrapped_lines_for_node(
@@ -1602,8 +1612,11 @@ impl Formatter {
             _ => None,
         };
         let sentence_lines: Option<Vec<String>> = match wrap_mode {
-            WrapMode::Sentence | WrapMode::Semantic => {
-                let strategy = if matches!(wrap_mode, WrapMode::Semantic) {
+            WrapMode::Sentence
+            | WrapMode::SentenceWrap
+            | WrapMode::Semantic
+            | WrapMode::SemanticWrap => {
+                let strategy = if wrap_mode.preserves_sentence_line_breaks() {
                     WrapStrategy::ListSemantic
                 } else {
                     WrapStrategy::ListSentence
@@ -1613,7 +1626,7 @@ impl Formatter {
                         &self.config,
                         &self.sentence_profile,
                         source,
-                        &[],
+                        &line_widths,
                         &|n| self.format_inline_node(n),
                         strategy,
                     )
@@ -1648,7 +1661,7 @@ impl Formatter {
             self.output.push('\n');
             self.output.push('\n');
 
-            for line in self.wrap_text_for_indent(&remainder, hanging) {
+            for line in self.wrap_text_for_indent(node, &remainder, hanging) {
                 self.output.push_str(&" ".repeat(hanging));
                 self.output.push_str(line.trim_start());
                 self.output.push('\n');

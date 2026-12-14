@@ -59,7 +59,11 @@ fn pretty_yaml_opts(in_tree: &YamlFormatOptions) -> FormatOptions {
     let mut opts = FormatOptions::default();
     opts.layout.print_width = in_tree.line_width;
     opts.language.prose_wrap = match in_tree.wrap {
-        WrapMode::Reflow | WrapMode::Sentence | WrapMode::Semantic => ProseWrap::Always,
+        WrapMode::Reflow
+        | WrapMode::Sentence
+        | WrapMode::SentenceWrap
+        | WrapMode::Semantic
+        | WrapMode::SemanticWrap => ProseWrap::Always,
         WrapMode::Preserve => ProseWrap::Preserve,
     };
     opts

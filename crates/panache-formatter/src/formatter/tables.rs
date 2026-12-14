@@ -464,6 +464,7 @@ fn format_table_caption_with_language(
     caption_text: &str,
     config: &FormatContext,
     profile: ResolvedProfile<'_>,
+    indent: usize,
 ) -> String {
     const CAPTION_PREFIX: &str = ": ";
     const CAPTION_HANGING_INDENT: &str = "  ";
@@ -509,9 +510,40 @@ fn format_table_caption_with_language(
                 out
             }
         }
-        WrapMode::Sentence | WrapMode::Semantic => {
-            let normalized = collapse_ascii_whitespace(body);
-            let lines = split_sentences(&normalized, profile);
+        WrapMode::Sentence
+        | WrapMode::SentenceWrap
+        | WrapMode::Semantic
+        | WrapMode::SemanticWrap => {
+            let lines = if wrap_mode.wraps_sentences_to_width() {
+                let width = config.line_width.saturating_sub(
+                    config.table_quote_prefix.unwrap_or(indent) + CAPTION_HANGING_INDENT.width(),
+                );
+                let tree =
+                    panache_parser::parser::Parser::new_fragment(body, &config.parser_options())
+                        .parse();
+                if let Some(paragraph) = tree.first_child().filter(|child| {
+                    child.kind() == SyntaxKind::PARAGRAPH && child.text_range() == tree.text_range()
+                }) {
+                    // Caption text already carries the document punctuation edits.
+                    let fragment_config = FormatContext::from(config.config.clone());
+                    super::inline_layout::wrapped_lines_with_profile(
+                        &fragment_config,
+                        profile,
+                        &paragraph,
+                        &[width],
+                        &|inline| super::inline::format_inline_node(inline, &fragment_config),
+                        if wrap_mode == WrapMode::SemanticWrap {
+                            super::inline_layout::WrapStrategy::ParagraphSemantic
+                        } else {
+                            super::inline_layout::WrapStrategy::ParagraphSentence
+                        },
+                    )
+                } else {
+                    body.lines().map(str::to_owned).collect()
+                }
+            } else {
+                split_sentences(&collapse_ascii_whitespace(body), profile)
+            };
             if lines.is_empty() {
                 ":".to_string()
             } else {
@@ -534,9 +566,10 @@ fn format_table_caption(
     config: &FormatContext,
     node: &SyntaxNode,
     sentence_profile: &SentenceProfileCache,
+    indent: usize,
 ) -> String {
     let profile = sentence_profile.for_wrap_mode(node, config);
-    format_table_caption_with_language(caption_text, config, profile)
+    format_table_caption_with_language(caption_text, config, profile, indent)
 }
 
 fn extract_table_caption_content(caption_node: &SyntaxNode, config: &FormatContext) -> String {
@@ -1131,7 +1164,17 @@ pub(super) fn format_pipe_table(
 
     write_pipe_table_rows(&mut output, &table_data, &layout);
     if let Some(ref caption_text) = table_data.caption {
-        let formatted_caption = format_table_caption(caption_text, config, node, sentence_profile);
+        let formatted_caption = format_table_caption(
+            caption_text,
+            config,
+            node,
+            sentence_profile,
+            if indent == 0 {
+                top_level_table_indent(node, config)
+            } else {
+                indent
+            },
+        );
         place_table_caption(&mut output, &formatted_caption, node);
     }
     let block_indent = if indent == 0 {
@@ -1467,7 +1510,7 @@ fn format_unified_spanning_grid_table(
     }
 
     if let Some(caption) = caption {
-        let caption = format_table_caption_with_language(&caption, config, profile);
+        let caption = format_table_caption_with_language(&caption, config, profile, indent);
         place_table_caption(&mut out, &caption, node);
     }
     indent_table_block(&out, indent)
@@ -1778,7 +1821,8 @@ pub(super) fn format_grid_table(
     }
 
     if let Some(ref caption_text) = table_data.caption {
-        let formatted_caption = format_table_caption(caption_text, config, node, sentence_profile);
+        let formatted_caption =
+            format_table_caption(caption_text, config, node, sentence_profile, indent);
         place_table_caption(&mut output, &formatted_caption, node);
     }
     indent_table_block(&output, indent)
@@ -2117,7 +2161,17 @@ fn format_simple_table(
     }
 
     if let Some(ref caption_text) = table_data.caption {
-        let caption = format_table_caption(caption_text, config, node, sentence_profile);
+        let caption = format_table_caption(
+            caption_text,
+            config,
+            node,
+            sentence_profile,
+            if indent == 0 {
+                top_level_table_indent(node, config)
+            } else {
+                indent + config.table_indent
+            },
+        );
         place_table_caption(&mut output, &caption, node);
     }
     indent_simple_or_multiline_table(&output, node, config, indent)
@@ -2684,7 +2738,17 @@ fn format_multiline_table(
     }
 
     if let Some(ref caption_text) = table_data.caption {
-        let caption = format_table_caption(caption_text, config, node, sentence_profile);
+        let caption = format_table_caption(
+            caption_text,
+            config,
+            node,
+            sentence_profile,
+            if indent == 0 {
+                top_level_table_indent(node, config)
+            } else {
+                indent + config.table_indent
+            },
+        );
         place_table_caption(&mut output, &caption, node);
     }
     indent_simple_or_multiline_table(&output, node, config, indent)

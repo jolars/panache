@@ -335,9 +335,10 @@ is 3 columns (rather than 2 characters or 4 UTF-8 bytes), matching how wide the
 text renders in a terminal.
 
 You do not need to set `wrap` for `line-width` to apply: the default
-`wrap = "reflow"` already refills paragraphs to this width. The other wrap modes
-leave paragraphs alone, but `line-width` still governs table captions,
-horizontal-rule length, YAML scalar folding, and display-math breaking.
+`wrap = "reflow"` already refills paragraphs to this width. The `sentence-wrap`
+and `semantic-wrap` modes also use it to wrap long prose lines. The width also
+guides table captions, horizontal-rule length, and YAML scalar folding. Set
+[`math-line-width`](#math-line-width) to override it for display math reflow.
 
 The `-o`/`--option` flag on `panache format` can override this setting for a
 single invocation, e.g. `panache format -o line-width=100`. This is an escape
@@ -638,23 +639,30 @@ wrap = "reflow"
 `sentence`
 :   Wrap after each sentence, reflowing away existing breaks.
 
+`sentence-wrap`
+:   Start each sentence on a new line and wrap long lines to `line-width`.
+
 `semantic`
 :   Keep existing line breaks *and* add a break after each sentence ([semantic
     line breaks](https://sembr.org/)). Ignores line width.
+
+`semantic-wrap`
+:   Keep existing line breaks, add sentence breaks, and wrap long lines to
+    `line-width`.
 
 `preserve`
 :   Keep existing line breaks and literal indentation, including in list
     continuation paragraphs.
 
-In `reflow`, `sentence`, and `semantic` modes, multiline link titles are joined
-with spaces. Newlines inside shortcode URLs remain intact.
+Multiline link titles are joined with spaces in `reflow` and in all four
+sentence-based modes. Newlines inside shortcode URLs remain intact.
 
 The `-o wrap=<MODE>` flag on `panache format` can override this setting for a
 single invocation, e.g. `panache format -o wrap=sentence`.
 
 ### Sentence-Wrapping Abbreviations {#no-break-abbreviations}
 
-In `sentence` and `semantic` modes, Panache must decide whether a trailing
+In the sentence-based wrapping modes, Panache must decide whether a trailing
 period ends a sentence or merely an abbreviation (`etc.`, `e.g.`, `et al.`). It
 picks a built-in abbreviation list from the document's language, read from the
 YAML `lang:` metadata (the same field Quarto and Pandoc use). Built-in profiles
@@ -747,13 +755,14 @@ character entities.
 
 ### Math Formatting
 
-Configure math content formatting, delimiters, and display indentation:
+Configure math content formatting, delimiters, display width, and indentation:
 
 ```toml
 [format]
 math-delimiter-style = "preserve"
 math = "reflow"
 math-indent = 2
+math-line-width = 100
 ```
 
 Math delimiter styles:
@@ -769,6 +778,12 @@ Math delimiter styles:
 
 The `math-indent` field specifies indentation (in spaces) for display math
 blocks. Default is 2; set it to 0 to keep content flush against the left margin.
+
+#### `math-line-width` {#math-line-width}
+
+Set a positive target width in source characters for reflowing free display
+equations. When omitted, Panache uses `line-width`. For a single invocation, use
+`panache format -o math-line-width=100`.
 
 #### `math` {#math}
 

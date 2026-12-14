@@ -87,15 +87,29 @@ pub struct MathArgumentConfig {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum WrapMode {
     Preserve,
     Reflow,
     Sentence,
+    /// Start each sentence on a new line and wrap overlong lines.
+    SentenceWrap,
     /// Preserve existing soft line breaks AND add breaks at sentence
     /// boundaries (semantic line breaks; see <https://sembr.org/>).
     Semantic,
+    /// Preserve soft line breaks, add sentence breaks, and wrap overlong lines.
+    SemanticWrap,
+}
+
+impl WrapMode {
+    pub(crate) fn wraps_sentences_to_width(&self) -> bool {
+        matches!(self, Self::SentenceWrap | Self::SemanticWrap)
+    }
+
+    pub(crate) fn preserves_sentence_line_breaks(&self) -> bool {
+        matches!(self, Self::Semantic | Self::SemanticWrap)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -260,6 +274,8 @@ pub struct Config {
     pub line_ending: Option<LineEnding>,
     pub line_width: usize,
     pub math_indent: usize,
+    /// Optional width override for display math reflow.
+    pub math_line_width: Option<usize>,
     pub math_delimiter_style: MathDelimiterStyle,
     /// Explicit positional signatures for TeX commands, keyed without `\\`.
     pub math_signatures: std::collections::BTreeMap<String, Vec<MathArgumentConfig>>,
@@ -310,6 +326,7 @@ impl Default for Config {
             line_ending: Some(LineEnding::Auto),
             line_width: 80,
             math_indent: 2,
+            math_line_width: None,
             math_delimiter_style: MathDelimiterStyle::default(),
             math_signatures: std::collections::BTreeMap::new(),
             math_signature_scope: SignatureScope::default(),
@@ -441,7 +458,14 @@ mod schema_tests {
 
     #[test]
     fn wrap_mode_values_are_lowercase() {
-        assert_wire_values::<WrapMode>(&["preserve", "reflow", "sentence", "semantic"]);
+        assert_wire_values::<WrapMode>(&[
+            "preserve",
+            "reflow",
+            "sentence",
+            "sentence-wrap",
+            "semantic",
+            "semantic-wrap",
+        ]);
         let s = serde_json::to_string(&schemars::schema_for!(WrapMode)).unwrap();
         assert!(!s.contains("\"Reflow\""), "PascalCase variant leaked: {s}");
     }

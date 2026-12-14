@@ -75,8 +75,12 @@ impl Formatter {
                         WrapMode::Reflow => {
                             self.wrapped_lines_for_paragraph(child, available_width)
                         }
-                        WrapMode::Sentence => self.sentence_lines_for_paragraph(child),
-                        WrapMode::Semantic => self.semantic_lines_for_paragraph(child),
+                        WrapMode::Sentence
+                        | WrapMode::SentenceWrap
+                        | WrapMode::Semantic
+                        | WrapMode::SemanticWrap => {
+                            self.sentence_lines_for_paragraph(child, &[available_width])
+                        }
                     };
                     for line in lines {
                         self.output.push_str(&" ".repeat(child_indent));
@@ -158,8 +162,12 @@ impl Formatter {
                         WrapMode::Reflow => {
                             self.wrapped_lines_for_paragraph_with_widths(child, &widths)
                         }
-                        WrapMode::Sentence => self.sentence_lines_for_paragraph(child),
-                        WrapMode::Semantic => self.semantic_lines_for_paragraph(child),
+                        WrapMode::Sentence
+                        | WrapMode::SentenceWrap
+                        | WrapMode::Semantic
+                        | WrapMode::SemanticWrap => {
+                            self.sentence_lines_for_paragraph(child, &widths)
+                        }
                     };
                     if !lines.is_empty() {
                         self.output.push(' ');
@@ -222,12 +230,12 @@ impl Formatter {
                                 self.output.push('\n');
                             }
                         }
-                        WrapMode::Sentence | WrapMode::Semantic => {
-                            let lines = if matches!(wrap_mode, WrapMode::Semantic) {
-                                self.semantic_lines_for_paragraph(child)
-                            } else {
-                                self.sentence_lines_for_paragraph(child)
-                            };
+                        WrapMode::Sentence
+                        | WrapMode::SentenceWrap
+                        | WrapMode::Semantic
+                        | WrapMode::SemanticWrap => {
+                            let lines =
+                                self.sentence_lines_for_paragraph(child, &[available_width]);
                             for line in lines {
                                 self.output.push_str(&" ".repeat(child_indent));
                                 self.output

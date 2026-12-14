@@ -355,9 +355,7 @@ pub struct MathFormatOptions {
     /// Flat per-line indent applied to non-environment `$$` content only
     /// (mirrors today's `math_indent`). Environment bodies ignore it.
     pub math_indent: usize,
-    /// Target line width (host `line-width`). In `reflow` mode, a free display
-    /// row wider than this is broken at its highest-priority top-level
-    /// operators. Other modes, inline math, and environment layout ignore it.
+    /// Target source width. Display reflow can override the host `line-width`.
     pub line_width: usize,
     /// Recognize bookdown `(\#eq:label)` labels — must match the host's
     /// parse-time option so the re-parse reproduces the same token shape.
@@ -420,10 +418,14 @@ struct FormatMathOutcome {
 impl MathFormatOptions {
     /// Derive options from the host config for a given span context.
     pub fn from_config(config: &crate::config::Config, context: MathContext) -> Self {
+        let line_width = match (context, config.math, config.math_line_width) {
+            (MathContext::Display, MathMode::Reflow, Some(width)) => width,
+            _ => config.line_width,
+        };
         Self {
             mode: config.math,
             math_indent: config.math_indent,
-            line_width: config.line_width,
+            line_width,
             bookdown_equation_labels: config.parser_extensions.bookdown_equation_references,
             context,
             signature_scope: config.math_signature_scope.clone(),

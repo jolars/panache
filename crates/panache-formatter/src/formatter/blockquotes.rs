@@ -73,15 +73,24 @@ impl Formatter {
                         }
                         continue;
                     }
+                    let saved_math_width = self.config.math_line_width;
+                    self.config.math_line_width =
+                        saved_math_width.map(|width| width.saturating_sub(content_prefix.len()));
                     let mut lines = match wrap_mode {
                         WrapMode::Preserve => preserve_lines_unprefixed(child, &self.config),
                         WrapMode::Reflow => {
                             let width = self.config.line_width.saturating_sub(content_prefix.len());
                             self.wrapped_lines_for_paragraph(child, width)
                         }
-                        WrapMode::Sentence => self.sentence_lines_for_paragraph(child),
-                        WrapMode::Semantic => self.semantic_lines_for_paragraph(child),
+                        WrapMode::Sentence
+                        | WrapMode::SentenceWrap
+                        | WrapMode::Semantic
+                        | WrapMode::SemanticWrap => {
+                            let width = self.config.line_width.saturating_sub(content_prefix.len());
+                            self.sentence_lines_for_paragraph(child, &[width])
+                        }
                     };
+                    self.config.math_line_width = saved_math_width;
                     self.guard_reference_definition_start(&mut lines);
                     if self.config.dialect() == panache_parser::Dialect::Pandoc
                         && child
@@ -193,12 +202,14 @@ impl Formatter {
                                         self.output.push('\n');
                                     }
                                 }
-                                WrapMode::Sentence | WrapMode::Semantic => {
-                                    let lines = if matches!(wrap_mode, WrapMode::Semantic) {
-                                        self.semantic_lines_for_paragraph(&alert_child)
-                                    } else {
-                                        self.sentence_lines_for_paragraph(&alert_child)
-                                    };
+                                WrapMode::Sentence
+                                | WrapMode::SentenceWrap
+                                | WrapMode::Semantic
+                                | WrapMode::SemanticWrap => {
+                                    let width =
+                                        self.config.line_width.saturating_sub(content_prefix.len());
+                                    let lines =
+                                        self.sentence_lines_for_paragraph(&alert_child, &[width]);
                                     for line in lines {
                                         self.output.push_str(&content_prefix);
                                         self.output.push_str(&line);
@@ -433,7 +444,9 @@ impl Formatter {
                 | SyntaxKind::GRID_TABLE
                 | SyntaxKind::SIMPLE_TABLE
                 | SyntaxKind::MULTILINE_TABLE => {
+                    let saved_prefix = self.config.table_quote_prefix.replace(content_prefix.len());
                     let table_output = self.render_to_buffer(child, 0, 0);
+                    self.config.table_quote_prefix = saved_prefix;
 
                     let min_indent = table_output
                         .lines()

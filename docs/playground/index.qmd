@@ -45,6 +45,8 @@ links include formatting settings only.
           <option value="reflow" selected>Reflow</option>
           <option value="preserve">Preserve</option>
           <option value="sentence">Sentence</option>
+          <option value="sentence-wrap">Sentence with line width</option>
+          <option value="semantic-wrap">Semantic with line width</option>
         </select>
       </div>
       <div>
