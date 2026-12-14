@@ -458,6 +458,12 @@ Path matching base:
 - CLI path arguments (for example `panache format docs/`) limit traversal scope
   but do not change how globs are anchored.
 
+When the CLI walks a directory, the parent directory's config determines
+whether to enter each child directory. An excluded directory is skipped
+entirely. In each directory Panache enters, the nearest config supplies the
+include and exclude patterns. An explicitly named file is checked against its
+own config's exclusions when you pass `--force-exclude`.
+
 If a path matches both include and exclude, exclude wins.
 
 Patterns are matched with [globset](https://docs.rs/globset/). Gitignore-style

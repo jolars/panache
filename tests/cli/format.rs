@@ -1420,3 +1420,131 @@ fn math_line_width_accounts_for_a_quote_prefix() {
         .success()
         .stdout("> $$\n>   aa = bbbbbb\n>      = ccccccc\n> $$\n");
 }
+
+#[test]
+fn test_walk_uses_each_inputs_exclusions_independent_of_argument_order() {
+    let dir = TempDir::new().unwrap();
+    for (project, excluded) in [("a", "'foo.md'"), ("b", "'bar.md', 'extra.md'")] {
+        let project = dir.path().join(project);
+        fs::create_dir(&project).unwrap();
+        fs::write(
+            project.join("panache.toml"),
+            format!("exclude = [{excluded}]\n"),
+        )
+        .unwrap();
+        for name in ["foo.md", "bar.md"] {
+            fs::write(project.join(name), "# Heading\n\nOne\nparagraph.\n").unwrap();
+        }
+    }
+
+    fs::write(
+        dir.path().join("b/extra.md"),
+        "# Heading\n\nOne\nparagraph.\n",
+    )
+    .unwrap();
+
+    for paths in [["a", "b"], ["b", "a"]] {
+        cargo_bin_cmd!("panache")
+            .current_dir(dir.path())
+            .args(["debug", "format", "--json"])
+            .args(paths)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("\"files_checked\": 2"));
+
+        cargo_bin_cmd!("panache")
+            .current_dir(dir.path())
+            .args(["format", "--no-cache", "--check", "--quiet"])
+            .args(paths)
+            .assert()
+            .code(1)
+            .stdout(predicate::str::contains(
+                std::path::Path::new("a")
+                    .join("bar.md")
+                    .display()
+                    .to_string(),
+            ))
+            .stdout(predicate::str::contains(
+                std::path::Path::new("b")
+                    .join("foo.md")
+                    .display()
+                    .to_string(),
+            ))
+            .stdout(
+                predicate::str::contains(
+                    std::path::Path::new("a")
+                        .join("foo.md")
+                        .display()
+                        .to_string(),
+                )
+                .not(),
+            )
+            .stdout(
+                predicate::str::contains(
+                    std::path::Path::new("b")
+                        .join("bar.md")
+                        .display()
+                        .to_string(),
+                )
+                .not(),
+            );
+
+        cargo_bin_cmd!("panache")
+            .current_dir(dir.path())
+            .args(["lint", "--no-cache"])
+            .args(paths)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("No issues found in 2 file(s)"));
+    }
+
+    cargo_bin_cmd!("panache")
+        .current_dir(dir.path())
+        .args([
+            "format",
+            "--no-cache",
+            "--force-exclude",
+            "--check",
+            "a/foo.md",
+            "b/bar.md",
+        ])
+        .assert()
+        .success();
+}
+
+#[test]
+fn test_walk_prunes_excluded_subtrees_before_reading_configs() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    for folder in ["nested", "pruned", "nested/skipped"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    fs::write(root.join("panache.toml"), "exclude = ['pruned/']\n").unwrap();
+    fs::write(
+        root.join("nested/panache.toml"),
+        "exclude = ['skipped/']\ninclude = ['*.txt']\n",
+    )
+    .unwrap();
+    fs::write(root.join("pruned/panache.toml"), "[broken").unwrap();
+    fs::write(root.join("nested/skipped/panache.toml"), "[broken").unwrap();
+    for name in ["root.md", "nested/keep.txt", "nested/skip.md"] {
+        fs::write(root.join(name), "# Heading\n\nOne\nparagraph.\n").unwrap();
+    }
+
+    cargo_bin_cmd!("panache")
+        .current_dir(root)
+        .args(["format", "--no-cache", "."])
+        .assert()
+        .success();
+
+    for name in ["root.md", "nested/keep.txt"] {
+        assert_eq!(
+            fs::read_to_string(root.join(name)).unwrap(),
+            "# Heading\n\nOne paragraph.\n"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("nested/skip.md")).unwrap(),
+        "# Heading\n\nOne\nparagraph.\n"
+    );
+}

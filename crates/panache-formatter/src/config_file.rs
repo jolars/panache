@@ -622,25 +622,24 @@ fn finalize_merged_table(table: &toml::Table, leaf: &Path) -> Result<Config, Con
 /// directories like `/tmp` or `$HOME`.
 fn find_in_tree(start_dir: &Path, boundary: Option<&Path>) -> Option<PathBuf> {
     for dir in start_dir.ancestors() {
-        for name in CANDIDATE_NAMES {
-            let p = dir.join(name);
-            if p.is_file() {
-                return Some(p);
-            }
+        if let Some(path) = local_project_config(dir) {
+            return Some(path);
         }
-        // The dot-config convention: `<dir>/.config/panache.toml`. Checked
-        // *after* the bare names so a top-level `panache.toml` wins within the
-        // same directory; the per-directory ascent still makes the nearest
-        // config win across directories.
-        let nested = dir.join(".config").join("panache.toml");
-        if nested.is_file() {
-            return Some(nested);
-        }
-        if matches!(boundary, Some(b) if dir == b) {
-            return None;
+        if boundary == Some(dir) {
+            break;
         }
     }
     None
+}
+
+/// Find a project config directly in this directory, in discovery order.
+#[doc(hidden)]
+pub fn local_project_config(dir: &Path) -> Option<PathBuf> {
+    CANDIDATE_NAMES
+        .iter()
+        .map(|name| dir.join(name))
+        .chain(std::iter::once(dir.join(".config").join("panache.toml")))
+        .find(|path| path.is_file())
 }
 
 /// Find the project root by walking up from `start_dir` looking for `.git`.

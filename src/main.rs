@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, IsTerminal, Read};
 use std::path::{Path, PathBuf};
@@ -207,7 +208,9 @@ fn init_lsp_debug_log() -> io::Result<PathBuf> {
 }
 
 struct PathFilters {
+    anchor: PathBuf,
     exclude: crate::config::GlobMatcher,
+    exclude_directories: crate::config::GlobMatcher,
     include: crate::config::GlobMatcher,
 }
 
@@ -233,18 +236,78 @@ fn effective_include_patterns(cfg: &crate::Config) -> Vec<String> {
     patterns
 }
 
-fn build_path_filters(cfg: &crate::Config) -> io::Result<PathFilters> {
-    // Anchoring is applied by computing config-dir-relative paths in
-    // `expand_paths`; the matchers themselves are anchor-agnostic.
-    let exclude = crate::config::GlobMatcher::build(&effective_exclude_patterns(cfg))
-        .map_err(io::Error::other)?;
-    let include = crate::config::GlobMatcher::build(&effective_include_patterns(cfg))
-        .map_err(io::Error::other)?;
-    Ok(PathFilters { exclude, include })
+impl PathFilters {
+    fn new(cfg: &crate::Config, anchor: PathBuf, notebooks: bool) -> io::Result<Self> {
+        let exclude = effective_exclude_patterns(cfg);
+        let mut include = effective_include_patterns(cfg);
+        if notebooks && cfg.include.is_none() {
+            include.push("**/*.ipynb".into());
+        }
+        Ok(Self {
+            anchor,
+            exclude: crate::config::GlobMatcher::build(&exclude).map_err(io::Error::other)?,
+            exclude_directories: crate::config::GlobMatcher::build_directory_excludes(&exclude)
+                .map_err(io::Error::other)?,
+            include: crate::config::GlobMatcher::build(&include).map_err(io::Error::other)?,
+        })
+    }
+
+    fn relative(&self, path: &Path) -> PathBuf {
+        relative_path_from_root(path, &self.anchor).unwrap_or_else(|| path.to_path_buf())
+    }
+}
+
+struct WalkFilters {
+    config: Option<PathBuf>,
+    isolated: bool,
+    root: PathBuf,
+    notebooks: bool,
+    directories: HashMap<PathBuf, Arc<PathFilters>>,
+    error: Option<io::Error>,
+}
+
+impl WalkFilters {
+    fn for_directory(&mut self, directory: &Path) -> io::Result<&PathFilters> {
+        let directory = if self.isolated || self.config.is_some() {
+            self.root.clone()
+        } else {
+            directory.to_path_buf()
+        };
+        if !self.directories.contains_key(&directory) {
+            let inherited = directory
+                .parent()
+                .and_then(|parent| self.directories.get(parent))
+                .filter(|_| {
+                    !directory.join(".git").exists()
+                        && crate::config::local_project_config(&directory).is_none()
+                });
+            let filters = if let Some(inherited) = inherited {
+                Arc::clone(inherited)
+            } else {
+                let (cfg, source) = load_config_for_cli(
+                    self.config.as_deref(),
+                    self.isolated,
+                    None,
+                    &directory,
+                    None,
+                    None,
+                )?;
+                let anchor = crate::config::anchor_dir(&source, &self.root);
+                Arc::new(PathFilters::new(&cfg, anchor, self.notebooks)?)
+            };
+            self.directories.insert(directory.clone(), filters);
+        }
+        Ok(&self.directories[&directory])
+    }
 }
 
 fn relative_path_from_root(path: &Path, root: &Path) -> Option<PathBuf> {
     if let Ok(rel) = path.strip_prefix(root) {
+        return Some(rel.to_path_buf());
+    }
+    if let Ok(absolute) = std::path::absolute(path)
+        && let Ok(rel) = absolute.strip_prefix(root)
+    {
         return Some(rel.to_path_buf());
     }
     let canonical_path = path.canonicalize().ok()?;
@@ -258,8 +321,8 @@ fn relative_path_from_root(path: &Path, root: &Path) -> Option<PathBuf> {
 /// Expand paths to include all supported files, recursively handling directories
 fn expand_paths(
     paths: &[PathBuf],
-    cfg: &crate::Config,
-    anchor: &Path,
+    config: Option<&Path>,
+    isolated: bool,
     force_exclude: bool,
     accept_any_extension: bool,
     notebooks: bool,
@@ -267,16 +330,24 @@ fn expand_paths(
     use ignore::WalkBuilder;
 
     let mut files = Vec::new();
-    // One matcher set; paths are matched config-dir-relative (the unified rule).
-    let mut discovery_cfg = cfg.clone();
-    if notebooks && discovery_cfg.include.is_none() {
-        discovery_cfg.extend_include.push("**/*.ipynb".into());
+    if let Some(config) = config {
+        load_config_for_cli(Some(config), isolated, None, Path::new("."), None, None)?;
     }
-    let filters = build_path_filters(&discovery_cfg)?;
 
     for path in paths {
+        let root = target_directory(path)?;
+        let mut filters = WalkFilters {
+            config: config.map(Path::to_path_buf),
+            isolated,
+            root: root.clone(),
+            notebooks,
+            directories: HashMap::new(),
+            error: None,
+        };
+
         if path.is_file() {
-            let rel_path = relative_path_from_root(path, anchor)
+            let filters = filters.for_directory(&root)?;
+            let rel_path = relative_path_from_root(path, &filters.anchor)
                 .or_else(|| path.file_name().map(PathBuf::from))
                 .unwrap_or_else(|| path.to_path_buf());
             let rel = rel_path.to_string_lossy().replace('\\', "/");
@@ -307,26 +378,53 @@ fn expand_paths(
                 );
             }
         } else if path.is_dir() {
-            // Walk directory recursively, respecting .gitignore
+            filters.for_directory(&root)?;
+            let filters = Arc::new(Mutex::new(filters));
+            let directory_filters = Arc::clone(&filters);
             let walker = WalkBuilder::new(path)
-                .hidden(false) // Don't skip hidden files by default
-                .git_ignore(true) // Respect .gitignore
-                .git_global(true) // Respect global gitignore
+                .hidden(false)
+                .git_ignore(true)
+                .git_global(true)
+                .filter_entry(move |entry| {
+                    if !entry.file_type().is_some_and(|kind| kind.is_dir()) {
+                        return true;
+                    }
+                    let directory = entry.path().parent().unwrap_or(Path::new("."));
+                    let mut state = directory_filters.lock().unwrap();
+                    if state.error.is_some() {
+                        return false;
+                    }
+                    // The parent decides whether this subtree can be entered.
+                    match state.for_directory(directory) {
+                        Ok(filters) => {
+                            let relative = filters.relative(entry.path());
+                            let relative = relative.to_string_lossy().replace('\\', "/");
+                            !filters.exclude_directories.is_match(&relative)
+                        }
+                        Err(error) => {
+                            state.error = Some(error);
+                            false
+                        }
+                    }
+                })
                 .build();
 
             for entry in walker {
+                let mut state = filters.lock().unwrap();
+                if let Some(error) = state.error.take() {
+                    return Err(error);
+                }
                 let entry = entry.map_err(io::Error::other)?;
                 let entry_path = entry.path();
-                if entry_path.is_dir() {
+                if entry.file_type().is_some_and(|kind| kind.is_dir()) {
+                    state.for_directory(entry_path)?;
                     continue;
                 }
-                let rel_path = relative_path_from_root(entry_path, anchor)
-                    .unwrap_or_else(|| entry_path.to_path_buf());
-                let rel = rel_path.to_string_lossy().replace('\\', "/");
-                if filters.exclude.is_match(&rel) {
-                    continue;
-                }
-                if !filters.include.is_match(&rel) {
+                let directory = entry_path.parent().unwrap_or(Path::new("."));
+                let filters = state.for_directory(directory)?;
+                let relative = filters.relative(entry_path);
+                let rel = relative.to_string_lossy().replace('\\', "/");
+                if filters.exclude.is_match(&rel) || !filters.include.is_match(&rel) {
                     continue;
                 }
                 if !notebooks && crate::notebook::is_notebook_path(entry_path) {
@@ -335,6 +433,9 @@ fn expand_paths(
                 if entry_path.is_file() {
                     files.push(entry_path.to_path_buf());
                 }
+            }
+            if let Some(error) = filters.lock().unwrap().error.take() {
+                return Err(error);
             }
         } else {
             eprintln!("Warning: Path not found: {}", path.display());
@@ -664,6 +765,14 @@ fn start_dir_for(input_path: Option<&Path>) -> io::Result<PathBuf> {
         Ok(p.parent().unwrap_or(Path::new(".")).to_path_buf())
     } else {
         std::env::current_dir()
+    }
+}
+
+fn target_directory(path: &Path) -> io::Result<PathBuf> {
+    if path.is_dir() {
+        Ok(path.to_path_buf())
+    } else {
+        start_dir_for(Some(path))
     }
 }
 
@@ -1181,17 +1290,13 @@ fn run() -> io::Result<()> {
             }
 
             // Expand paths (handle directories)
-            let traversal_anchor = files.first().map(PathBuf::as_path);
-            let traversal_start_dir = if let Some(anchor) = traversal_anchor {
-                if anchor.is_dir() {
-                    anchor.to_path_buf()
-                } else {
-                    start_dir_for(Some(anchor))?
-                }
-            } else {
-                start_dir_for(None)?
+            // The shared cache uses a stable anchor for the invocation.
+            let traversal_anchor = files.iter().min().map(PathBuf::as_path);
+            let traversal_start_dir = match traversal_anchor {
+                Some(path) => target_directory(path)?,
+                None => start_dir_for(None)?,
             };
-            let (traversal_cfg, traversal_cfg_source) = load_config_for_cli(
+            let (traversal_cfg, _) = load_config_for_cli(
                 cli.config.as_deref(),
                 cli.isolated,
                 cli.cache_dir.as_deref(),
@@ -1199,11 +1304,10 @@ fn run() -> io::Result<()> {
                 traversal_anchor,
                 cli.flavor.map(Flavor::from),
             )?;
-            let anchor = crate::config::anchor_dir(&traversal_cfg_source, &traversal_start_dir);
             let expanded_files = expand_paths(
                 &files,
-                &traversal_cfg,
-                &anchor,
+                cli.config.as_deref(),
+                cli.isolated,
                 force_exclude,
                 cli.flavor.is_some(),
                 true,
@@ -1581,30 +1685,10 @@ fn run() -> io::Result<()> {
                 let targets = if use_stdin {
                     vec![]
                 } else {
-                    let traversal_anchor = files.first().map(PathBuf::as_path);
-                    let traversal_start_dir = if let Some(anchor) = traversal_anchor {
-                        if anchor.is_dir() {
-                            anchor.to_path_buf()
-                        } else {
-                            start_dir_for(Some(anchor))?
-                        }
-                    } else {
-                        start_dir_for(None)?
-                    };
-                    let (traversal_cfg, traversal_cfg_source) = load_config_for_cli(
-                        cli.config.as_deref(),
-                        cli.isolated,
-                        cli.cache_dir.as_deref(),
-                        &traversal_start_dir,
-                        traversal_anchor,
-                        cli.flavor.map(Flavor::from),
-                    )?;
-                    let anchor =
-                        crate::config::anchor_dir(&traversal_cfg_source, &traversal_start_dir);
                     expand_paths(
                         &files,
-                        &traversal_cfg,
-                        &anchor,
+                        cli.config.as_deref(),
+                        cli.isolated,
                         force_exclude,
                         cli.flavor.is_some(),
                         true,
@@ -1950,23 +2034,17 @@ fn run() -> io::Result<()> {
             }
 
             // Expand paths (handle directories)
-            let traversal_anchor = files.first().map(PathBuf::as_path);
-            let traversal_start_dir = if let Some(anchor) = traversal_anchor {
-                if anchor.is_dir() {
-                    anchor.to_path_buf()
-                } else {
-                    start_dir_for(Some(anchor))?
-                }
-            } else {
-                start_dir_for(None)?
+            // The shared cache uses a stable anchor for the invocation.
+            let traversal_anchor = files.iter().min().map(PathBuf::as_path);
+            let traversal_start_dir = match traversal_anchor {
+                Some(path) => target_directory(path)?,
+                None => start_dir_for(None)?,
             };
-            let (traversal_cfg, traversal_cfg_source) =
-                load_lint_config(&traversal_start_dir, traversal_anchor)?;
-            let anchor = crate::config::anchor_dir(&traversal_cfg_source, &traversal_start_dir);
+            let (traversal_cfg, _) = load_lint_config(&traversal_start_dir, traversal_anchor)?;
             let expanded_files = expand_paths(
                 &files,
-                &traversal_cfg,
-                &anchor,
+                cli.config.as_deref(),
+                cli.isolated,
                 force_exclude,
                 cli.flavor.is_some(),
                 false,

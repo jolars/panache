@@ -87,7 +87,7 @@ pub const DEFAULT_INCLUDE_PATTERNS: &[&str] = &[
 /// - bare name (`*.md`, `target`) → `**/<name>` (any depth) and `**/<name>/**`
 ///   (contents, when it names a directory)
 /// - trailing slash (`tests/`) → `**/<name>/**` (directory contents only; the
-///   directory entry itself is never tested during traversal)
+///   separate directory matcher handles pruning during traversal)
 /// - embedded slash (`docs/**/*.qmd`, `a/b/`) → anchored at the config dir,
 ///   plus a `/**` contents variant
 ///
@@ -126,11 +126,33 @@ pub struct GlobMatcher {
 impl GlobMatcher {
     /// Compile `patterns` (gitignore-style; see [`expand_glob_pattern`]).
     pub fn build(patterns: &[String]) -> Result<Self, globset::Error> {
+        Self::compile(patterns, expand_glob_pattern)
+    }
+
+    /// Compile the exclusions that decide whether a directory can be entered.
+    pub fn build_directory_excludes(patterns: &[String]) -> Result<Self, globset::Error> {
+        Self::compile(patterns, |pattern, expanded| {
+            let core = pattern.trim_end_matches('/');
+            if core.is_empty() {
+                return;
+            }
+            if core.contains('/') {
+                expanded.push(core.strip_suffix("/**").unwrap_or(core).to_string());
+            } else {
+                expanded.push(format!("**/{core}"));
+            }
+        })
+    }
+
+    fn compile(
+        patterns: &[String],
+        expand: impl Fn(&str, &mut Vec<String>),
+    ) -> Result<Self, globset::Error> {
         let mut builder = globset::GlobSetBuilder::new();
         let mut expanded = Vec::new();
         for pattern in patterns {
             expanded.clear();
-            expand_glob_pattern(pattern, &mut expanded);
+            expand(pattern, &mut expanded);
             for glob in &expanded {
                 builder.add(
                     globset::GlobBuilder::new(glob)
