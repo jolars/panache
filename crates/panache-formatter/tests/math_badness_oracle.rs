@@ -130,13 +130,11 @@ fn badness_body_with_preamble_and_width(
     };
     let formatted = format_with_style(
         &controlled,
-        FormatStyle {
-            line_width,
-            indent_width: 2,
-            math_wrap: MathWrap::Break,
-            line_ending: LineEnding::Lf,
-            ..FormatStyle::default()
-        },
+        FormatStyle::default()
+            .with_line_width(line_width)
+            .with_indent_width(2)
+            .with_math_wrap(MathWrap::Break)
+            .with_line_ending(LineEnding::Lf),
     )
     .map_err(|error| format!("Badness rejected {context:?} wrapper: {error}"))?;
 

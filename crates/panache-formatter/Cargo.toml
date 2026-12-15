@@ -38,7 +38,7 @@ config-file = ["serde", "dep:dirs", "dep:globset", "dep:toml"]
 notebook = ["dep:serde", "dep:serde_json", "serde_json/raw_value"]
 
 [dev-dependencies]
-badness-formatter = "=0.15.0"
+badness-formatter = "=0.16.0"
 serde_json = "1.0.150"
 insta = { version = "1.47.2", features = ["json"] }
 # TEMPORARY: cross-validation oracle only (tests/yaml_cross_validation.rs).
