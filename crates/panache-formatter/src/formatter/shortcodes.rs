@@ -4,8 +4,45 @@
 //! - Normal: `{{< name arg1 arg2 >}}`
 //! - Escaped: `{{{< name arg1 arg2 >}}}`
 
-use crate::syntax::{SyntaxKind, SyntaxNode};
-use rowan::NodeOrToken;
+use crate::syntax::{Paragraph, Plain, Shortcode, SyntaxKind, SyntaxNode, SyntaxToken};
+use rowan::{Direction, NodeOrToken, ast::AstNode};
+
+/// Quarto processes include directives one source line at a time.
+pub(super) fn break_borders_include(token: &SyntaxToken, direction: Direction) -> bool {
+    if !token
+        .parent()
+        .is_some_and(|parent| Paragraph::can_cast(parent.kind()) || Plain::can_cast(parent.kind()))
+    {
+        return false;
+    }
+
+    let is_content = |kind| !matches!(kind, SyntaxKind::WHITESPACE | SyntaxKind::LINE_PREFIX);
+    let Some(shortcode) = token
+        .siblings_with_tokens(direction)
+        .skip(1)
+        .find(|element| is_content(element.kind()))
+        .and_then(NodeOrToken::into_node)
+        .and_then(Shortcode::cast)
+    else {
+        return false;
+    };
+    if shortcode.is_escaped() || shortcode.name().as_deref() != Some("include") {
+        return false;
+    }
+
+    shortcode
+        .syntax()
+        .siblings_with_tokens(direction)
+        .skip(1)
+        .find(|element| is_content(element.kind()))
+        .is_none_or(|element| match element.into_token() {
+            Some(edge) if edge.kind() == SyntaxKind::HARD_LINE_BREAK => {
+                direction == Direction::Prev || edge.text().trim().is_empty()
+            }
+            Some(edge) => edge.kind() == SyntaxKind::NEWLINE,
+            None => false,
+        })
+}
 
 /// Format a shortcode node with normalized spacing.
 ///

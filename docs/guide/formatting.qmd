@@ -138,6 +138,9 @@ writes them as a backslash at the end of the line, which is easier to see than
 two trailing spaces. Panache escapes a literal backslash immediately before a
 hard break to preserve both.
 
+Panache keeps standalone Quarto `include` shortcodes on their own lines in every
+wrapping mode.
+
 ### Headings
 
 Panache writes headings with `#`, `##`, and so on (ATX headings). It keeps the

@@ -198,7 +198,7 @@ fn collect(
                     current.clear();
                 }
                 SyntaxKind::HARD_LINE_BREAK => {
-                    current.push_str(crate::utils::formatted_hard_break_marker(
+                    current.push_str(super::paragraphs::formatted_hard_break_marker(
                         &token,
                         config.formatter_extensions.escaped_line_breaks,
                     ));

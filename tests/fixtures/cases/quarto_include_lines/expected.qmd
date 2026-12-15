@@ -1,0 +1,16 @@
+# Doc
+
+{{< include _a.qmd >}}
+{{< include _b.qmd >}}
+
+Prose before the include
+{{< include _c.qmd >}}
+and after it.
+
+> {{< include _a.qmd >}}
+> {{< include _b.qmd >}}
+
+- {{< include _a.qmd >}}
+  {{< include _b.qmd >}}
+
+A regular shortcode {{< include _a.qmd >}} inside prose.

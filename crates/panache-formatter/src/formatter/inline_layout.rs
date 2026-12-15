@@ -1,5 +1,6 @@
 use super::FormatContext;
 use super::paragraphs::is_literal_setext_underline;
+use super::shortcodes::break_borders_include;
 use super::utils::MARKDOWN_WHITESPACE;
 use crate::config::{Config, Dialect, WrapMode};
 use crate::formatter::sentence_wrap::{
@@ -13,8 +14,8 @@ use crate::syntax::{
 };
 use panache_parser::parser::blocks::horizontal_rules::try_parse_horizontal_rule;
 use panache_parser::parser::inlines::subscript::try_parse_subscript;
-use rowan::NodeOrToken;
 use rowan::ast::AstNode;
+use rowan::{Direction, NodeOrToken};
 use std::borrow::Cow;
 use std::fmt::Write;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -1168,7 +1169,7 @@ fn process_node_recursive(
         match el {
             NodeOrToken::Token(t) => match t.kind() {
                 SyntaxKind::HARD_LINE_BREAK => {
-                    let marker = crate::utils::formatted_hard_break_marker(
+                    let marker = super::paragraphs::formatted_hard_break_marker(
                         &t,
                         config.formatter_extensions.escaped_line_breaks,
                     );
@@ -1190,7 +1191,12 @@ fn process_node_recursive(
                     {
                         continue;
                     }
-                    if sink.preserve_newlines() && t.kind() == SyntaxKind::NEWLINE {
+                    if t.kind() == SyntaxKind::NEWLINE
+                        && (sink.preserve_newlines()
+                            || (config.parser_extensions.quarto_shortcodes
+                                && (break_borders_include(&t, Direction::Prev)
+                                    || break_borders_include(&t, Direction::Next))))
+                    {
                         sink.push_soft_break();
                     } else if t.kind() == SyntaxKind::NEWLINE
                         && config.formatter_extensions.east_asian_line_breaks

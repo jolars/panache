@@ -8,6 +8,27 @@ use panache_parser::parser::blocks::html_blocks::pandoc_html_needs_inline_indent
 use panache_parser::parser::blocks::lists::starts_with_ordered_list_marker;
 use std::borrow::Cow;
 
+pub(super) fn formatted_hard_break_marker(token: &SyntaxToken, escaped_line_breaks: bool) -> &str {
+    let marker = crate::utils::hard_break_marker(token.text());
+    // Quarto permits padding after an include, but a backslash would
+    // cause it to stop recognizing the directive.
+    if !escaped_line_breaks
+        || marker == "\\"
+        || super::shortcodes::break_borders_include(token, rowan::Direction::Prev)
+    {
+        return marker;
+    }
+    // Paired backslashes are escape tokens. A trailing backslash in a text
+    // token needs its own escape before the backslash that marks the break.
+    if token.prev_token().is_some_and(|previous| {
+        previous.kind() == SyntaxKind::TEXT && previous.text().ends_with('\\')
+    }) {
+        "\\\\"
+    } else {
+        "\\"
+    }
+}
+
 pub(super) fn needs_inline_html_indent(
     node: &SyntaxNode,
     rendered: &str,

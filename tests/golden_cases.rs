@@ -160,6 +160,36 @@ fn pandoc_preserve_wrap_keeps_quoted_code_span_content() {
 }
 
 #[test]
+fn quarto_include_lines_survive_every_wrapping_mode() {
+    let input = include_str!("fixtures/cases/quarto_include_lines/input.qmd");
+    let expected = include_str!("fixtures/cases/quarto_include_lines/expected.qmd");
+    let padded = "{{< include _a.qmd >}}  \n{{< include _b.qmd >}}\n";
+    let flavor = Flavor::Quarto;
+    for wrap in [
+        WrapMode::Reflow,
+        WrapMode::Sentence,
+        WrapMode::SentenceWrap,
+        WrapMode::Semantic,
+        WrapMode::SemanticWrap,
+        WrapMode::Preserve,
+    ] {
+        let config = Config {
+            flavor,
+            extensions: Extensions::for_flavor(flavor),
+            formatter_extensions: FormatterExtensions::for_flavor(flavor),
+            wrap: Some(wrap.clone()),
+            ..Config::default()
+        };
+        assert_eq!(
+            format(input, Some(config.clone()), None),
+            expected,
+            "{wrap:?}"
+        );
+        assert_eq!(format(padded, Some(config), None), padded, "{wrap:?}");
+    }
+}
+
+#[test]
 fn commonmark_literal_backslashes_before_a_hard_break() {
     let flavor = Flavor::CommonMark;
     for (before_spaces, before_break) in [(r"\", r"\\\"), (r"\\", r"\\\"), (r"\\\", r"\\\\\")] {
@@ -1200,6 +1230,7 @@ golden_test_cases!(
     quarto_executable_class_attrs,
     quarto_hashpipe,
     quarto_shortcodes,
+    quarto_include_lines,
     quarto_shortcode_destinations,
     quiz_options_after_chunk_idempotency_471,
     quoted_para_in_list_item_stops_at_html_closer,
