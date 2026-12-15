@@ -125,22 +125,8 @@ version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4c2564005eebef692ea563c679b5b86ca3364d97b88132d4cfa489aba0918f9"
 dependencies = [
- "badness-parser 0.16.0",
+ "badness-parser",
  "rowan 0.17.0",
-]
-
-[[package]]
-name = "badness-parser"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5afab571793baf94825d5800f595a812e3b8b9b07d89bd3decf3d9e8f73203d"
-dependencies = [
- "phf 0.14.0",
- "phf_codegen",
- "rowan 0.17.0",
- "serde",
- "serde_json",
- "smol_str",
 ]
 
 [[package]]
@@ -1148,7 +1134,7 @@ dependencies = [
 name = "panache-parser"
 version = "0.38.0"
 dependencies = [
- "badness-parser 0.15.0",
+ "badness-parser",
  "entities",
  "insta",
  "log",
