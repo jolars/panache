@@ -137,6 +137,17 @@ analogue; do not re-audit them: call hierarchy, type hierarchy,
   where a boolean-valued inline R chunk option is expected; do not autofix
   because either symbol may be rebound
 
+### Cross-document linting
+
+- [ ] **Discover parents when linting standalone Quarto partials.** A parent
+  `.qmd` can define an R binding before including `_child.qmd`. With Arity
+  enabled, linting only the staged partial can report the binding as undefined.
+  Checking both documents or placing them in a project with `_quarto.yml`
+  resolves it. Decide how to identify parents outside a Quarto project,
+  considering explicit entry points and bounded include discovery. Use each
+  parent's execution context to check the selected partial. Test the partial
+  alone and in a batch, including a partial shared by multiple parents.
+
 ### Linter bugs and performance (quarto-web triage, 2026-08)
 
 #### False positives: `undefined-anchor` on render-generated anchors
