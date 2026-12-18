@@ -413,6 +413,27 @@ impl GlobalState {
     pub(crate) fn on_request(&mut self, mut req: Request) {
         use lsp_types::request as r;
 
+        // VS Code's Format Notebook command forwards the full editor model
+        // options, including nested bracketPairColorizationOptions. lsp-types
+        // only accepts scalar extension properties. Panache uses its own
+        // configuration, so ignore nonstandard options before deserializing.
+        if matches!(
+            req.method.as_str(),
+            r::Formatting::METHOD | r::RangeFormatting::METHOD | r::OnTypeFormatting::METHOD
+        ) && let Some(options) = req.params.get_mut("options").and_then(Value::as_object_mut)
+        {
+            options.retain(|key, _| {
+                matches!(
+                    key.as_str(),
+                    "tabSize"
+                        | "insertSpaces"
+                        | "trimTrailingWhitespace"
+                        | "insertFinalNewline"
+                        | "trimFinalNewlines"
+                )
+            });
+        }
+
         macro_rules! pool {
             ($R:ty, $handler:expr) => {
                 pool!($R, $handler, spawn_request);
@@ -962,6 +983,45 @@ mod tests {
     use super::*;
     use crate::lsp::global_state::ClientSender;
     use std::time::Duration;
+
+    #[test]
+    fn notebook_formatting_accepts_vscode_model_options() {
+        use serde_json::json;
+
+        let (tx, _client_rx) = crossbeam_channel::unbounded();
+        let mut gs = GlobalState::new(ClientSender::new(tx));
+        let dir = tempfile::tempdir().unwrap();
+        let book = Uri::from_file_path(dir.path().join("test.ipynb")).unwrap();
+        let cell = "vscode-notebook-cell:/test.ipynb#first";
+        gs.on_notification(Notification::new(
+            "notebookDocument/didOpen".into(),
+            json!({
+                "notebookDocument": {"uri": book, "notebookType": "jupyter-notebook", "version": 1,
+                    "cells": [{"kind": 1, "document": cell}]},
+                "cellTextDocuments": [{"uri": cell, "languageId": "markdown", "version": 1,
+                    "text": "#   Heading"}]
+            }),
+        ));
+        gs.on_request(Request::new(
+            1.into(),
+            "textDocument/formatting".into(),
+            json!({
+                "textDocument": {"uri": cell},
+                "options": {"tabSize": 4, "insertSpaces": true, "indentSize": 4,
+                    "bracketPairColorizationOptions": {"enabled": true, "independentColorPoolPerBracketType": false}}
+            }),
+        ));
+        let task = gs
+            .task_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        let Task::Response(response) = task else {
+            panic!("expected a formatting response");
+        };
+        assert_eq!(response.id, 1.into());
+        let edits = response.response_result.unwrap();
+        assert_eq!(edits[0]["newText"], "# Heading\n");
+    }
 
     fn panicking_handler(_: &StateSnapshot, _: ()) {
         panic!("boom");

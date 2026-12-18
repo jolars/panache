@@ -18,7 +18,9 @@ features, configuration discovery, and protocol support.
 
 The LSP provides full document and range formatting via
 `textDocument/formatting` and `textDocument/rangeFormatting` requests. This uses
-the same formatting engine as the `panache format` CLI command.
+the same formatting engine as the `panache format` CLI command. Formatting style
+comes from Panache's configuration. Editor formatting options such as tab size
+do not override it.
 
 Format entire documents or selected ranges:
 
