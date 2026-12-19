@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.32.1](https://github.com/jolars/panache/compare/panache-formatter-v0.32.0...panache-formatter-v0.32.1) (2026-12-19)
+
+### Bug Fixes
+
+- **formatter:** preserve standalone Quarto include lines ([`73b7a7e`](https://github.com/jolars/panache/commit/73b7a7e085432e4b92d303f5a980d6f6c5d1b8eb)), fixes [#690](https://github.com/jolars/panache/issues/690)
+
+### Dependencies
+
+- updated crates/panache-parser to v0.38.1
+
 ## [0.32.0](https://github.com/jolars/panache/compare/panache-formatter-v0.31.1...panache-formatter-v0.32.0) (2026-12-14)
 
 ### Features
