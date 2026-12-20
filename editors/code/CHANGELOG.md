@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.21.1](https://github.com/jolars/panache/compare/panache-code-v3.21.0...panache-code-v3.21.1) (2026-12-19)
+
+### Dependencies
+
+- updated panache to v3.21.1
+
 ## [3.21.0](https://github.com/jolars/panache/compare/panache-code-v3.20.1...panache-code-v3.21.0) (2026-12-14)
 
 ### Bug Fixes

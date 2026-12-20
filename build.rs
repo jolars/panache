@@ -389,7 +389,7 @@ fn render_man_directives(help: &str) -> Result<String> {
 }
 
 // Updated by Versionary alongside the package version.
-const MAN_PAGE_DATE: &str = "2026-12-14";
+const MAN_PAGE_DATE: &str = "2026-12-19";
 
 fn man_page(cmd: clap::Command) -> Man {
     Man::new(cmd)

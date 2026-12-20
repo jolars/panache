@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.21.1](https://github.com/jolars/panache/compare/v3.21.0...v3.21.1) (2026-12-19)
+
+### Bug Fixes
+
+- **lsp:** accept VS Code notebook formatting options ([`14906a8`](https://github.com/jolars/panache/commit/14906a8912c19610c7161e7d73023fb3087ee158)), fixes [#693](https://github.com/jolars/panache/issues/693)
+- **deps:** update rust crate salsa to 0.29.0 (#695) ([`ea92742`](https://github.com/jolars/panache/commit/ea92742f7e9909f7ef8e84cfb65b9250ce822498))
+- **formatter:** preserve standalone Quarto include lines ([`73b7a7e`](https://github.com/jolars/panache/commit/73b7a7e085432e4b92d303f5a980d6f6c5d1b8eb)), fixes [#690](https://github.com/jolars/panache/issues/690)
+
+### Dependencies
+
+- updated crates/panache-formatter to v0.32.1
+- updated crates/panache-parser to v0.38.1
+
 ## [3.21.0](https://github.com/jolars/panache/compare/v3.20.1...v3.21.0) (2026-12-14)
 
 ### Features

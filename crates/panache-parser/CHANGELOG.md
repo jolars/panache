@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.38.1](https://github.com/jolars/panache/compare/panache-parser-v0.38.0...panache-parser-v0.38.1) (2026-12-19)
+
+### Other changes
+
+- **deps:** update rust crate badness-parser to v0.16.0 (#689) ([`c52d482`](https://github.com/jolars/panache/commit/c52d482029c67e4fffca3c28dfa22ddb25c3c2ba))
+
 ## [0.38.0](https://github.com/jolars/panache/compare/panache-parser-v0.37.1...panache-parser-v0.38.0) (2026-12-14)
 
 ### Features
