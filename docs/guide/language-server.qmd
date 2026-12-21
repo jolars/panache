@@ -378,9 +378,10 @@ Smart completions for Markdown syntax (implementation varies by context):
 
 - **Citations and crossrefs** inside `[@...]`---bibliography keys, inline
   reference IDs, Quarto/bookdown crossref labels (e.g. `fig-plot`). Bibliography
-  keys carry a formatted preview (author, year, title, journal) that is computed
-  lazily through `completionItem/resolve` when the item is focused, so large
-  `.bib` files don't pay the formatting cost up front.
+  keys include their entry type in the completion label when available and carry
+  a formatted preview (author, year, title, journal, and abstract when present)
+  computed lazily through `completionItem/resolve` when the item is focused, so
+  large `.bib` files don't pay the formatting cost up front.
 - **Reference labels** in the second bracket pair of `[text][ref]` and
   `![alt][ref]`---suggestions come from `[ref]: destination` definitions in the
   current document, including unsaved edits and untitled buffers. Typing the

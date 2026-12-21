@@ -288,7 +288,7 @@ fn test_completion_with_project_bibliography() {
     };
 
     assert!(
-        items.iter().any(|item| item.label == "known"),
+        items.iter().any(|item| item.label == "known [book]"),
         "Expected bibliography key completion"
     );
 }
@@ -316,8 +316,10 @@ fn test_completion_preserves_bibliography_key_case() {
     };
 
     assert!(
-        items.iter().any(|item| item.label == "Eddelbuettel:2011"
-            && item.insert_text.as_deref() == Some("Eddelbuettel:2011")),
+        items
+            .iter()
+            .any(|item| item.label == "Eddelbuettel:2011 [article]"
+                && item.insert_text.as_deref() == Some("Eddelbuettel:2011")),
         "Expected completion to preserve original bibliography key casing"
     );
 }
@@ -427,7 +429,9 @@ fn test_completion_with_ris_bibliography() {
     };
 
     assert!(
-        items.iter().any(|item| item.label == "riskey"),
+        items
+            .iter()
+            .any(|item| item.insert_text.as_deref() == Some("riskey")),
         "Expected RIS bibliography completion"
     );
 }
@@ -943,13 +947,13 @@ fn documentation_markdown(item: &CompletionItem) -> Option<String> {
     }
 }
 
-/// Find the citation completion item with the given label.
-fn citation_item(items: &[CompletionItem], label: &str) -> CompletionItem {
+/// Find the citation completion item by its inserted key.
+fn citation_item(items: &[CompletionItem], key: &str) -> CompletionItem {
     items
         .iter()
-        .find(|item| item.label == label)
+        .find(|item| item.insert_text.as_deref() == Some(key))
         .cloned()
-        .unwrap_or_else(|| panic!("expected completion item `{label}`"))
+        .unwrap_or_else(|| panic!("expected completion item for key `{key}`"))
 }
 
 #[test]
@@ -1001,7 +1005,7 @@ fn test_resolve_completion_item_attaches_bibtex_preview() {
     std::fs::write(root.join("_quarto.yml"), "bibliography: refs.bib\n").unwrap();
     std::fs::write(
         root.join("refs.bib"),
-        "@article{known, author={Smith, J.}, year={2020}, title={On Things}, journal={J. Things}}\n",
+        "@article{known, author={Smith, J.}, year={2020}, title={On Things}, journal={J. Things}, ABSTRACT={A short abstract.}}\n",
     )
     .unwrap();
 
@@ -1015,10 +1019,16 @@ fn test_resolve_completion_item_attaches_bibtex_preview() {
     let Some(CompletionResponse::Array(items)) = server.completion(doc_uri.as_str(), 0, 7) else {
         panic!("Expected completion items");
     };
-    let resolved = server.resolve_completion_item(citation_item(&items, "known"));
+    let item = citation_item(&items, "known");
+    assert_eq!(item.label, "known [article]");
+    assert_eq!(item.insert_text.as_deref(), Some("known"));
+    let resolved = server.resolve_completion_item(item);
 
     let markdown = documentation_markdown(&resolved).expect("resolved item should have a preview");
-    assert_eq!(markdown, "Smith, J. (2020). *On Things*. J. Things");
+    assert_eq!(
+        markdown,
+        "Smith, J. (2020). *On Things*. J. Things\n\n---\n\nA short abstract."
+    );
     assert_eq!(resolved.detail.as_deref(), Some("article"));
 }
 
