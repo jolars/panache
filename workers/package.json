@@ -10,6 +10,6 @@
     "test:site": "node --test site.test.mjs"
   },
   "devDependencies": {
-    "wrangler": "4.176.2"
+    "wrangler": "4.177.0"
   }
 }
