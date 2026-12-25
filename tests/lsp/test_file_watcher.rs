@@ -112,7 +112,11 @@ fn test_bibliography_completion_updates_after_watcher_change() {
     let Some(CompletionResponse::Array(items)) = completion else {
         panic!("Expected completion items");
     };
-    assert!(items.iter().any(|i| i.label == "oldkey"));
+    assert!(
+        items
+            .iter()
+            .any(|i| i.insert_text.as_deref() == Some("oldkey"))
+    );
 
     fs::write(&bib_path, "@article{newkey, title={New}}\n").unwrap();
     server.did_change_watched_files(vec![FileEvent {
@@ -124,8 +128,16 @@ fn test_bibliography_completion_updates_after_watcher_change() {
     let Some(CompletionResponse::Array(items)) = completion else {
         panic!("Expected completion items");
     };
-    assert!(items.iter().any(|i| i.label == "newkey"));
-    assert!(!items.iter().any(|i| i.label == "oldkey"));
+    assert!(
+        items
+            .iter()
+            .any(|i| i.insert_text.as_deref() == Some("newkey"))
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|i| i.insert_text.as_deref() == Some("oldkey"))
+    );
 }
 
 /// Whether the document's built-in diagnostics include a `missing-bibliography-key`.
