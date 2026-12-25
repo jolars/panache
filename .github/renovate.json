@@ -25,6 +25,12 @@
       "groupName": "npm dependencies"
     },
     {
+      "description": "smallvec 2 requires Rust 1.100, and the parser supports Rust 1.89.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["smallvec"],
+      "allowedVersions": "<2.0.0"
+    },
+    {
       "matchManagers": ["cargo"],
       "matchPackageNames": ["zed_extension_api"],
       "allowedVersions": "<0.7.0"
