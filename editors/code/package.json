@@ -252,6 +252,6 @@
     "@azure/identity": {
       "@azure/msal-node": "^7.2.5"
     },
-    "minimatch": "^11.0.22"
+    "minimatch": "^11.0.23"
   }
 }
