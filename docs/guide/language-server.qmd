@@ -70,9 +70,15 @@ item or leave the list---so typing your own marker afterward stays entirely up
 to you. The indentation it produces matches where the formatter would place a
 continuation line, so on-type help and a later format pass never fight.
 
-The request is only useful if your editor fires it. VS Code, Zed, and several
-others trigger `onTypeFormatting` out of the box; Neovim's built-in LSP client
-does **not**, so you will need an editor-side autocmd or plugin to send it.
+VS Code and Zed send this request by default. In Neovim 0.12 or later, add this
+line to your `init.lua` to enable on-type formatting for all LSP clients that
+support it:
+
+```lua
+vim.lsp.on_type_formatting.enable()
+```
+
+Earlier versions of Neovim need an autocmd or plugin to send the request.
 
 Deferred for now: blockquote continuation, code-block indentation, and live
 table alignment.
