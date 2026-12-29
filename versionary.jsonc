@@ -7,8 +7,10 @@
   "allow-stable-major": true,
   "include-commit-authors": true,
   "release-reference-comments": "best-effort",
+  "platform-release": false,
   "packages": {
     ".": {
+      "platform-release": true,
       "exclude-paths": [
         "crates/panache-formatter",
         "crates/panache-parser",
