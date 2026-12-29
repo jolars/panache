@@ -32,7 +32,7 @@ use crate::syntax::{
     DisplayMath, InlineMath, LatexCommand, MathCommand, MathContent, MathSubscript,
     MathSuperscript, SyntaxKind, SyntaxNode, math_diagnostics,
 };
-use panache_parser::parser::math::{MathParseOptions, parse_math_content};
+use panache_parser::parser::math::{MathParseOptions, parse_math_content_with_execution};
 use panache_parser::semantic::math::SignatureScope;
 use rowan::NodeOrToken;
 use rowan::ast::AstNode;
@@ -443,28 +443,48 @@ impl MathFormatOptions {
 /// and no fence-padding normalization is duplicated here. On success it returns
 /// the formatted content per `STYLE.md`.
 pub fn format_math(input: &str, opts: &MathFormatOptions) -> Option<String> {
-    let FormatMathOutcome { output, route: _ } = format_math_outcome(input, opts);
-    output
+    format_math_outcome(input, opts, None).output
 }
 
-fn format_math_outcome(input: &str, opts: &MathFormatOptions) -> FormatMathOutcome {
+pub(super) fn format_inline_math_content(
+    input: &str,
+    opts: &MathFormatOptions,
+    node: &SyntaxNode,
+    config: &super::FormatContext,
+) -> Option<String> {
+    // Only host-recognized expressions can own dollars that would otherwise
+    // trigger the malformed-math guard. TeX diagnostics still check the rest.
+    let extensions = (input.contains('`')
+        && node
+            .descendants()
+            .any(|child| child.kind() == SyntaxKind::INLINE_EXEC_SPAN))
+    .then_some(&config.parser_extensions);
+    format_math_outcome(input, opts, extensions).output
+}
+
+fn format_math_outcome(
+    input: &str,
+    opts: &MathFormatOptions,
+    extensions: Option<&panache_parser::Extensions>,
+) -> FormatMathOutcome {
     if opts.mode == MathMode::Verbatim {
         return FormatMathOutcome {
             output: None,
             route: FormatRoute::Verbatim(VerbatimReason::ModeVerbatim),
         };
     }
-    if has_unescaped_single_dollar(input) {
+    if extensions.is_none() && has_unescaped_single_dollar(input) {
         return FormatMathOutcome {
             output: None,
             route: FormatRoute::Verbatim(VerbatimReason::UnescapedLoneDollar),
         };
     }
-    let tree = SyntaxNode::new_root(parse_math_content(
+    let tree = SyntaxNode::new_root(parse_math_content_with_execution(
         input,
         MathParseOptions {
             bookdown_equation_labels: opts.bookdown_equation_labels,
         },
+        extensions,
     ));
     if tree
         .descendants()
@@ -681,6 +701,7 @@ mod tests {
                         context,
                         signature_scope: signature_scope.clone(),
                     },
+                    None,
                 );
                 match outcome.route {
                     FormatRoute::Typed => typed += 1,

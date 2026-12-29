@@ -14,3 +14,7 @@ These are literals: ``r x``, ``{python} x``, and `{{julia}} x`.
 
 Multiline Python is `{python} (x +
     1)`.
+
+$R^2=`r num(summary(model_rice)$r.squared,3)`$
+
+$x=\frac{`{r} a$b`}{`r c$d`}$

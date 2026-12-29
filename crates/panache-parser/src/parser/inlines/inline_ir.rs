@@ -114,8 +114,9 @@ use super::links::{
 };
 use super::math::{
     try_parse_display_math, try_parse_double_backslash_display_math,
-    try_parse_double_backslash_inline_math, try_parse_gfm_inline_math, try_parse_inline_math,
-    try_parse_single_backslash_display_math, try_parse_single_backslash_inline_math,
+    try_parse_double_backslash_inline_math, try_parse_gfm_inline_math,
+    try_parse_inline_math_with_extensions, try_parse_single_backslash_display_math,
+    try_parse_single_backslash_inline_math,
 };
 use super::native_spans::try_parse_native_span;
 use crate::parser::utils::helpers::line_ending_len;
@@ -924,7 +925,8 @@ pub(crate) fn try_pandoc_math_opaque(
         {
             return Some(len);
         }
-        if let Some((len, _)) = try_parse_inline_math(&text[pos..], multiline)
+        if let Some((len, _)) =
+            try_parse_inline_math_with_extensions(&text[pos..], multiline, Some(exts))
             && pos + len <= end
         {
             return Some(len);

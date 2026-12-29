@@ -39,6 +39,10 @@ a `MATH_CONTENT` CST and re-emits it. Re-parsing the already-prefix-stripped
 string (from `math_content_text`) avoids the host container-prefix problem that
 a direct subtree walk would hit.
 
+In R Markdown and Quarto inline math, treat each executable code span as one
+ordinary atom. Preserve its backticks, language marker, spacing, and code.
+A dollar sign inside the expression belongs to the code.
+
 ## Bail-to-verbatim guards
 
 Returned without a math-content rewrite, never reflowed:

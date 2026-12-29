@@ -1,5 +1,9 @@
 The answer is `r  x` and `{r} x`{.value}.
 
+$R^2=`r num(summary(model_rice)$r.squared,3)`$
+
+$x=\frac{`{r} a$b`}{`r c$d`}$
+
 Python uses `{python} x`, and Julia uses `{julia} x`.
 
 These are literals: ``r x``, ``{python} x``, and `{{julia}} x`.

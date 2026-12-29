@@ -20,6 +20,16 @@ pub fn math_content_text(math: &SyntaxNode) -> String {
                 SyntaxKind::MATH_TAB_ONE_COLUMN => content.push(' '),
                 SyntaxKind::MATH_TAB_TWO_COLUMNS => content.push_str("  "),
                 SyntaxKind::MATH_TAB_THREE_COLUMNS => content.push_str("   "),
+                SyntaxKind::INLINE_EXEC_MARKER
+                | SyntaxKind::INLINE_EXEC_LANG
+                | SyntaxKind::INLINE_EXEC_CONTENT => content.push_str(token.text()),
+                SyntaxKind::WHITESPACE
+                    if token
+                        .parent()
+                        .is_some_and(|node| node.kind() == SyntaxKind::INLINE_EXEC_SPAN) =>
+                {
+                    content.push_str(token.text())
+                }
                 kind if is_math_content_token(kind) => content.push_str(token.text()),
                 _ => {}
             }
@@ -1148,6 +1158,7 @@ fn is_math_content_element(element: &SyntaxElement) -> bool {
         rowan::NodeOrToken::Node(node) => matches!(
             node.kind(),
             SyntaxKind::MATH_CONTENT
+                | SyntaxKind::INLINE_EXEC_SPAN
                 | SyntaxKind::MATH_GROUP
                 | SyntaxKind::MATH_OPTIONAL
                 | SyntaxKind::MATH_ENVIRONMENT

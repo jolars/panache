@@ -2,7 +2,7 @@
 source: crates/panache-parser/tests/golden_parser_cases.rs
 expression: cst_output
 ---
-DOCUMENT@0..309
+DOCUMENT@0..388
   PARAGRAPH@0..42
     TEXT@0..14 "The answer is "
     INLINE_EXEC_SPAN@14..20
@@ -126,3 +126,52 @@ DOCUMENT@0..309
       INLINE_EXEC_MARKER@306..307 "`"
     TEXT@307..308 "."
     NEWLINE@308..309 "\n"
+  BLANK_LINE@309..310
+    BLANK_LINE@309..310 "\n"
+  PARAGRAPH@310..357
+    INLINE_MATH@310..356
+      INLINE_MATH_MARKER@310..311 "$"
+      MATH_CONTENT@311..355
+        MATH_SCRIPTED@311..314
+          MATH_WORD@311..312 "R"
+          MATH_SUPERSCRIPT@312..314
+            MATH_CARET@312..313 "^"
+            MATH_WORD@313..314 "2"
+        MATH_WORD@314..315 "="
+        INLINE_EXEC_SPAN@315..355
+          INLINE_EXEC_MARKER@315..316 "`"
+          INLINE_EXEC_LANG@316..317 "r"
+          WHITESPACE@317..318 " "
+          INLINE_EXEC_CONTENT@318..354 "num(summary(model_ric ..."
+          INLINE_EXEC_MARKER@354..355 "`"
+      INLINE_MATH_MARKER@355..356 "$"
+    NEWLINE@356..357 "\n"
+  BLANK_LINE@357..358
+    BLANK_LINE@357..358 "\n"
+  PARAGRAPH@358..388
+    INLINE_MATH@358..387
+      INLINE_MATH_MARKER@358..359 "$"
+      MATH_CONTENT@359..386
+        MATH_WORD@359..361 "x="
+        MATH_COMMAND@361..386
+          MATH_CONTROL_WORD@361..366 "\\frac"
+          MATH_GROUP@366..377
+            MATH_GROUP_OPEN@366..367 "{"
+            INLINE_EXEC_SPAN@367..376
+              INLINE_EXEC_MARKER@367..368 "`"
+              INLINE_EXEC_LANG@368..371 "{r}"
+              WHITESPACE@371..372 " "
+              INLINE_EXEC_CONTENT@372..375 "a$b"
+              INLINE_EXEC_MARKER@375..376 "`"
+            MATH_GROUP_CLOSE@376..377 "}"
+          MATH_GROUP@377..386
+            MATH_GROUP_OPEN@377..378 "{"
+            INLINE_EXEC_SPAN@378..385
+              INLINE_EXEC_MARKER@378..379 "`"
+              INLINE_EXEC_LANG@379..380 "r"
+              WHITESPACE@380..381 " "
+              INLINE_EXEC_CONTENT@381..384 "c$d"
+              INLINE_EXEC_MARKER@384..385 "`"
+            MATH_GROUP_CLOSE@385..386 "}"
+      INLINE_MATH_MARKER@386..387 "$"
+    NEWLINE@387..388 "\n"

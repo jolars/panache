@@ -105,3 +105,56 @@ pub(crate) fn emit_inline_executable(builder: &mut impl InlineSink, m: &InlineEx
     );
     builder.finish_node();
 }
+
+pub(crate) fn emit_execution_tokens(
+    builder: &mut impl InlineSink,
+    marker: &str,
+    spacing: &str,
+    code: &str,
+) {
+    builder.token(SyntaxKind::INLINE_EXEC_MARKER.into(), "`");
+    builder.token(SyntaxKind::INLINE_EXEC_LANG.into(), marker);
+    builder.token(SyntaxKind::WHITESPACE.into(), spacing);
+    builder.token(SyntaxKind::INLINE_EXEC_CONTENT.into(), code);
+    builder.token(SyntaxKind::INLINE_EXEC_MARKER.into(), "`");
+}
+
+/// An executable span is one opaque TeX atom, including both backticks.
+pub(crate) struct MathExecutionSpan<'a> {
+    marker: &'a str,
+    spacing: &'a str,
+    code: &'a str,
+}
+
+impl MathExecutionSpan<'_> {
+    pub(crate) fn len(&self) -> usize {
+        self.marker.len() + self.spacing.len() + self.code.len() + 2
+    }
+
+    pub(crate) fn emit(&self, builder: &mut impl InlineSink) {
+        emit_execution_tokens(builder, self.marker, self.spacing, self.code);
+    }
+}
+
+pub(crate) fn math_execution_span<'a>(
+    text: &'a str,
+    pos: usize,
+    extensions: Option<&crate::Extensions>,
+) -> Option<MathExecutionSpan<'a>> {
+    let extensions = extensions?;
+    let rest = text[pos..].strip_prefix('`')?;
+    if text[..pos].ends_with('`') || !rest.starts_with(['r', '{']) {
+        return None;
+    }
+    // A missing closer must not consume a later paragraph or a TeX comment line.
+    let end = rest.find(['`', '\n', '\r'])?;
+    if !rest[end..].starts_with('`') || rest[end..].starts_with("``") {
+        return None;
+    }
+    let (marker, spacing, code) = crate::syntax::inline_execution_parts(&rest[..end], extensions)?;
+    Some(MathExecutionSpan {
+        marker,
+        spacing,
+        code,
+    })
+}

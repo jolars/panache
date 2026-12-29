@@ -2378,6 +2378,7 @@ fn is_supported_element(element: &SyntaxElement, scope: &SignatureScope) -> bool
                 | SyntaxKind::MATH_BRACKET_CLOSE
                 | SyntaxKind::MATH_CONTROL_SYMBOL
         ),
+        SyntaxElement::Node(node) if node.kind() == SyntaxKind::INLINE_EXEC_SPAN => true,
         SyntaxElement::Node(node) => {
             MathGroup::cast(node.clone()).is_some_and(|group| {
                 group.is_closed()
@@ -2435,7 +2436,9 @@ fn atom_document(
             (document, slash)
         }
         SyntaxElement::Node(node) => {
-            if let Some(group) = MathGroup::cast(node.clone()) {
+            if node.kind() == SyntaxKind::INLINE_EXEC_SPAN {
+                (Ir::verbatim(node.text().to_string()), false)
+            } else if let Some(group) = MathGroup::cast(node.clone()) {
                 let open = group.open_token()?;
                 let close = group.close_token()?;
                 let body = lower_body(

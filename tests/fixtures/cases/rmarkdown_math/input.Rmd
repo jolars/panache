@@ -1,5 +1,9 @@
 # RMarkdown Math Test
 
+$R^2=`r num(summary(model_rice)$r.squared,3)`$
+
+\(x=`r  f(a$b, "=",3)`+1\)
+
 RMarkdown uses backslash delimiters for math by default.
 
 Inline math with backslash-parentheses: \(x^2 + y^2 = z^2\) in text.

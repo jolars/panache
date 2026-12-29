@@ -23,6 +23,7 @@
 //!
 //! [`MATH_WORD`]: SyntaxKind::MATH_WORD
 
+use super::inlines::inline_executable::math_execution_span;
 use crate::parser::inlines::bookdown::try_parse_bookdown_equation_definition;
 use crate::semantic::math::{ArgKind, builtin_environment_signature};
 use crate::syntax::SyntaxKind;
@@ -43,7 +44,17 @@ pub struct MathParseOptions {
 /// the raw text between (but excluding) the math delimiters. Never fails:
 /// `SyntaxNode::new_root(result).text() == content` for every input.
 pub fn parse_math_content(content: &str, opts: MathParseOptions) -> GreenNode {
+    parse_math_content_with_execution(content, opts, None)
+}
+
+/// Parse TeX with executable code spans enabled by the embedding document.
+pub fn parse_math_content_with_execution(
+    content: &str,
+    opts: MathParseOptions,
+    extensions: Option<&crate::Extensions>,
+) -> GreenNode {
     let mut parser = MathParser {
+        extensions,
         input: content,
         pos: 0,
         builder: GreenNodeBuilder::new(),
@@ -72,6 +83,7 @@ enum Ctx {
 
 struct MathParser<'a> {
     input: &'a str,
+    extensions: Option<&'a crate::Extensions>,
     pos: usize,
     builder: GreenNodeBuilder<'static>,
     opts: MathParseOptions,
@@ -217,6 +229,13 @@ impl MathParser<'_> {
 
     /// Parse one atom without considering scripts that follow it.
     fn parse_atom(&mut self) {
+        if let Some(span) = math_execution_span(self.input, self.pos, self.extensions) {
+            self.builder.start_node(SyntaxKind::INLINE_EXEC_SPAN.into());
+            span.emit(&mut self.builder);
+            self.builder.finish_node();
+            self.pos += span.len();
+            return;
+        }
         match self.peek_char() {
             Some('\\') => match self.peek_control_word() {
                 Some("begin") if self.peek_environment_name(self.pos).is_some() => {
@@ -999,7 +1018,9 @@ impl MathParser<'_> {
                     && c == '('
                     && try_parse_bookdown_equation_definition(&self.input[pos + offset..])
                         .is_some();
-                (structural || host_label).then_some(offset)
+                let executable = c == '`'
+                    && math_execution_span(self.input, pos + offset, self.extensions).is_some();
+                (structural || host_label || executable).then_some(offset)
             })
             .unwrap_or_else(|| self.input[pos..].len())
     }

@@ -46,12 +46,11 @@ use super::links::{
 };
 use super::mark::{emit_mark, try_parse_mark};
 use super::math::{
-    emit_display_math, emit_double_backslash_display_math, emit_double_backslash_inline_math,
-    emit_gfm_inline_math, emit_inline_math, emit_single_backslash_display_math,
-    emit_single_backslash_inline_math, math_opts, try_parse_display_math,
+    emit_display_math, emit_double_backslash_display_math, emit_gfm_inline_math,
+    emit_host_inline_math, emit_single_backslash_display_math, math_opts, try_parse_display_math,
     try_parse_double_backslash_display_math, try_parse_double_backslash_inline_math,
-    try_parse_gfm_inline_math, try_parse_inline_math, try_parse_single_backslash_display_math,
-    try_parse_single_backslash_inline_math,
+    try_parse_gfm_inline_math, try_parse_inline_math_with_extensions,
+    try_parse_single_backslash_display_math, try_parse_single_backslash_inline_math,
 };
 use super::myst_roles::{emit_role, try_parse_role};
 use super::myst_substitutions::{emit_substitution, try_parse_substitution};
@@ -874,7 +873,7 @@ fn parse_inline_range_impl(
                         builder.token(SyntaxKind::TEXT.into(), &text[text_start..pos]);
                     }
                     log::trace!("Matched double backslash inline math at pos {}", pos);
-                    emit_double_backslash_inline_math(builder, content, math_opts(config));
+                    emit_host_inline_math(builder, content, config, r"\\(", r"\\)");
                     pos += len;
                     text_start = pos;
                     continue;
@@ -902,7 +901,7 @@ fn parse_inline_range_impl(
                         builder.token(SyntaxKind::TEXT.into(), &text[text_start..pos]);
                     }
                     log::trace!("Matched single backslash inline math at pos {}", pos);
-                    emit_single_backslash_inline_math(builder, content, math_opts(config));
+                    emit_host_inline_math(builder, content, config, r"\(", r"\)");
                     pos += len;
                     text_start = pos;
                     continue;
@@ -1110,11 +1109,7 @@ fn parse_inline_range_impl(
                         crate::syntax::inline_execution_parts(content, &config.extensions)
                 {
                     builder.start_node(SyntaxKind::INLINE_EXEC_SPAN.into());
-                    builder.token(SyntaxKind::INLINE_EXEC_MARKER.into(), "`");
-                    builder.token(SyntaxKind::INLINE_EXEC_LANG.into(), marker);
-                    builder.token(SyntaxKind::WHITESPACE.into(), spacing);
-                    builder.token(SyntaxKind::INLINE_EXEC_CONTENT.into(), code);
-                    builder.token(SyntaxKind::INLINE_EXEC_MARKER.into(), "`");
+                    super::inline_executable::emit_execution_tokens(builder, marker, spacing, code);
                     if config.extensions.inline_code_attributes
                         && let Some(raw) = attributes
                     {
@@ -1344,15 +1339,17 @@ fn parse_inline_range_impl(
                 continue;
             }
 
-            if let Some((len, content)) =
-                try_parse_inline_math(&text[pos..], config.dialect == Dialect::Pandoc)
-            {
+            if let Some((len, content)) = try_parse_inline_math_with_extensions(
+                &text[pos..],
+                config.dialect == Dialect::Pandoc,
+                Some(&config.extensions),
+            ) {
                 if pos > text_start {
                     builder.token(SyntaxKind::TEXT.into(), &text[text_start..pos]);
                 }
 
                 log::trace!("Matched inline math at pos {}", pos);
-                emit_inline_math(builder, content, math_opts(config));
+                emit_host_inline_math(builder, content, config, "$", "$");
                 pos += len;
                 text_start = pos;
                 continue;

@@ -11,9 +11,11 @@
 //! The parsing functions return `Option<(usize, &str)>` tuples containing the length
 //! consumed and the math content, allowing calling contexts to emit appropriate nodes.
 
+use super::inline_executable::math_execution_span;
 use super::sink::InlineSink;
+use crate::options::{Extensions, ParserOptions};
 use crate::parser::inlines::bookdown::try_parse_bookdown_equation_definition;
-use crate::parser::math::{MathParseOptions, parse_math_content};
+use crate::parser::math::{MathParseOptions, parse_math_content_with_execution};
 use crate::parser::utils::tree_copy::copy_green_node;
 use crate::syntax::SyntaxKind;
 
@@ -23,9 +25,16 @@ use crate::syntax::SyntaxKind;
 /// beside `MATH_CONTENT` rather than inside it. Splitting at those labels keeps
 /// every token's range aligned with the host document while the remaining
 /// segments stay ordinary, independently parseable TeX subtrees.
-fn emit_math_content(builder: &mut impl InlineSink, content: &str, opts: MathParseOptions) {
+fn emit_math_content(
+    builder: &mut impl InlineSink,
+    content: &str,
+    opts: MathParseOptions,
+    extensions: Option<&Extensions>,
+) {
+    let parse_segment =
+        |source: &str, opts| parse_math_content_with_execution(source, opts, extensions);
     if !opts.bookdown_equation_labels {
-        copy_green_node(builder, &parse_math_content(content, opts));
+        copy_green_node(builder, &parse_segment(content, opts));
         return;
     }
 
@@ -41,6 +50,12 @@ fn emit_math_content(builder: &mut impl InlineSink, content: &str, opts: MathPar
     let mut brace_depth = 0usize;
     let mut environment_depth = 0usize;
     while pos < content.len() {
+        if bytes[pos] == b'`'
+            && let Some(span) = math_execution_span(content, pos, extensions)
+        {
+            pos += span.len();
+            continue;
+        }
         match bytes[pos] {
             b'%' => {
                 pos = content[pos..]
@@ -78,7 +93,7 @@ fn emit_math_content(builder: &mut impl InlineSink, content: &str, opts: MathPar
                 if let Some((len, _)) = try_parse_bookdown_equation_definition(&content[pos..]) {
                     copy_green_node(
                         builder,
-                        &parse_math_content(&content[segment_start..pos], tex_opts),
+                        &parse_segment(&content[segment_start..pos], tex_opts),
                     );
                     builder.token(
                         SyntaxKind::MATH_EQUATION_LABEL.into(),
@@ -97,10 +112,7 @@ fn emit_math_content(builder: &mut impl InlineSink, content: &str, opts: MathPar
             .expect("position is before the end of content")
             .len_utf8();
     }
-    copy_green_node(
-        builder,
-        &parse_math_content(&content[segment_start..], tex_opts),
-    );
+    copy_green_node(builder, &parse_segment(&content[segment_start..], tex_opts));
 }
 
 /// The control-word name at `pos`, using the math parser's `[A-Za-z@]`
@@ -147,6 +159,14 @@ fn newline_ends_inline_math(after_nl: &str, allow_multiline: bool) -> bool {
 /// - Closing $ must have non-space character immediately to its left
 /// - Closing $ must not be followed immediately by a digit
 pub fn try_parse_inline_math(text: &str, allow_multiline: bool) -> Option<(usize, &str)> {
+    try_parse_inline_math_with_extensions(text, allow_multiline, None)
+}
+
+pub(super) fn try_parse_inline_math_with_extensions<'a>(
+    text: &'a str,
+    allow_multiline: bool,
+    extensions: Option<&Extensions>,
+) -> Option<(usize, &'a str)> {
     if !text.starts_with('$') || text.starts_with("$$") {
         return None;
     }
@@ -160,6 +180,14 @@ pub fn try_parse_inline_math(text: &str, allow_multiline: bool) -> Option<(usize
     let mut pos = 0;
     while pos < rest.len() {
         let ch = rest[pos..].chars().next()?;
+
+        // Knitr evaluates these spans before Pandoc sees the math delimiters.
+        if ch == '`'
+            && let Some(span) = math_execution_span(rest, pos, extensions)
+        {
+            pos += span.len();
+            continue;
+        }
 
         if ch == '$' {
             if pos > 0 && rest.as_bytes()[pos - 1] == b'\\' {
@@ -376,26 +404,47 @@ pub fn try_parse_double_backslash_display_math(text: &str) -> Option<(usize, &st
     None
 }
 
+/// Emit inline TeX with the host's executable code extensions.
+pub(super) fn emit_host_inline_math(
+    builder: &mut impl InlineSink,
+    content: &str,
+    config: &ParserOptions,
+    open: &str,
+    close: &str,
+) {
+    emit_inline_span(
+        builder,
+        content,
+        math_opts(config),
+        Some(&config.extensions),
+        open,
+        close,
+    );
+}
+
+fn emit_inline_span(
+    builder: &mut impl InlineSink,
+    content: &str,
+    opts: MathParseOptions,
+    extensions: Option<&Extensions>,
+    open: &str,
+    close: &str,
+) {
+    builder.start_node(SyntaxKind::INLINE_MATH.into());
+    builder.token(SyntaxKind::INLINE_MATH_MARKER.into(), open);
+    emit_math_content(builder, content, opts, extensions);
+    builder.token(SyntaxKind::INLINE_MATH_MARKER.into(), close);
+    builder.finish_node();
+}
+
 /// Emit an inline math node to the builder.
 pub fn emit_inline_math(builder: &mut impl InlineSink, content: &str, opts: MathParseOptions) {
-    builder.start_node(SyntaxKind::INLINE_MATH.into());
-
-    builder.token(SyntaxKind::INLINE_MATH_MARKER.into(), "$");
-
-    emit_math_content(builder, content, opts);
-
-    builder.token(SyntaxKind::INLINE_MATH_MARKER.into(), "$");
-
-    builder.finish_node();
+    emit_inline_span(builder, content, opts, None, "$", "$");
 }
 
 /// Emit a GFM inline math node: $`...`$
 pub fn emit_gfm_inline_math(builder: &mut impl InlineSink, content: &str, opts: MathParseOptions) {
-    builder.start_node(SyntaxKind::INLINE_MATH.into());
-    builder.token(SyntaxKind::INLINE_MATH_MARKER.into(), "$`");
-    emit_math_content(builder, content, opts);
-    builder.token(SyntaxKind::INLINE_MATH_MARKER.into(), "`$");
-    builder.finish_node();
+    emit_inline_span(builder, content, opts, None, "$`", "`$");
 }
 
 /// Emit a single backslash inline math node: \(...\)
@@ -404,13 +453,7 @@ pub fn emit_single_backslash_inline_math(
     content: &str,
     opts: MathParseOptions,
 ) {
-    builder.start_node(SyntaxKind::INLINE_MATH.into());
-
-    builder.token(SyntaxKind::INLINE_MATH_MARKER.into(), r"\(");
-    emit_math_content(builder, content, opts);
-    builder.token(SyntaxKind::INLINE_MATH_MARKER.into(), r"\)");
-
-    builder.finish_node();
+    emit_inline_span(builder, content, opts, None, r"\(", r"\)");
 }
 
 /// Emit a double backslash inline math node: \\(...\\)
@@ -419,13 +462,7 @@ pub fn emit_double_backslash_inline_math(
     content: &str,
     opts: MathParseOptions,
 ) {
-    builder.start_node(SyntaxKind::INLINE_MATH.into());
-
-    builder.token(SyntaxKind::INLINE_MATH_MARKER.into(), r"\\(");
-    emit_math_content(builder, content, opts);
-    builder.token(SyntaxKind::INLINE_MATH_MARKER.into(), r"\\)");
-
-    builder.finish_node();
+    emit_inline_span(builder, content, opts, None, r"\\(", r"\\)");
 }
 
 /// Emit a display math node to the builder (when occurring inline in paragraph).
@@ -438,7 +475,7 @@ pub fn emit_display_math(builder: &mut impl InlineSink, content: &str, opts: Mat
 
     builder.token(SyntaxKind::DISPLAY_MATH_MARKER.into(), "$$");
 
-    emit_math_content(builder, content, opts);
+    emit_math_content(builder, content, opts, None);
 
     builder.token(SyntaxKind::DISPLAY_MATH_MARKER.into(), "$$");
 
@@ -454,7 +491,7 @@ pub fn emit_single_backslash_display_math(
     builder.start_node(SyntaxKind::DISPLAY_MATH.into());
 
     builder.token(SyntaxKind::DISPLAY_MATH_MARKER.into(), r"\[");
-    emit_math_content(builder, content, opts);
+    emit_math_content(builder, content, opts, None);
     builder.token(SyntaxKind::DISPLAY_MATH_MARKER.into(), r"\]");
 
     builder.finish_node();
@@ -469,7 +506,7 @@ pub fn emit_double_backslash_display_math(
     builder.start_node(SyntaxKind::DISPLAY_MATH.into());
 
     builder.token(SyntaxKind::DISPLAY_MATH_MARKER.into(), r"\\[");
-    emit_math_content(builder, content, opts);
+    emit_math_content(builder, content, opts, None);
     builder.token(SyntaxKind::DISPLAY_MATH_MARKER.into(), r"\\]");
 
     builder.finish_node();
@@ -703,7 +740,7 @@ pub(crate) fn emit_jupyter_math(
         };
         builder.start_node(kind.into());
         builder.token(marker.into(), open);
-        emit_math_content(builder, content, opts);
+        emit_math_content(builder, content, opts, None);
         builder.token(marker.into(), close);
         builder.finish_node();
     }
@@ -764,6 +801,26 @@ mod tests {
                 .all(|ancestor| ancestor.kind() != SyntaxKind::MATH_CONTENT)
         );
         assert_eq!(math.text().to_string(), r"$x (\#eq:inline) + y$");
+    }
+
+    #[test]
+    fn only_enabled_expressions_hide_dollars() {
+        let input = "$x=`r a$b`$";
+        let mut extensions = Extensions::for_flavor(crate::Flavor::Pandoc);
+        let parse = |ext: &Extensions| {
+            try_parse_inline_math_with_extensions(input, true, Some(ext))
+                .unwrap()
+                .1
+        };
+        assert_eq!(parse(&extensions), "x=`r a");
+        extensions.rmarkdown_inline_code = true;
+        assert_eq!(parse(&extensions), "x=`r a$b`");
+        for text in ["$x=`r a$b$", "$x=`foo a$b`$", "$x=``r a$b``$"] {
+            assert_eq!(
+                try_parse_inline_math_with_extensions(text, true, Some(&extensions)),
+                try_parse_inline_math(text, true)
+            );
+        }
     }
 
     #[test]

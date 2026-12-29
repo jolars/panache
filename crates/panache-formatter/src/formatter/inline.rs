@@ -664,8 +664,7 @@ fn format_inline_node_with_options(
                 }
             } else {
                 let opts = MathFormatOptions::from_config(config, MathContext::Inline);
-                let clean = content.clone();
-                let body = match math::format_math(&clean, &opts) {
+                let body = match math::format_inline_math_content(&content, &opts, node, config) {
                     Some(body) => Cow::Owned(body),
                     None if config.parser_extensions.tex_math_jupyter
                         && config.math == MathMode::Verbatim =>
