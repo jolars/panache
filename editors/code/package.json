@@ -235,7 +235,7 @@
     "package": "vsce package"
   },
   "dependencies": {
-    "adm-zip": "^0.6.1",
+    "adm-zip": "^0.7.0",
     "tar": "^8.0.5",
     "vscode-languageclient": "^12.0.0"
   },
