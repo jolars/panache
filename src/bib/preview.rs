@@ -1,14 +1,13 @@
 //! Human-readable previews of bibliography entries.
 //!
-//! Renders a [`BibEntry`] into a compact markdown summary
-//! (author, year, title, container, locator) for display in LSP hover and
-//! completion previews. Format-agnostic: works with BibTeX, CSL-JSON,
-//! CSL-YAML, and RIS entries by consulting the unified field map with the
-//! usual cross-format aliases.
+//! Renders a [`BibEntry`] into a compact markdown summary and optional abstract
+//! for display in LSP hover and completion previews. Format-agnostic: works
+//! with BibTeX, CSL-JSON, CSL-YAML, and RIS entries by consulting the unified
+//! field map with the usual cross-format aliases.
 
 use crate::bib::BibEntry;
 
-/// Format a bibliography entry as a one-line markdown summary.
+/// Format a bibliography entry as a markdown preview with an optional abstract.
 ///
 /// Returns an empty string when the entry carries none of the recognized
 /// fields. The title is emphasized with `*…*`; other parts are plain text.
@@ -72,6 +71,26 @@ pub fn format_entry_preview(entry: &BibEntry) -> String {
     if !locator.is_empty() {
         summary.push_str(", ");
         summary.push_str(&locator);
+    }
+
+    let abstract_text = entry.fields.get("abstract").or_else(|| {
+        entry
+            .fields
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("abstract"))
+            .map(|(_, value)| value)
+    });
+    if let Some(abstract_text) = abstract_text {
+        let abstract_text = abstract_text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !abstract_text.is_empty() {
+            if !summary.is_empty() {
+                summary.push_str("\n\n---\n\n");
+            }
+            summary.push_str(&abstract_text);
+        }
     }
 
     summary.trim().to_string()
@@ -160,6 +179,15 @@ mod tests {
     fn empty_entry_yields_empty_string() {
         let e = entry(&[]);
         assert_eq!(format_entry_preview(&e), "");
+    }
+
+    #[test]
+    fn abstract_is_appended_and_whitespace_collapsed() {
+        let e = entry(&[("ABSTRACT", "An abstract\n with\tmultiple spaces.")]);
+        assert_eq!(
+            format_entry_preview(&e),
+            "An abstract with multiple spaces."
+        );
     }
 
     #[test]

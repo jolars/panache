@@ -153,8 +153,13 @@ pub(crate) fn completion(
             if !matches_query(&entry.key, &query) {
                 continue;
             }
+            let label = entry
+                .entry_type
+                .as_deref()
+                .map(|entry_type| format!("{} [{}]", entry.key, entry_type))
+                .unwrap_or_else(|| entry.key.clone());
             items.push(CompletionItem {
-                label: entry.key.clone(),
+                label,
                 kind: Some(CompletionItemKind::REFERENCE),
                 insert_text: Some(entry.key.clone()),
                 insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
