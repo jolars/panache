@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.21.2](https://github.com/jolars/panache/compare/v3.21.1...v3.21.2) (2027-01-02)
+
+### Bug Fixes
+
+- **parser:** preserve executable code spans inside inline math ([`d4045e4`](https://github.com/jolars/panache/commit/d4045e4a703d28c5f679fff4be2f149d4c7ce4cb)), fixes [#712](https://github.com/jolars/panache/issues/712)
+
+### Dependencies
+
+- updated crates/panache-formatter to v0.32.2
+- updated crates/panache-parser to v0.38.2
+
 ## [3.21.1](https://github.com/jolars/panache/compare/v3.21.0...v3.21.1) (2026-12-19)
 
 ### Bug Fixes
