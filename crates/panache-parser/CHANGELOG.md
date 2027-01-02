@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.38.2](https://github.com/jolars/panache/compare/panache-parser-v0.38.1...panache-parser-v0.38.2) (2027-01-02)
+
+### Bug Fixes
+
+- **parser:** preserve executable code spans inside inline math ([`d4045e4`](https://github.com/jolars/panache/commit/d4045e4a703d28c5f679fff4be2f149d4c7ce4cb)), fixes [#712](https://github.com/jolars/panache/issues/712)
+
 ## [0.38.1](https://github.com/jolars/panache/compare/panache-parser-v0.38.0...panache-parser-v0.38.1) (2026-12-19)
 
 ### Other changes

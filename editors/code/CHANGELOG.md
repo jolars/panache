@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.21.2](https://github.com/jolars/panache/compare/panache-code-v3.21.1...panache-code-v3.21.2) (2027-01-02)
+
+### Bug Fixes
+
+- **deps:** update dependency adm-zip to ^0.7.0 (#717) ([`6f5b9a6`](https://github.com/jolars/panache/commit/6f5b9a6db204821e8a266336b9132ea165c89755))
+
+### Dependencies
+
+- updated panache to v3.21.2
+
 ## [3.21.1](https://github.com/jolars/panache/compare/panache-code-v3.21.0...panache-code-v3.21.1) (2026-12-19)
 
 ### Dependencies
