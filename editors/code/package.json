@@ -250,8 +250,8 @@
   },
   "overrides": {
     "@azure/identity": {
-      "@azure/msal-node": "^7.2.5"
+      "@azure/msal-node": "^7.2.6"
     },
-    "minimatch": "^11.0.31"
+    "minimatch": "^11.0.33"
   }
 }
